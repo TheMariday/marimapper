@@ -1,8 +1,6 @@
-
-
 class Backend:
 
-    def __init__(self):
+    def __init__(self, led_count):
         pass
 
     def set_led(self, led_index: int, on: bool):
