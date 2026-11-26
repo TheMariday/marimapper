@@ -124,7 +124,8 @@ def use_custom_backend(path) -> str:
     path = Path(path)
     spec = BackendSpec(
         path.stem,
-        lambda: custom_backend.factory(path),
+        lambda **values: custom_backend.factory(path, **values),
+        settings=custom_backend.settings_of(path),
         driver=lambda: custom_backend.load_custom_class(path),
     )
 

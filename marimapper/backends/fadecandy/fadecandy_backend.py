@@ -1,6 +1,6 @@
 from marimapper.backends.fadecandy import opc
 from functools import partial
-
+import json
 
 def factory(server):
     return partial(Backend, server)

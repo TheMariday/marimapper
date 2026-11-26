@@ -63,6 +63,27 @@ Does your controller want the finished map too? Add any of these to your `Backen
 
 The map comes out the way it's turned in the 3D view, so line it up under **Orientation** first.
 
+## Settings boxes
+
+Need to be told something, like an IP address? Ask for it with `settings`, and each one gets a box under
+**Backend**. Whatever's typed in is saved with the project and handed to your `__init__` when **Connect** is pressed:
+
+```python
+class Backend:
+
+    settings = [
+        ("server", "Server", "4.3.2.1", "Your controller's IP address."),
+        ("brightness", "Brightness", 100),
+    ]
+
+    def __init__(self, server, brightness):
+        # server and brightness are whatever's in the boxes
+```
+
+Each one is `(name, label, default, hint)`, the hint being optional. The name is the `__init__` argument it's
+handed to, and the default decides the box: `True`/`False` gets a checkbox, a whole number gets a number box,
+anything else gets text. The boxes are greyed out while connected, so press **Disconnect** to change them.
+
 ## But my backend requires a library! Like `requests`! What do?
 
 Pip: `pip install requests`

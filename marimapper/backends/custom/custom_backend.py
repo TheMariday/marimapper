@@ -5,8 +5,9 @@ from pathlib import Path
 import os
 
 
-def factory(file):
-    return partial(load_custom_backend, Path(file))
+def factory(file, **values):
+    """values: what was typed into the boxes its settings asked for."""
+    return partial(load_custom_backend, Path(file), values)
 
 
 @lru_cache(maxsize=None)
@@ -30,9 +31,26 @@ def load_custom_class(backend_file: Path):
     return custom_backend.Backend
 
 
-def load_custom_backend(backend_file: Path):
+def settings_of(backend_file: Path) -> tuple:
+    """The boxes a custom Backend asks for in its settings attribute, if any.
 
-    backend = load_custom_class(Path(backend_file))()
+    Each is a Setting, or the same as a tuple: (name, label, default, hint).
+    A file that won't load asks for nothing; Connect says what's wrong with it.
+    """
+    from marimapper.ui.settings import Setting
+
+    try:
+        asked = getattr(load_custom_class(Path(backend_file)), "settings", ())
+        return tuple(
+            each if isinstance(each, Setting) else Setting(*each) for each in asked
+        )
+    except Exception:
+        return ()
+
+
+def load_custom_backend(backend_file: Path, values: dict = None):
+
+    backend = load_custom_class(Path(backend_file))(**(values or {}))
 
     check_backend(backend)
 

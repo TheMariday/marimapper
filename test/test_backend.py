@@ -568,3 +568,46 @@ def test_a_map_the_pixelblaze_refuses_is_an_error(a_pixelblaze):
 
     with pytest.raises(RuntimeError, match="failed to upload"):
         backend.upload_map({0: (0.0, 0.0, 0.0)})
+
+
+def test_a_custom_backend_can_ask_for_settings(tmp_path, monkeypatch):
+    """As plain tuples, so a custom file needn't import marimapper: each is a
+    box under Backend, and what's typed is handed to __init__ at Connect."""
+    from marimapper.backends import backend_utils
+
+    file = tmp_path / "my_rig.py"
+    file.write_text("""
+class Backend:
+    settings = [("server", "Server", "4.3.2.1", "Its IP address."), ("leds", "LEDs", 50)]
+
+    def __init__(self, server, leds):
+        self.server, self.leds = server, leds
+
+    def get_led_count(self):
+        return self.leds
+
+    def set_led(self, led_index, on):
+        pass
+""")
+    monkeypatch.setattr(backend_utils, "BACKENDS", backend_utils.BACKENDS)
+    monkeypatch.setattr(backend_utils, "BY_NAME", backend_utils.BY_NAME)
+
+    named = backend_utils.use_custom_backend(file)
+    spec = backend_utils.BY_NAME[named]
+
+    assert [(s.name, s.label, s.default) for s in spec.settings] == [
+        ("server", "Server", "4.3.2.1"),
+        ("leds", "LEDs", 50),
+    ]
+    backend = spec.factory({"server": "10.0.0.2", "leds": 7})()
+    assert (backend.server, backend.get_led_count()) == ("10.0.0.2", 7)
+
+
+def test_a_custom_file_that_won_t_load_asks_for_nothing(tmp_path):
+    """Connect is where its error is said, not startup."""
+    from marimapper.backends.custom.custom_backend import settings_of
+
+    file = tmp_path / "broken.py"
+    file.write_text("this isn't python")
+
+    assert settings_of(file) == ()

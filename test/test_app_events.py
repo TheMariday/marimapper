@@ -2619,6 +2619,24 @@ def test_version_prints_and_exits(capsys):
     assert capsys.readouterr().out.startswith("marimapper ")
 
 
+def test_a_custom_backend_that_isn_t_a_file_stops_it_at_once(tmp_path, capsys):
+    from marimapper.ui.app import parse_args
+
+    for missing in (tmp_path / "nope.py", tmp_path):  # nothing there, a folder
+        with pytest.raises(SystemExit) as stopped:
+            parse_args(["--custom-backend", str(missing)])
+        assert stopped.value.code == 2
+        assert "there is no file at" in capsys.readouterr().err
+
+
+def test_a_custom_backend_file_is_taken(tmp_path):
+    from marimapper.ui.app import parse_args
+
+    file = tmp_path / "my_rig.py"
+    file.write_text("")
+    assert parse_args(["--custom-backend", str(file)]).custom_backend == file
+
+
 def test_verbose_is_off_unless_asked_for():
     from marimapper.ui.app import parse_args
 

@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 import webbrowser
+from pathlib import Path
 from typing import Optional
 
 import cv2
@@ -284,6 +285,14 @@ class MarimapperUI:
         )
 
 
+def existing_file(text: str) -> Path:
+    """Refused here, before the server starts: Connect is too late to hear of it."""
+    path = Path(text).expanduser()
+    if not path.is_file():
+        raise argparse.ArgumentTypeError(f"there is no file at {path.resolve()}")
+    return path
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         prog="marimapper",
@@ -304,6 +313,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--custom-backend",
         metavar="FILE",
+        type=existing_file,
         help="A python file with get_led_count and set_led in it. It is "
         "offered in the backend dropdown under that file's own name.",
     )
