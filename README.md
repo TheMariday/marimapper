@@ -125,7 +125,7 @@ Type which LEDs to scan into the **LEDs** box, like `0-600`, `0,45,100-200` or a
 
 This will turn each LED on and off in turn, **do not move the camera or leds during capture!**
 
-The strip underneath fills in as it goes: green for found, red for missed. **Stop Scan** stops after the LED
+The strip underneath fills in as it goes: green for found, grey for missed, and the LED lit right now in white. **Stop Scan** stops after the LED
 it's on, and asks whether to keep what it found.
 
 With **Movement tolerance** on, the first LED is lit again at the end. If it has moved more than the level
@@ -143,8 +143,9 @@ If it doesn't look quite right, add some more scans!
 
 ### The Scans tab
 
-Every scan gets a row, named after when you started it, with the strip it was scanned with.
-Untick a scan to leave it out of the map, or delete it. Deleting can't be undone!
+Every scan gets a row, named after when you started it, with the strip it was scanned with and whether
+it made it into the map. **Disable** leaves a scan out of the map (**Enable** puts it back), and **Delete**
+removes it. Deleting can't be undone!
 
 ### The Reconstruction tab
 
@@ -162,18 +163,22 @@ Untick a scan to leave it out of the map, or delete it. Deleting can't be undone
 ### Looking at the map
 
 - Drag to rotate, scroll to zoom, right-drag to pan
-- LEDs are grey, joined by lines along the strip, with their normals
-- Each camera shows what it saw, as orange dots and the scan's name
-- Scans that haven't been placed yet wait in a row to one side. A red one is a scan the reconstruction
-  couldn't place
+- LEDs are joined by lines along the strip, with their normals. Green ones were reconstructed, blue ones
+  were filled in between their neighbours or merged
+- Each camera shows what it saw as dots, with the scan's name: green where the LED made the map, yellow
+  where only this camera saw it, red where other cameras saw it too but it still wasn't placed
+- Placed cameras are white. Scans that haven't been placed yet wait along one edge of the grid: yellow if
+  they share too few LEDs with the others, red if they share enough but still couldn't be placed.
+  Disabled scans wait, grey, along another edge
+- The **Statistics** strip on the Reconstruction tab shows every LED in the same colours
 
 ## Step 7: Take your map with you
 
 On the **File** tab, under **Export**. Each file downloads through your browser, starting with your project's name:
 
-- **2D scans** - a zip with one `index,u,v` CSV per enabled scan
-- **3D map** - `led_map_3d.csv`, as `index,x,y,z,xn,yn,zn,error`
-- **3D map (ply)** - the same, as a point cloud
+- **2D Scans (csv)** - a zip with one `index,u,v` CSV per enabled scan
+- **3D Map (csv)** - `led_map_3d.csv`, as `index,x,y,z,xn,yn,zn,error`
+- **3D Map (ply)** - the same, as a point cloud
 - **PixelBlaze map** - `pixelblaze_map.json`, for pasting into PixelBlaze's mapper tab
 
 If your controller can take a map directly (PixelBlaze can), connect it and press **Upload map**.
