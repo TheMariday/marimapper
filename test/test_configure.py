@@ -202,9 +202,40 @@ def test_exposure_is_typed_starting_from_the_saved_value():
 def test_it_says_what_range_exposure_might_be(opened):
     _dialogue, client, _app, _state = opened
 
-    (note,) = client.gui.notes
-    for example in ("-10", "1000"):
-        assert example in note
+    from marimapper.ui.configure import exposure_note
+
+    assert client.gui.notes[0] == exposure_note(), "the one for this machine"
+
+
+@pytest.mark.parametrize(
+    "platform, note",
+    [
+        ("win32", "WINDOWS_EXPOSURE_NOTE"),
+        ("linux", "LINUX_EXPOSURE_NOTE"),
+        ("darwin", "EXPOSURE_NOTE"),  # anywhere else, both
+    ],
+)
+def test_the_exposure_note_is_the_one_for_this_os(platform, note):
+    from marimapper.ui import configure
+
+    assert configure.exposure_note(platform) == getattr(configure, note)
+
+
+def test_both_is_both():
+    from marimapper.ui import configure
+
+    both = configure.EXPOSURE_NOTE
+    assert configure.WINDOWS_EXPOSURE_NOTE in both
+    assert configure.LINUX_EXPOSURE_NOTE in both
+
+
+def test_it_says_what_focus_and_gain_usually_take(opened):
+    from marimapper.ui.configure import FOCUS_AND_GAIN_NOTE
+
+    _dialogue, client, _app, _state = opened
+
+    assert FOCUS_AND_GAIN_NOTE in client.gui.notes
+    assert "0 to 255" in FOCUS_AND_GAIN_NOTE
 
 
 @pytest.mark.parametrize("typed, sent", [("1000", 1000), ("-10", -10), (" 0 ", 0)])

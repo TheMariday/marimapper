@@ -4,6 +4,7 @@ It opens dark, as a scan looks. Done records that someone looked; Cancel
 puts back what it was opened with. It belongs to the browser it opened in.
 """
 
+import sys
 from typing import Optional
 
 import viser
@@ -20,15 +21,34 @@ FOCUS_RANGE = (0, 255)
 GAIN_RANGE = (0, 255)
 
 
-EXPOSURE_NOTE = (
-    "Exposure is in whatever units your camera takes, so the right value "
-    "could be -10 or 1000. Try a whole number, watch the picture, and lower "
-    "it until only the LED shows."
+WINDOWS_EXPOSURE_NOTE = (
+    "Exposure is usually powers of two in seconds, usually -13 to -1: "
+    "-6 is 1/64 s, -10 about 1/1000 s"
 )
+LINUX_EXPOSURE_NOTE = (
+    "Exposure is usually tenths of a millisecond, usually 3 to 2000 or so: "
+    "100 is 10 ms"
+)
+# anywhere else, both: which one applies isn't known
+EXPOSURE_NOTE = f"- {WINDOWS_EXPOSURE_NOTE}\n- {LINUX_EXPOSURE_NOTE}"
+
+
+def exposure_note(platform: str = sys.platform) -> str:
+    """The units for the machine marimapper runs on, which is the camera's:
+    not the browser's, which may be another machine."""
+    if platform == "win32":
+        return WINDOWS_EXPOSURE_NOTE
+    if platform.startswith("linux"):
+        return LINUX_EXPOSURE_NOTE
+    return EXPOSURE_NOTE
+
+
+# OpenCV can't ask a camera its ranges, so this says what's usual
+FOCUS_AND_GAIN_NOTE = "Most webcams take 0 to 255 for both, often in steps of 5."
 
 NO_EXPOSURE_NOTE = (
-    "This camera doesn't let its exposure be set from here -- network "
-    "streams never do, and some webcams don't. Darken the picture in the "
+    "This camera doesn't let its exposure be set from here "
+    "Darken the picture in the "
     "camera's own settings or app, or dim the room, until only the LED "
     "shows, then set the threshold below."
 )
@@ -192,7 +212,7 @@ class Configure:
             client.gui.add_markdown(NO_EXPOSURE_NOTE)
             return
 
-        client.gui.add_markdown(EXPOSURE_NOTE)
+        client.gui.add_markdown(exposure_note())
         exposure = client.gui.add_text(
             "Exposure",
             exposure_text(state.camera.exposure),
@@ -230,6 +250,7 @@ class Configure:
 
         camera = state.camera
         with client.gui.add_folder("Focus and gain", expand_by_default=False):
+            client.gui.add_markdown(FOCUS_AND_GAIN_NOTE)
             autofocus = client.gui.add_checkbox(
                 "Autofocus",
                 camera.autofocus,

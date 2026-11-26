@@ -115,6 +115,9 @@ Press **Configure**. This shows you what a scan will see: a **very** dark pictur
   try a number and watch the picture
 - **Threshold** - how bright a pixel needs to be to count as an LED, between `0-255`. Raise it if things that
   aren't LEDs get picked up
+- **Focus and gain** - folded away, as most webcams don't need them. Focus is held still for the scan, at `0`
+  (far, on most webcams): raise it if LEDs close to the camera look blurred, or tick **Autofocus**. Leave
+  **Gain** at `0` unless the LEDs are too dim to pick out at any exposure. Webcams differ, and some ignore these
 
 When the blinking LED is the only thing marked, press **Done**. You only need to do this once per project,
 **Cancel** puts everything back the way it was.
