@@ -43,7 +43,7 @@ CAMERA_POOR_OVERLAP = YELLOW  # too little overlap to be placed
 CAMERA_DISABLED = GREY  # turned off in the Scans tab
 
 # LEDs another camera must also have seen before this one counts as overlapping
-GOOD_OVERLAP = 10
+GOOD_OVERLAP = 20
 
 # the frustum's lines, in world units: thicker for the scan running now
 CAMERA_LINE = 0.02
