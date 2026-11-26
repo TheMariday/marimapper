@@ -1,24 +1,21 @@
-import logging
-
 import cv2
-import time
-from typing import Optional
+import logging
+from typing import Callable, Optional
 import numpy as np
-from multiprocessing import get_logger
 
 from marimapper.camera import Camera
-from marimapper.timeout_controller import TimeoutController
-from marimapper.led import Point2D, LED2D
+from marimapper.led import Point2D
 
-
-logger = get_logger()
+logger = logging.getLogger(__name__)
 
 
 def contour_brightness(image: np.ndarray, contour: np.ndarray) -> int:
-    """Calculate the sum of all pixels within a contour."""
-    mask = np.zeros(image.shape, dtype=np.uint8)
-    cv2.drawContours(mask, [contour], -1, 255, -1)
-    masked_image = cv2.bitwise_and(image, image, mask=mask)
+    """The sum of all pixels within a contour, masked within its bounding box."""
+    x, y, width, height = cv2.boundingRect(contour)
+    region = image[y : y + height, x : x + width]
+    mask = np.zeros(region.shape[:2], dtype=np.uint8)
+    cv2.drawContours(mask, [contour], -1, 255, -1, offset=(-x, -y))
+    masked_image = cv2.bitwise_and(region, region, mask=mask)
     return cv2.sumElems(masked_image)
 
 
@@ -88,14 +85,6 @@ def draw_led_detections(image: cv2.Mat, led_detection: Optional[Point2D]) -> np.
     return render_image
 
 
-def show_image(image: np.ndarray) -> None:
-    cv2.imshow("MariMapper - Detector", image)
-    key = cv2.waitKey(1)
-
-    if key == 27:  # esc
-        raise KeyboardInterrupt
-
-
 def set_cam_default(cam: Camera) -> None:
 
     logger.info("resetting cam to default")
@@ -111,7 +100,7 @@ def set_cam_dark(cam: Camera, exposure: int) -> bool:
     if not cam.set_exposure(exposure):
         logger.warning(
             f"failed to set exposure to {exposure}, your camera might not support exposure control, "
-            f"try darkening the scene and adjusting the threshold with --threshold "
+            f"try darkening the scene and adjusting the threshold in Configure"
         )
 
     exposure_success = cam.set_exposure(exposure)
@@ -121,66 +110,13 @@ def set_cam_dark(cam: Camera, exposure: int) -> bool:
 
 
 def find_led(
-    cam: Camera, threshold: int = 128, display: bool = True
+    cam: Camera, threshold: int = 128, display: Optional[Callable] = None
 ) -> Optional[Point2D]:
-
+    """Read a frame and look for an LED in it; display gets the annotated frame."""
     image = cam.read()
     results = find_led_in_image(image, threshold)
 
     if display:
-        rendered_image = draw_led_detections(image, results)
-        show_image(rendered_image)
+        display(draw_led_detections(image, results))
 
     return results
-
-
-def enable_and_find_led(
-    cam: Camera,
-    led_backend,
-    led_id: int,
-    view_id: int,
-    timeout_controller: TimeoutController,
-    threshold: int,
-    display: bool = False,
-) -> Optional[LED2D]:
-
-    darkness_timeout_seconds = 3.0
-
-    # First wait for no leds to be visible, this should always be false
-    start = time.time()
-    while find_led(cam, threshold, display) is not None:
-        if time.time() - start > darkness_timeout_seconds:
-            logging.warning(
-                f"Detector can't start detecting led {led_id} as an led is already visible"
-            )
-            return None
-
-    # Set the led to on and start the clock
-    response_time_start = time.time()
-
-    led_backend.set_led(led_id, True)
-
-    # Wait until either we have a result or we run out of time
-    point = None
-    while (
-        point is None and time.time() < response_time_start + timeout_controller.timeout
-    ):
-        point = find_led(cam, threshold, display)
-
-    led_backend.set_led(led_id, False)
-
-    if point is None:
-        return None
-
-    timeout_controller.add_response_time(time.time() - response_time_start)
-
-    start = time.time()
-    while find_led(cam, threshold, display) is not None:
-        if time.time() - start > darkness_timeout_seconds:
-            logging.warning(
-                f"Detector can't stop detecting led {led_id} as an led is already visible, retrying backend..."
-            )
-            led_backend.set_led(led_id, False)
-            start = time.time()
-
-    return LED2D(led_id, view_id, point)

@@ -1,0 +1,267 @@
+"""The Configure dialogue: what it puts in front of someone, and what it does.
+
+Built in the browser that asked for it rather than on the server, like the
+project dialogs, so these drive it with a stand-in for one client.
+"""
+
+import pytest
+
+from marimapper.ui.commands import CommandQueue, describe
+from marimapper.ui.configure import Configure
+from marimapper.ui.state import MMState
+
+
+class FakeHandle:
+    def __init__(self, label, value=None):
+        self.label = label
+        self.value = value
+        self.pressed = None
+        self.updated = None
+
+    def on_click(self, handler):
+        self.pressed = handler
+        return handler
+
+    def on_update(self, handler):
+        self.updated = handler
+        return handler
+
+
+class FakeModal:
+    def __init__(self, title):
+        self.title = title
+        self.closed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def close(self):
+        self.closed = True
+
+
+class FakeGui:
+    def __init__(self):
+        self.modals = []
+        self.handles = {}
+
+    def add_modal(self, title):
+        modal = FakeModal(title)
+        self.modals.append(modal)
+        return modal
+
+    def _handle(self, label, value=None):
+        self.handles[label] = FakeHandle(label, value)
+        return self.handles[label]
+
+    def add_image(self, image, label=None):
+        return self._handle(label or "image")
+
+    def add_number(self, label, value, **_kwargs):
+        return self._handle(label, value)
+
+    def add_slider(self, label, low, high, step, value, **_kwargs):
+        return self._handle(label, value)
+
+    def add_text(self, label, value, **_kwargs):
+        return self._handle(label, value)
+
+    def add_markdown(self, content, **_kwargs):
+        self.notes = getattr(self, "notes", []) + [content]
+        return FakeHandle("markdown", content)
+
+    def add_button(self, label, **_kwargs):
+        return self._handle(label)
+
+
+class FakeClient:
+    def __init__(self):
+        self.gui = FakeGui()
+
+
+class FakeApp:
+    """Only what the dialogue reaches for."""
+
+    def __init__(self):
+        self.commands = CommandQueue()
+
+
+@pytest.fixture
+def opened():
+    app = FakeApp()
+    client = FakeClient()
+    state = MMState()
+    state.test_led = 7
+    dialogue = Configure(app)
+    dialogue.open(client, state)
+    return dialogue, client, app, state
+
+
+def asked(app) -> list:
+    return [(describe(call), call.args) for call in app.commands.drain()]
+
+
+def press(client, label):
+    client.gui.handles[label].pressed(None)
+
+
+def change(client, label, value):
+    handle = client.gui.handles[label]
+    handle.value = value
+    handle.updated(type("E", (), {"client": client, "target": handle})())
+
+
+# ------------------------------------------------------------ what it shows
+
+
+def test_it_offers_a_picture_and_the_two_settings(opened):
+    _dialogue, client, _app, _state = opened
+
+    assert "Camera" in client.gui.handles
+    assert "LED" in client.gui.handles
+    assert "Exposure" in client.gui.handles
+    assert "Threshold" in client.gui.handles
+    assert "Done" in client.gui.handles
+    assert "Cancel" in client.gui.handles
+
+
+def test_the_picture_is_bigger_than_the_sidebars(opened):
+    """The whole reason it is a dialogue and not a panel."""
+    from marimapper.ui import camera_panel, configure
+
+    assert configure.PREVIEW_SIZE > camera_panel.PREVIEW_SIZE
+
+
+def test_it_starts_on_the_led_the_project_last_used(opened):
+    _dialogue, client, _app, _state = opened
+
+    assert client.gui.handles["LED"].value == 7
+
+
+def test_opening_it_twice_does_not_stack_modals(opened):
+    dialogue, client, _app, state = opened
+
+    dialogue.open(client, state)
+
+    assert len(client.gui.modals) == 1
+
+
+def test_a_dialogue_without_a_client_is_not_built():
+    """Our own writes have no client; only a press does."""
+    dialogue = Configure(FakeApp())
+
+    dialogue.open(None, MMState())
+
+    assert dialogue.is_open() is False
+
+
+# ----------------------------------------------------------- what it queues
+
+
+def test_every_control_only_queues(opened):
+    _dialogue, client, app, _state = opened
+
+    change(client, "LED", 12)
+    change(client, "Exposure", "-6")
+    change(client, "Threshold", 200)
+    press(client, "Done")
+    press(client, "Cancel")
+
+    assert asked(app) == [
+        ("set_led", (12,)),
+        ("set_exposure", (-6,)),
+        ("set_threshold", (200,)),
+        ("done", ()),
+        ("cancel", ()),
+    ]
+
+
+# ------------------------------------------------------------- exposure
+
+
+def test_exposure_is_typed_starting_from_the_saved_value():
+    app, client, state = FakeApp(), FakeClient(), MMState()
+    state.camera.exposure = -10
+    Configure(app).open(client, state)
+
+    assert client.gui.handles["Exposure"].value == "-10"
+
+
+def test_it_says_what_range_exposure_might_be(opened):
+    _dialogue, client, _app, _state = opened
+
+    (note,) = client.gui.notes
+    for example in ("-10", "1000"):
+        assert example in note
+
+
+@pytest.mark.parametrize("typed, sent", [("1000", 1000), ("-10", -10), (" 0 ", 0)])
+def test_any_whole_number_goes_through(opened, typed, sent):
+    _dialogue, client, app, _state = opened
+
+    change(client, "Exposure", typed)
+
+    assert asked(app) == [("set_exposure", (sent,))]
+
+
+@pytest.mark.parametrize("typed", ["", "-", "abc", "0.1", "-3.5"])
+def test_something_that_is_not_a_number_yet_is_left_alone(opened, typed):
+    """Typed a keystroke at a time: "-" is on the way to "-10". And exposure
+    is a whole number, so a fraction is not one either."""
+    _dialogue, client, app, _state = opened
+
+    change(client, "Exposure", typed)
+
+    assert asked(app) == []
+
+
+# --------------------------------------------------------- opening, closing
+
+
+def test_closing_takes_the_modal_down(opened):
+    dialogue, client, _app, _state = opened
+
+    dialogue.close()
+
+    assert client.gui.modals[0].closed is True
+    assert dialogue.is_open() is False
+
+
+def test_closing_twice_over_is_harmless(opened):
+    dialogue, _client, _app, _state = opened
+    dialogue.close()
+
+    dialogue.close()
+
+    assert dialogue.is_open() is False
+
+
+def test_frames_reach_the_picture_while_it_is_open(opened):
+    dialogue, client, _app, _state = opened
+
+    dialogue.show_frame("a frame")
+
+    assert client.gui.handles["Camera"].image == "a frame"
+
+
+def test_frames_are_dropped_once_it_has_closed(opened):
+    """The loop keeps sending them; there is nothing to put them in."""
+    dialogue, _client, _app, _state = opened
+    dialogue.close()
+
+    dialogue.show_frame("a frame")
+
+
+def test_a_camera_that_ignores_exposure_gets_a_note_not_a_box():
+    """A box that changes nothing reads as one that is broken."""
+    app, client, state = FakeApp(), FakeClient(), MMState()
+    state.camera_controls_exposure = False
+
+    Configure(app).open(client, state)
+
+    assert "Exposure" not in client.gui.handles
+    (note,) = client.gui.notes
+    assert "doesn't let its exposure be set" in note
+    assert "Threshold" in client.gui.handles, "threshold still works"

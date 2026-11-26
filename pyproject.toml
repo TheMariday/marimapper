@@ -5,17 +5,17 @@ build-backend = "hatchling.build"
 
 [project]
 name = "marimapper"
-version = "V3.5.0"
+version = "V4.0.0"
 
 dependencies = [
     "numpy",
     "opencv-python",
-    "tqdm",
-    "open3d",
+    "viser",
     "pycolmap==3.11.1", # 2 track is broken on > 3.12. see https://github.com/TheMariday/marimapper/issues/79
     "pyserial",          # required by fcmega
-    "pixelblaze-client", # required by pixelblaze
-    "requests"           # required by wled
+    "pixelblaze-client", # required by pixelblaze           # required by wled
+    "requests",
+    "cv2-enumerate-cameras>=1.4.0",
 ]
 
 classifiers = [
@@ -48,10 +48,7 @@ Documentation = "https://github.com/themariday/marimapper"
 Repository = "https://github.com/themariday/marimapper.git"
 
 [project.scripts]
-marimapper = "marimapper.scripts.scanner_cli:main"
-marimapper_check_camera = "marimapper.scripts.check_camera_cli:main"
-marimapper_check_backend ="marimapper.scripts.check_backend_cli:main"
-marimapper_upload_mapping_to_pixelblaze = "marimapper.scripts.upload_map_to_pixelblaze_cli:main"
+marimapper = "marimapper.ui.app:main"
 
 
 [tool.coverage.run]

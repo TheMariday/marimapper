@@ -1,19 +1,31 @@
+import logging
 import os
 import sys
 
+WEBSOCKET_LOGGER = "websockets.server"
+EMPTY_CONNECTION = "did not receive a valid HTTP request"
 
-def get_user_confirmation(prompt):  # pragma: no coverage
 
-    try:
-        uin = input(prompt)
+class _EmptyConnectionsAreNotErrors(logging.Filter):
+    """Drop the ERROR viser logs for an empty TCP connection (browsers and
+    Windows open them speculatively); leave every other websocket error.
+    """
 
-        while uin.lower() not in ("y", "n"):
-            uin = input(prompt)
+    def filter(self, record: logging.LogRecord) -> bool:
+        if "opening handshake failed" not in record.getMessage():
+            return True
 
-    except KeyboardInterrupt:
-        return False
+        error = record.exc_info[1] if record.exc_info else None
+        if error is None or EMPTY_CONNECTION not in str(error):
+            return True
 
-    return uin == "y"
+        return logging.getLogger(WEBSOCKET_LOGGER).level == logging.DEBUG
+
+
+def quieten_empty_websocket_connections() -> None:
+    logger = logging.getLogger(WEBSOCKET_LOGGER)
+    if not any(isinstance(f, _EmptyConnectionsAreNotErrors) for f in logger.filters):
+        logger.addFilter(_EmptyConnectionsAreNotErrors())
 
 
 class SupressLogging(object):

@@ -1,12 +1,9 @@
+from utils import get_led
 from marimapper.led import (
     LED3D,
     remove_duplicates,
     fill_gaps,
-    get_led,
     get_next,
-    LED2D,
-    last_view,
-    Point2D,
     Colors,
 )
 
@@ -61,16 +58,6 @@ def test_get_color():
     assert merged_led.get_color() == Colors.AQUA
 
 
-def test_get_led():
-    leds = [LED3D(0), LED3D(1), LED3D(2)]
-
-    assert get_led(leds, 0) == leds[0]
-
-    assert get_led(leds, 2) == leds[2]
-
-    assert get_led(leds, 5) is None
-
-
 def test_get_next():
 
     led_1 = LED3D(led_id=1)
@@ -83,10 +70,3 @@ def test_get_next():
     assert get_next(led_1, leds) == led_2
     assert get_next(led_5, leds) is None
     assert get_next(led_2, leds) == led_3
-
-
-def test_last_view():
-    led_1 = LED2D(led_id=1, view_id=1, point=Point2D(0.0, 0.0))
-    led_2 = LED2D(led_id=2, view_id=2, point=Point2D(0.0, 0.0))
-
-    assert last_view([led_1, led_2]) == 2

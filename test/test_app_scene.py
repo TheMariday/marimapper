@@ -1,0 +1,350 @@
+"""What the 3D scene shows while a scan happens, and after it.
+
+The whole loop is built here, on a port the OS picks, because the thing
+under test is the wiring between the pipeline's events, the scans on disk
+and what ends up in the scene -- which is exactly what a narrower test
+would have to fake away.
+"""
+
+import pytest
+
+from marimapper.led import LED3D, View
+from marimapper.ui.app import MarimapperUI
+from marimapper.ui.pipeline_events import Detected, ScanFinished
+from marimapper.ui.state import Scan
+
+
+@pytest.fixture
+def app():
+    ui = MarimapperUI(port=0)
+    try:
+        yield ui
+    finally:
+        # see test_app_events: a job outliving its app races the next one's
+        ui.jobs.wait()
+        ui.camera_watcher.stop()
+        ui.server.stop()
+
+
+def capturing(app, view_id=0, leds="0-10", **more):
+    """Put a scan in flight, as Start Scan would, without any hardware."""
+    from marimapper.ui import ranges
+    from marimapper.ui.capture import Capture
+
+    app.scanning.capture = Capture(
+        view_id=view_id, name="06 Nov 14:03:22", led_ids=ranges.parse(leds), **more
+    )
+    return app.capture
+
+
+def placed(view_id: int) -> LED3D:
+    led = LED3D(0)
+    led.views = [View(view_id, [0, 0, 0], [1, 0, 0, 0])]
+    return led
+
+
+def test_nothing_scanned_shows_nothing(app):
+    assert app.scene_feed.unplaced_views() == []
+
+
+def test_a_scan_in_flight_gets_a_camera(app):
+    capturing(app)
+
+    views = app.scene_feed.unplaced_views()
+
+    assert [view.view_id for view in views] == [0]
+
+
+def test_a_scan_in_flight_is_named_for_when_it_started(app):
+    """Not "Scan 0": the name it will be kept under, from the moment it runs."""
+    capturing(app)
+
+    (view,) = app.scene_feed.unplaced_views()
+
+    assert view.label == "06 Nov 14:03:22"
+
+
+def test_a_kept_scan_keeps_the_name_it_started_with(app, monkeypatch):
+    """Named when it started, not when it finished."""
+    monkeypatch.setattr(app.mapping, "request_reconstruction", lambda: None)
+    capturing(app)
+    app.handle(Detected(4, found=True, view_id=0, point=(0.2, 0.3)))
+
+    app.handle(ScanFinished(view_id=0, kept=True))
+
+    assert [scan.label for scan in app.state.scans] == ["06 Nov 14:03:22"]
+
+
+def test_detections_land_on_the_camera_as_they_are_found(app):
+    capturing(app)
+
+    app.handle(Detected(4, found=True, view_id=0, point=(0.2, 0.3)))
+    app.handle(Detected(5, found=False))
+    app.handle(Detected(6, found=True, view_id=0, point=(0.4, 0.5)))
+
+    assert app.scene_feed.unplaced_views()[0].detections == [(0.2, 0.3), (0.4, 0.5)]
+
+
+def test_a_discarded_scan_leaves_no_camera_behind(app):
+    capturing(app)
+    app.handle(Detected(4, found=True, view_id=0, point=(0.2, 0.3)))
+
+    app.handle(ScanFinished(view_id=0, kept=False))
+
+    assert app.scene_feed.unplaced_views() == []
+
+
+def test_a_scan_the_reconstruction_placed_leaves_the_row(app):
+    app.state.scans = [Scan(view_id=0)]
+    app.mapping.leds_3d = [placed(0)]
+
+    assert app.scene_feed.unplaced_views() == []
+
+
+def test_a_scan_the_reconstruction_left_out_is_marked(app):
+    app.state.scans = [
+        Scan(view_id=0),
+        Scan(view_id=1),
+    ]
+    app.mapping.leds_3d = [placed(0)]
+
+    unplaced = app.scene_feed.unplaced_views()
+
+    assert [view.view_id for view in unplaced] == [1]
+    assert unplaced[0].failed is True
+
+
+def test_a_scan_is_not_blamed_while_a_reconstruction_is_still_running(app):
+    """It may yet be placed; calling it a failure now would be a red flash."""
+    app.state.scans = [
+        Scan(view_id=0),
+        Scan(view_id=1),
+    ]
+    app.mapping.leds_3d = [placed(0)]
+    app.state.reconstructing = True
+
+    assert app.scene_feed.unplaced_views()[0].failed is False
+
+
+def test_a_scan_is_not_blamed_before_anything_has_been_reconstructed(app):
+    app.state.scans = [Scan(view_id=0)]
+
+    assert app.scene_feed.unplaced_views()[0].failed is False
+
+
+def sent(app) -> list:
+    """Every node the scene sends from here on, by path."""
+    names = []
+    scene = app.scene._scene
+    for method in ("add_camera_frustum", "add_point_cloud"):
+        real = getattr(scene, method)
+
+        def recording(name, *args, _real=real, **kwargs):
+            names.append(name)
+            return _real(name, *args, **kwargs)
+
+        setattr(scene, method, recording)
+    return names
+
+
+def drawn_again(app):
+    """A draw as if the redraw limit had passed."""
+    app.scene_feed._drawn_at = 0
+    app.scene_feed.draw()
+
+
+def test_the_scene_sends_nothing_when_nothing_has_changed(app):
+    """Whether anything changed is the scene's to say, node by node."""
+    app.state.scans = [Scan(view_id=0)]
+    names = sent(app)
+
+    drawn_again(app)
+    drawn_again(app)
+    drawn_again(app)
+
+    assert len(names) == 1, names
+
+
+def test_a_new_detection_resends_only_the_camera_in_flight(app):
+    app.state.scans = [Scan(view_id=0)]
+    capturing(app, view_id=1)
+    drawn_again(app)
+    names = sent(app)
+
+    app.handle(Detected(4, found=True, view_id=1, point=(0.2, 0.3)))
+    drawn_again(app)
+
+    assert names == ["/map/0/unplaced/1"]
+
+
+def test_a_reconstruction_resends_the_map(app):
+    """A new map is a new list, which the scene notices for itself."""
+    import numpy as np
+
+    drawn_again(app)
+    names = sent(app)
+    led = LED3D(0)
+    led.point.set_position(1.0, 2.0, 3.0)
+    led.views = [View(0, np.zeros(3), np.array([1.0, 0.0, 0.0, 0.0]))]
+
+    app.mapping.show_map([led])
+    drawn_again(app)
+
+    assert "/map/0/leds" in names
+
+
+def test_a_kept_scan_s_points_are_worked_out_once(app, monkeypatch):
+    """Collecting every scan's points ten times a second was most of an idle tick."""
+    from marimapper.ui import scans as scans_module
+
+    worked_out = []
+    real = scans_module.points_for
+    monkeypatch.setattr(
+        scans_module, "points_for", lambda scan: worked_out.append(1) or real(scan)
+    )
+    app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
+
+    for _ in range(5):
+        drawn_again(app)
+
+    assert len(worked_out) == 2
+
+
+def test_the_scene_is_not_redrawn_on_every_tick_of_a_scan(app):
+    """An image per parked view, encoded and sent, is not a per-tick job."""
+    capturing(app)
+    app.scene_feed.draw()
+    drawn = []
+    app.scene.render = lambda *args: drawn.append(args)
+
+    for led in range(10):  # a tick each, well inside the limit
+        app.handle(Detected(led, found=True, view_id=0, point=(0.1, 0.1)))
+        app.scene_feed.draw()
+
+    assert drawn == []
+
+
+def test_a_failed_scan_leaves_no_camera_behind(app):
+    from marimapper.ui.pipeline_events import ScanFailed
+
+    capturing(app)
+    app.handle(Detected(4, found=True, view_id=0, point=(0.2, 0.3)))
+
+    app.handle(ScanFailed("the camera fell over"))
+
+    assert app.scene_feed.unplaced_views() == []
+
+
+def test_opening_a_project_does_not_leave_the_last_ones_map_up(app):
+    """Both start at view 0, so the old map would claim the new scans."""
+    app.mapping.leds_3d = [placed(0)]
+    app.state.name = "second"
+    app.state.scans = [Scan(view_id=0)]
+
+    app.mapping.clear_map()  # what opening a project now does first
+
+    assert [view.view_id for view in app.scene_feed.unplaced_views()] == [0]
+
+
+# --------------------------------------- connecting before there is a camera
+
+
+def test_scanning_with_no_camera_says_so_rather_than_saying_disconnected(app):
+    import pytest
+
+    from marimapper.ui.pipeline_events import PipelineError
+
+    app.state.name = "proj"
+    app.pipeline.connected = lambda: True
+    app.state.backend_connected = True
+
+    with pytest.raises(PipelineError, match="No camera"):
+        app.scanning.begin()
+
+
+def test_scanning_with_no_backend_still_says_to_connect(app):
+    import pytest
+
+    from marimapper.ui.pipeline_events import PipelineError
+
+    with pytest.raises(PipelineError, match="Connect to a backend"):
+        app.scanning.begin()
+
+
+def test_the_scan_button_waits_for_prepare(app):
+    """Everything is plugged in; nobody has looked through it in the dark."""
+    from dataclasses import replace
+
+    app.state.backend_connected = True
+    app.state.camera_connected = True
+    app.sidebar.render(app.state)
+    assert app.sidebar.scan_start_button.disabled is True
+
+    app.state.camera = replace(app.state.camera, prepared=True)
+    app.sidebar.render(app.state)
+
+    assert app.sidebar.scan_start_button.disabled is False
+
+
+def test_the_backend_button_sits_under_its_settings(app):
+    """However many settings the chosen driver turns out to have."""
+    from marimapper.ui.ui_style import BELOW_EVERYTHING
+
+    app.led_backend.choose("ArtNet")  # five settings
+    settings = list(app.led_backend.ui.handles.values())
+
+    assert settings, "ArtNet should have declared some"
+    assert all(
+        handle.order < app.sidebar.led_driver_connect.order for handle in settings
+    )
+    assert app.sidebar.led_driver_connect.order == BELOW_EVERYTHING
+
+
+def test_the_backend_button_changes_colour_when_it_is_up(app):
+    app.sidebar.render(app.state)
+    free = app.sidebar.led_driver_connect.color
+
+    app.state.backend_connected = True
+    app.sidebar.render(app.state)
+
+    assert app.sidebar.led_driver_connect.color != free
+
+
+# ------------------------- a camera the reconstruction placed keeps its face
+
+
+def test_a_placed_camera_still_carries_what_it_saw(app):
+    """Losing the picture the moment a scan succeeds loses it exactly when it
+    starts being worth comparing against the model."""
+    from dataclasses import replace
+    from marimapper.ui.state import Detection, Scan
+
+    app.state.scans = [
+        Scan(view_id=0, detections=[Detection(0, 0.25, 0.5)]),
+        Scan(view_id=1, label="from the left", detections=[Detection(1, 0.75, 0.5)]),
+    ]
+
+    seen = app.scene_feed.scan_views()
+
+    assert sorted(seen) == [0, 1]
+    assert seen[0].detections == [(0.25, 0.5)]
+    assert seen[1].label == "from the left"
+
+    # and a switched-off scan is not a camera worth drawing
+    app.state.scans = [replace(app.state.scans[0], enabled=False), app.state.scans[1]]
+    assert sorted(app.scene_feed.scan_views()) == [1]
+
+
+def test_the_scene_is_handed_every_scan_not_just_the_lost_ones(app):
+    from marimapper.ui.state import Detection, Scan
+
+    drawn = {}
+    app.scene.render = lambda leds, unplaced=(), seen=None: drawn.update(
+        leds=leds, unplaced=list(unplaced), seen=seen
+    )
+    app.state.scans = [Scan(view_id=0, detections=[Detection(0, 0.25, 0.5)])]
+    app.scene_feed._drawn_at = 0
+
+    app.scene_feed.draw()
+
+    assert sorted(drawn["seen"]) == [0]

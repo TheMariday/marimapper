@@ -1,0 +1,360 @@
+"""Owns the camera, and drives a scan from start to finish.
+
+Per LED: ask the backend thread to light it, look, ask for it out, see it
+go dark, record. A thread: OpenCV releases the GIL while it waits.
+"""
+
+import logging
+import time
+from queue import Queue
+from threading import Event, Thread
+
+import cv2
+
+from marimapper.camera import is_network_stream, shrunk
+from marimapper.detector import (
+    Camera,
+    find_led,
+    set_cam_dark,
+    set_cam_default,
+)
+from marimapper.led import LED2D, get_distance
+from marimapper.timeout_controller import TimeoutController
+from marimapper.processes.backend_loop import BackendGone
+from marimapper.processes.queues import DetectionControlEnum, FrameQueue, Queue2D
+
+logger = logging.getLogger(__name__)
+
+PREVIEW_FPS = 15
+PREVIEW_JPEG_QUALITY = 70
+# the largest a preview is shown; full-size frames cost the loop ~10%
+PREVIEW_MAX_SIZE = (640, 480)
+
+
+DARKNESS_TIMEOUT_SECONDS = 3.0
+# how many times an LED is asked to go out before the scan gives up on it
+PUT_OUT_ATTEMPTS = 3
+
+# not None: None means the camera's own default exposure
+UNKNOWN = object()
+MOVEMENT_TOLERANCE = 0.01  # 1% of frame
+
+
+def let_go(cam) -> None:
+    """Put the camera's own settings back and release it, however it ended."""
+    try:
+        cam.reset()
+    except Exception:  # a camera that has gone has nothing to put back
+        logger.debug("could not reset the camera", exc_info=True)
+    finally:
+        cam.device.release()
+
+
+class StillLit(RuntimeError):
+    """An LED asked to go out, again and again, that is still there."""
+
+
+class CameraLoop(Thread):
+
+    @classmethod
+    def open(
+        cls,
+        device: int | str,
+        dark_exposure: int,
+        threshold: int,
+        frame_queue: FrameQueue,
+        dark: bool = False,
+        resolution: tuple | None = None,
+        fourcc: str | None = None,
+    ) -> "CameraLoop":
+        """Open the camera here, so a missing one raises where it was asked for."""
+        camera = Camera(device, resolution, fourcc)
+
+        # dark and back: fails now rather than mid-scan, and finds out whether
+        # exposure can be set at all. A network stream never can.
+        try:
+            controls_exposure = set_cam_dark(camera, dark_exposure)
+            controls_exposure = controls_exposure and not is_network_stream(device)
+            set_cam_default(camera)
+        except Exception:
+            let_go(camera)
+            raise
+
+        loop = cls(camera, dark_exposure, threshold, frame_queue, dark)
+        loop.controls_exposure = controls_exposure
+        return loop
+
+    def __init__(
+        self,
+        camera: Camera,
+        dark_exposure: int,
+        threshold: int,
+        frame_queue: FrameQueue,
+        dark: bool = False,
+    ):
+        super().__init__()
+        self._camera = camera
+        self._dark_exposure = dark_exposure
+        self._threshold = threshold
+        self._frame_queue = frame_queue
+        self._dark = dark
+        self.controls_exposure = True
+
+        self._output_queues: list[Queue2D] = []
+        self._request: Queue = Queue()
+        self._settings: Queue = Queue()
+        self._exit_event = Event()
+        self._stop_scan = Event()
+        self.daemon = True
+
+    def add_output_queue(self, output: Queue2D) -> None:
+        self._output_queues.append(output)
+
+    def scan(
+        self, led_ids: list, view_id: int, check_movement: bool = True, backend=None
+    ) -> None:
+        """One sweep of these LEDs, asking backend to light each one."""
+        self._stop_scan.clear()
+        self._request.put((list(led_ids), view_id, check_movement, backend))
+
+    def stop_scan(self) -> None:
+        """End the scan once the LED in hand has been dealt with."""
+        self._stop_scan.set()
+
+    def set_threshold(self, threshold: int) -> None:
+        self._settings.put(("threshold", threshold))
+
+    def set_exposure(self, exposure: int) -> None:
+        self._settings.put(("exposure", exposure))
+
+    def set_dark(self, on: bool) -> None:
+        """Hold the camera at scanning exposure while idle, so the preview matches a scan."""
+        self._settings.put(("dark", on))
+
+    def stop(self) -> None:
+        self._exit_event.set()
+
+    def emit(self, control: DetectionControlEnum, data) -> None:
+        for output in self._output_queues:
+            output.put(control, data)
+
+    def make_display(self):
+        """Where annotated frames go, at most PREVIEW_FPS a second."""
+        last_sent = 0.0
+
+        def send(image):
+            nonlocal last_sent
+            now = time.time()
+            if now - last_sent < 1 / PREVIEW_FPS:
+                return
+            last_sent = now
+            encoded, buffer = cv2.imencode(
+                ".jpg",
+                shrunk(image, PREVIEW_MAX_SIZE),
+                [cv2.IMWRITE_JPEG_QUALITY, PREVIEW_JPEG_QUALITY],
+            )
+            if encoded:
+                self._frame_queue.put(buffer.tobytes())
+
+        return send
+
+    def read_settings(self) -> None:
+        while not self._settings.empty():
+            setting, value = self._settings.get()
+            if setting == "threshold":
+                self._threshold = value
+            elif setting == "exposure":
+                self._dark_exposure = value
+            elif setting == "dark":
+                self._dark = value
+
+    def wanted_exposure(self):
+        """The exposure to hold while idle; None for the camera's default."""
+        return self._dark_exposure if self._dark else None
+
+    def run(self):
+        display = self.make_display()
+        cam = self._camera
+        timeout_controller = TimeoutController()
+
+        applied = UNKNOWN
+
+        try:
+            while not self._exit_event.is_set():
+
+                if not self._request.empty():
+                    led_ids, view_id, check_movement, backend = self._request.get()
+                    self.run_scan(
+                        cam,
+                        display,
+                        timeout_controller,
+                        led_ids,
+                        view_id,
+                        check_movement,
+                        backend,
+                    )
+                    # a scan sets dark and back, so whatever was held has gone
+                    applied = UNKNOWN
+                else:
+                    wanted = self.wanted_exposure()
+                    if wanted != applied:
+                        if wanted is None:
+                            set_cam_default(cam)
+                        else:
+                            set_cam_dark(cam, wanted)
+                        applied = wanted
+
+                    if wanted is None:
+                        # light: marking what the threshold picks up means nothing in a lit room
+                        display(cam.read())
+                    else:
+                        find_led(cam, self._threshold, display)
+                    time.sleep(1 / 60)
+
+                    self.read_settings()
+        except Exception as failure:  # unplugged, or a stream that stopped
+            logger.error("the camera stopped answering: %s", failure)
+            self.emit(DetectionControlEnum.LOST, str(failure) or type(failure).__name__)
+        finally:
+            logger.info("camera closing, resetting")
+            let_go(cam)
+
+    def run_scan(
+        self,
+        cam,
+        display,
+        timeout_controller,
+        led_ids,
+        view_id,
+        check_movement=True,
+        backend=None,
+    ):
+        """One sweep, start to finish, then how it ended."""
+        set_cam_dark(cam, self._dark_exposure)  # and eats the frames before it
+
+        leds: list = []
+        moved = False
+        answering = True  # whether the backend can still be asked anything
+
+        try:
+            backend.go_dark()
+
+            # the strip is out, so a lit pixel now is not an LED
+            if find_led(cam, self._threshold, display) is not None:
+                logger.error("an LED is visible when none should be")
+                self.emit(DetectionControlEnum.FAIL, None)
+                return
+
+            for led_id in led_ids:
+                point = self.light_and_look(
+                    cam, display, timeout_controller, backend, led_id
+                )
+                if point is not None:
+                    led = LED2D(led_id, view_id, point)
+                    leds.append(led)
+                    self.emit(DetectionControlEnum.DETECT, led)
+                else:
+                    self.emit(DetectionControlEnum.SKIP, led_id)
+
+                if self._stop_scan.is_set():
+                    break
+
+            # the first LED found, not the first asked for: that one may be
+            # out of sight, and then there would be nothing to compare
+            if check_movement and leds and not self._stop_scan.is_set():
+                first = leds[0]
+                point = self.light_and_look(
+                    cam, display, timeout_controller, backend, first.led_id
+                )
+                moved = self.has_moved(point, first)
+
+        except BackendGone as gone:
+            answering = False
+            logger.error("the LED backend stopped answering mid-scan: %s", gone)
+            self.emit(DetectionControlEnum.UNANSWERED, str(gone))
+            return
+
+        except StillLit as lit:
+            logger.error(str(lit))
+            self.emit(DetectionControlEnum.FAIL, str(lit))
+            return
+
+        finally:
+            if answering:
+                try:
+                    backend.go_dark()
+                except BackendGone:
+                    pass
+            try:
+                set_cam_default(cam)
+            except Exception:  # a camera that has gone; run() says so
+                pass
+
+        if not leds:
+            finished = DetectionControlEnum.DELETE
+        elif moved:
+            finished = DetectionControlEnum.MOVED
+        elif self._stop_scan.is_set():
+            finished = DetectionControlEnum.STOPPED
+        else:
+            finished = DetectionControlEnum.DONE
+        self.emit(finished, view_id)
+
+    def look(self, cam, display, timeout_controller):
+        start = time.time()
+        deadline = start + timeout_controller.timeout
+
+        while time.time() < deadline:
+            point = find_led(cam, self._threshold, display)
+            if point is not None:
+                timeout_controller.add_response_time(time.time() - start)
+                return point
+
+        return None
+
+    def light_and_look(self, cam, display, timeout_controller, backend, led_id):
+        """Light one LED, look for it, and see it out before anything else."""
+        backend.light(led_id)
+        point = self.look(cam, display, timeout_controller)
+        self.put_out(cam, display, backend, led_id)
+        return point
+
+    def put_out(self, cam, display, backend, led_id: int) -> None:
+        """Ask for the LED out until it is: a lost "off" would otherwise be
+        found as the next LED. Raises StillLit if it never goes."""
+        for _ in range(PUT_OUT_ATTEMPTS):
+            backend.put_out(led_id)
+            if self.wait_for_darkness(cam, display):
+                return
+            logger.warning(f"LED {led_id} is still visible after being turned off")
+
+        raise StillLit(
+            f"LED {led_id} was still lit after being turned off "
+            f"{PUT_OUT_ATTEMPTS} times, so the scan stopped. Check the "
+            "controller, and that nothing else bright is in view."
+        )
+
+    def wait_for_darkness(self, cam, display) -> bool:
+        deadline = time.time() + DARKNESS_TIMEOUT_SECONDS
+
+        while time.time() < deadline:
+            if find_led(cam, self._threshold, display) is None:
+                return True
+
+        return False
+
+    def has_moved(self, point, first: LED2D) -> bool:
+        """Whether the first LED found, seen again, has moved since."""
+        if point is None:
+            logger.warning(
+                f"went back to check led {first.led_id} for movement and could no "
+                "longer find it, so cannot tell whether the camera moved"
+            )
+            return False
+
+        distance = get_distance(LED2D(first.led_id, first.view_id, point), first)
+        if distance > MOVEMENT_TOLERANCE:
+            logger.error(f"camera movement of {int(distance * 100)}% has been detected")
+            return True
+
+        return False

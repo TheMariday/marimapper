@@ -1,5 +1,6 @@
+import math
 import os
-from marimapper.led import Point2D, LED3D, LED2D
+from marimapper.led import MAX_LED_ID, Point2D, LED3D, LED2D
 import typing
 from pathlib import Path
 
@@ -33,40 +34,48 @@ def load_detections(filename: Path, view_id) -> typing.Optional[list[LED2D]]:
         except (IndexError, ValueError):
             continue
 
+        # skip rows nobody could have scanned, and positions that aren't numbers
+        if not 0 <= index <= MAX_LED_ID:
+            continue
+        if not (math.isfinite(u) and math.isfinite(v)):
+            continue
+
         leds.append(LED2D(index, view_id, Point2D(u, v)))
 
     return leds
 
 
-def get_all_2d_led_maps(directory: Path) -> list[LED2D]:
-    points = []
-
-    for view_id, filename in enumerate(sorted(os.listdir(directory))):
-        full_path = Path(directory, filename)
-
-        detections = load_detections(
-            full_path, view_id
-        )  # this is wrong < WHY DID I WRITE THIS???? IS IT NOT???
-
-        if detections is not None:
-            points.extend(detections)
-
-    return points
-
-
-def write_2d_leds_to_file(leds: list[LED2D], filename: Path):
-
+def leds_2d_csv(leds: list[LED2D]) -> str:
     lines = ["index,u,v"]
 
     for led in sorted(leds, key=lambda led_t: led_t.led_id):
         lines.append(f"{led.led_id}," f"{led.point.u():f}," f"{led.point.v():f}")
 
-    with open(filename, "w") as f:
-        f.write("\n".join(lines))
+    return "\n".join(lines)
 
 
-def write_3d_leds_to_file(leds: list[LED3D], filename: Path):
+def leds_3d_ply(leds: list[LED3D]) -> str:
 
+    vertices = [(0.0, 0.0, 0.0) for i in range(max([l.led_id for l in leds]) + 1)]
+    for led in leds:
+        vertices[led.led_id] = led.point.position
+
+    lines = f"""ply
+format ascii 1.0
+comment Generated from indexed CSV
+element vertex {len(vertices)}
+property float x
+property float y
+property float z
+end_header
+"""
+    for x, y, z in vertices:
+        lines += f"{x} {y} {z}\n"
+
+    return lines
+
+
+def leds_3d_csv(leds: list[LED3D]) -> str:
     lines = ["index,x,y,z,xn,yn,zn,error"]
 
     for led in sorted(leds, key=lambda led_t: led_t.led_id):
@@ -81,5 +90,4 @@ def write_3d_leds_to_file(leds: list[LED3D], filename: Path):
             f"{led.point.error:f}"
         )
 
-    with open(filename, "w") as f:
-        f.write("\n".join(lines))
+    return "\n".join(lines)

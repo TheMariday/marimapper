@@ -1,14 +1,9 @@
-import argparse
 from marimapper.backends.fadecandy import opc
 from functools import partial
 
 
-def fadecandy_backend_factory(argparse_args: argparse.Namespace):
-    return partial(Backend, argparse_args.uri)
-
-
-def fadecandy_backend_set_args(parser):
-    parser.add_argument("--server", default="localhost:7890")
+def factory(server):
+    return partial(Backend, server)
 
 
 class Backend:

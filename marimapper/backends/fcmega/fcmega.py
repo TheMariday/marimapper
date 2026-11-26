@@ -1,9 +1,9 @@
 import serial
 import struct
 import serial.tools.list_ports
-from multiprocessing import get_logger
+import logging
 
-logger = get_logger()
+logger = logging.getLogger(__name__)
 
 
 class FCMega:
@@ -23,9 +23,14 @@ class FCMega:
         if not self.serial.is_open:
             raise RuntimeError("Cannot open port")
 
+    def close(self):
+        """Let go of the serial port, so something else can have it."""
+        if self.serial is not None and self.serial.is_open:
+            self.serial.close()
+
     def _get_port(self):
         for device in serial.tools.list_ports.comports():
-            if device.serial_number.startswith("FCM"):
+            if device.serial_number and device.serial_number.startswith("FCM"):
                 logger.info(f"found port {device.name}")
                 return device.name
 

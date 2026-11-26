@@ -1,127 +1,123 @@
+"""The colmap database a reconstruction is solved from.
+
+Each LED's detection is a keypoint filed at the LED's own index, so views
+match on index; colmap solves the camera poses and the shared lens.
+"""
+
 from itertools import combinations
 from math import radians, tan
-from pathlib import Path
 from multiprocessing import get_logger
-from typing import Union
+from pathlib import Path
+
 import numpy as np
+import pycolmap
 
-from marimapper.pycolmap_tools.database import COLMAPDatabase
-from marimapper.led import LED2D, get_view_ids, get_leds_with_view
+from marimapper.led import LED2D, get_view_ids
 
+# detections are normalised, so any frame size does if used throughout
 ARBITRARY_SCALE = 2000
+
+# colmap's lens models, simplest first:
+# https://github.com/colmap/colmap/blob/main/src/colmap/sensor/models.h
+CAMERA_MODELS = ("SIMPLE_RADIAL", "SIMPLE_PINHOLE", "OPENCV", "FULL_OPENCV")
+DEFAULT_CAMERA_MODEL = "SIMPLE_RADIAL"
+
+# colmap's CALIBRATED configuration: a pair whose relative pose is solvable
+EXTRA_PARAMETERS = {
+    "SIMPLE_PINHOLE": 0,
+    "SIMPLE_RADIAL": 1,
+    "OPENCV": 4,
+    "FULL_OPENCV": 8,
+}
+CALIBRATED = 2
+
 logger = get_logger()
 
 
-class CameraModel:
-    def __init__(self, camera_model_id: int, args: list[any]):
-        self.camera_model_id: int = camera_model_id
-        self.camera_model_args: list[any] = args
+def camera_parameters(model: str, focal: float, centre: float) -> list:
+    if model not in EXTRA_PARAMETERS:
+        raise ValueError(f"Unknown camera model: {model}")
+
+    axes = (
+        [focal, centre, centre]
+        if model.startswith("SIMPLE")
+        else [
+            focal,
+            focal,
+            centre,
+            centre,
+        ]
+    )
+    return axes + [0.0] * EXTRA_PARAMETERS[model]
 
 
-# source of camera types etc:
-# https://github.com/colmap/colmap/blob/main/src/colmap/sensor/models.h
+def make_camera(model: str, fov_in_degrees: int) -> pycolmap.Camera:
+    centre = ARBITRARY_SCALE / 2.0
+    focal = centre / tan(radians(fov_in_degrees / 2.0))
+
+    return pycolmap.Camera(
+        model=model,
+        width=ARBITRARY_SCALE,
+        height=ARBITRARY_SCALE,
+        params=camera_parameters(model, focal, centre),
+    )
 
 
-def camera_model_pinhole(f: float, cx: float, cy: float) -> CameraModel:
-    return CameraModel(0, [f, cx, cy])
+def keypoints_by_view(leds: list[LED2D], views: set) -> np.ndarray:
+    """Every view's LEDs as keypoints filed at their LED id: the index is the match."""
+    widest = max(led.led_id for led in leds) + 1
+    features = np.zeros((max(views) + 1, widest, 2))
+
+    for led in leds:
+        features[led.view_id][led.led_id] = (
+            np.array((led.point.u(), led.point.v())) * ARBITRARY_SCALE
+        )
+
+    return features
 
 
-def camera_model_radial(f: float, cx: float, cy: float) -> CameraModel:
-    return CameraModel(2, [f, cx, cy] + [0])  # f, cx, cy, k
-
-
-def camera_model_opencv(f: float, cx: float, cy: float) -> CameraModel:
-    return CameraModel(4, [f, f, cx, cy] + [0] * 4)  # fx, fy, cx, cy, k1, k2, p1, p2
-
-
-def camera_model_opencv_full(f: float, cx: float, cy: float) -> CameraModel:
-    return CameraModel(
-        6, [f, f, cx, cy] + [0] * 8
-    )  # fx, fy, cx, cy, k1, k2, p1, p2, k3, k4, k5, k6
-
-
-camera_models = [
-    camera_model_pinhole,
-    camera_model_radial,
-    camera_model_opencv,
-    camera_model_opencv_full,
-]
-
-camera_model_type = Union[
-    camera_model_pinhole,
-    camera_model_radial,
-    camera_model_opencv,
-    camera_model_opencv_full,
-]
+def shared_leds(view_1: np.ndarray, view_2: np.ndarray) -> np.ndarray:
+    return np.array(
+        [[i, i] for i in range(len(view_1)) if view_1[i].any() and view_2[i].any()],
+        dtype=np.uint32,
+    )
 
 
 def populate_database(
     db_path: Path,
     leds: list[LED2D],
-    camera_model_func: camera_model_type = camera_model_radial,
+    camera_model: str = DEFAULT_CAMERA_MODEL,
     fov_in_degrees: int = 60,
 ):
+    """Build the colmap database for a set of 2D detections, one camera for all views."""
     logger.debug(f"Populating sfm database with {len(leds)} leds, path: {db_path}")
     views = get_view_ids(leds)
-    map_features = np.zeros((max(views) + 1, 1, 2))
+    features = keypoints_by_view(leds, views)
 
-    for view in views:
+    db = pycolmap.Database(str(db_path))
+    try:
+        camera_id = db.write_camera(make_camera(camera_model, fov_in_degrees))
 
-        for led in get_leds_with_view(leds, view):
+        # in view order, so colmap's 1-based image ids are view_id + 1
+        image_ids = [
+            db.write_image(pycolmap.Image(name=str(view), camera_id=camera_id))
+            for view in range(max(views) + 1)
+        ]
+        logger.debug(f"populated {len(image_ids)} views from one camera")
 
-            pad_needed = led.led_id - map_features.shape[1] + 1
-            if pad_needed > 0:
-                map_features = np.pad(map_features, [(0, 0), (0, pad_needed), (0, 0)])
+        for image_id, keypoints in zip(image_ids, features):
+            db.write_keypoints(image_id, keypoints.astype(np.float32))
 
-            # we flip this here so that the resulting 3D model is oriented with y+ up
-            map_features[view][led.led_id] = (
-                np.array((1 - led.point.position[0], 1 - led.point.position[1]))
-                * ARBITRARY_SCALE
+        for view_1_id, view_2_id in combinations(views, 2):
+            matches = shared_leds(features[view_1_id], features[view_2_id])
+            if not len(matches):
+                continue
+
+            geometry = pycolmap.TwoViewGeometry()
+            geometry.config = CALIBRATED
+            geometry.inlier_matches = matches
+            db.write_two_view_geometry(
+                image_ids[view_1_id], image_ids[view_2_id], geometry
             )
-
-    db = COLMAPDatabase.connect(db_path)
-
-    db.create_tables()
-
-    width = ARBITRARY_SCALE
-    height = ARBITRARY_SCALE
-
-    cx = width / 2
-    cy = height / 2
-    f = (width / 2.0) / tan(radians(fov_in_degrees / 2.0))
-
-    camera_model = camera_model_func(f, cx, cy)
-
-    camera_id = db.add_camera(
-        model=camera_model.camera_model_id,
-        width=width,
-        height=height,
-        params=camera_model.camera_model_args,
-    )
-
-    # Create dummy images_all_the_same.
-
-    image_ids = [db.add_image(str(view), camera_id) for view in range(max(views) + 1)]
-
-    # Create some keypoints
-    for i, keypoints in enumerate(map_features):
-        db.add_keypoints(image_ids[i], keypoints)
-
-    for view_1_id, view_2_id in combinations(views, 2):
-        view_1_keypoints = map_features[view_1_id]
-        view_2_keypoints = map_features[view_2_id]
-
-        shared_led_ids = []
-
-        for i in range(len(view_1_keypoints)):
-            in_both = view_1_keypoints[i].any() and view_2_keypoints[i].any()
-            if in_both:
-                shared_led_ids.append([i, i])
-
-        if shared_led_ids:
-            db.add_two_view_geometry(
-                image_ids[view_1_id], image_ids[view_2_id], np.array(shared_led_ids)
-            )
-
-    db.commit()
-    db.close()
+    finally:
+        db.close()

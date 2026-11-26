@@ -1,4 +1,3 @@
-from copy import copy
 import numpy as np
 import typing
 import math
@@ -7,6 +6,10 @@ from enum import Enum
 from multiprocessing import get_logger
 
 logger = get_logger()
+
+# the highest LED id anything handles: ranges and strips hold one entry per
+# id, so a bigger one is memory nobody has. The largest driver addresses 9,600.
+MAX_LED_ID = 1_000_000
 
 
 class View:
@@ -77,9 +80,6 @@ class Colors:
     BLUE = [0, 0, 255]
     ORANGE = [255, 165, 0]
     AQUA = [0, 255, 255]
-    YELLOW = [255, 255, 0]
-    PINK = [255, 0, 255]
-    BLACK = [0, 0, 0]
 
 
 def get_color(info: LEDInfo):
@@ -133,21 +133,11 @@ class LED3D:
         return get_color(info)
 
 
-# returns none if there isn't that led in the list!
-def get_led(
-    leds: list[Union[LED2D, LED3D]], led_id: int
-) -> typing.Optional[Union[LED2D, LED3D]]:
-    for led in leds:
-        if led.led_id == led_id:
-            return led
-    return None
-
-
 def get_leds(leds: list[Union[LED2D, LED3D]], led_id: int) -> list[Union[LED2D, LED3D]]:
     return [led for led in leds if led.led_id == led_id]
 
 
-# returns none if it's the end!
+# None at the end
 def get_next(
     led_prev: Union[LED2D, LED3D], leds: list[Union[LED2D, LED3D]]
 ) -> typing.Optional[Union[LED2D, LED3D]]:
@@ -178,16 +168,6 @@ def get_view_ids(leds: list[LED2D]) -> set[int]:
     return set([led.view_id for led in leds])
 
 
-def get_leds_with_view(leds: list[LED2D], view_id: int) -> list[LED2D]:
-    return [led for led in leds if led.view_id == view_id]
-
-
-def last_view(leds: list[LED2D]):
-    if len(leds) == 0:
-        return -1
-    return max([led.view_id for led in leds])
-
-
 def find_inter_led_distance(leds: list[Union[LED2D, LED3D]]):
     distances = []
 
@@ -201,14 +181,29 @@ def find_inter_led_distance(leds: list[Union[LED2D, LED3D]]):
     return np.median(distances)
 
 
+def get_all_views(leds: list[LED3D]) -> list[View]:
+    """Every distinct camera these LEDs were seen from, once each, in order met."""
+    views = []
+    seen = set()
+    for led in leds:
+        for view in led.views:
+            if view.view_id not in seen:
+                seen.add(view.view_id)
+                views.append(view)
+
+    return views
+
+
 def rescale(leds: list[LED3D], target_inter_distance=1.0) -> int:
 
     inter_led_distance = find_inter_led_distance(leds)
     scale = (1.0 / inter_led_distance) * target_inter_distance
+
     for led in leds:
         led.point *= scale
-        for view in led.views:
-            view.position = view.position * scale
+
+    for view in get_all_views(leds):
+        view.position = view.position * scale
 
     return scale
 
@@ -219,10 +214,12 @@ def recenter(leds: list[LED3D]):
         assert len(led.point.position) == 3
 
     center = np.median([led.point.position for led in leds], axis=0)
+
     for led in leds:
         led.point.position -= center
-        for view in led.views:
-            view.position = view.position - center
+
+    for view in get_all_views(leds):
+        view.position = view.position - center
 
 
 def fill_gap(start_led: LED3D, end_led: LED3D):
@@ -283,11 +280,9 @@ def fill_gaps(
 
 def merge(leds: list[LED3D]) -> LED3D:
 
-    # don't merge if it's a list of 1
     if len(leds) == 1:
         return leds[0]
 
-    # ensure they all have the same ID
     assert all(led.led_id == leds[0].led_id for led in leds)
 
     new_led = LED3D(leds[0].led_id)
@@ -317,40 +312,3 @@ def remove_duplicates(leds: list[LED3D]) -> list[LED3D]:
         logger.debug(f"merged {len(new_leds)} leds")
 
     return new_leds
-
-
-def get_leds_with_views(leds: list[LED2D], view_ids) -> list[LED2D]:
-    return [led for led in leds if led.view_id in view_ids]
-
-
-def get_overlap_and_percentage(leds_2d, leds_3d, view) -> tuple[int, int]:
-
-    if len(leds_2d) == 0 or len(leds_3d) == 0:
-        return 0, 0
-
-    leds_3d_ids = set([led.led_id for led in leds_3d])
-    view_ids = [led.led_id for led in get_leds_with_view(leds_2d, view)]
-    overlap_len = len(leds_3d_ids.intersection(view_ids))
-    if len(view_ids) > 0:
-        overlap_percentage = int((overlap_len / len(view_ids)) * 100)
-    else:
-        overlap_percentage = 0
-
-    return overlap_len, overlap_percentage
-
-
-def get_max_led_id(leds3d: list[LED3D]):
-    return max([led.led_id for led in leds3d])
-
-
-def combine_2d_3d(leds_2d: list[LED2D], leds_3d: list[LED3D]) -> list[LED3D]:
-
-    new_leds_3d = copy(leds_3d)
-    for led_2d in leds_2d:
-        if led_2d.led_id not in [o.led_id for o in new_leds_3d]:
-            new_leds_3d.append(LED3D(led_2d.led_id))
-
-        for led in get_leds(new_leds_3d, led_2d.led_id):
-            led.detections.append(led_2d)
-
-    return new_leds_3d

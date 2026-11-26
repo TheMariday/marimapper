@@ -2,30 +2,35 @@ import socket
 from time import sleep
 import enum
 from functools import partial
-import argparse
+
+from marimapper.led import MAX_LED_ID
 
 
-def artnet_set_args(parser):
-    parser.add_argument("--fixture_count", default=160, help="The Fixture count")
-    parser.add_argument("--base_universe", default=0, help="The base universe")
-    parser.add_argument(
-        "--channels_per_fixture", default=4, help="The channels per fixture"
-    )
-    parser.add_argument(
-        "--server", default="255.255.255.255", help="The server address"
-    )
-    parser.add_argument("--broadcast", action="store_true", help="Whether to broadcast")
-
-
-def artnet_backend_factory(args: argparse.Namespace):
+def factory(fixture_count, base_universe, channels_per_fixture, server, broadcast):
     return partial(
         Backend,
-        args.fixture_count,
-        args.base_universe,
-        args.channels_per_fixture,
-        args.server,
-        args.broadcast,
+        _counted("Fixtures", fixture_count),
+        _counted("Base universe", base_universe),
+        _counted("Channels per fixture", channels_per_fixture),
+        server,
+        bool(broadcast),
     )
+
+
+def _counted(label: str, value) -> int:
+    """One of the numbers the buffers are sized from, which has to be one."""
+    try:
+        count = int(value)
+    except (TypeError, ValueError):
+        raise RuntimeError(f"ArtNet backend failed to start as {label} is not a number")
+
+    if not 0 <= count <= MAX_LED_ID:
+        raise RuntimeError(
+            f"ArtNet backend failed to start as {label} is {count}, "
+            f"which is outside 0 to {MAX_LED_ID}"
+        )
+
+    return count
 
 
 class OpCode(enum.Enum):

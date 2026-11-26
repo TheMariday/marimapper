@@ -4,13 +4,13 @@ import threading
 from marimapper.backends.fcmega.fcmega import FCMega
 from functools import partial
 
+# Long enough for a write and a read of the reply to finish; the loop sleeps
+# 0.02 between passes.
+STOP_SECONDS = 2.0
 
-def fcmega_backend_factory(args):
+
+def factory():
     return partial(Backend)
-
-
-def fcmega_backend_set_args(parser):
-    pass
 
 
 class Backend:
@@ -35,5 +35,15 @@ class Backend:
 
         self.leds[led_index] = (100, 100, 100) if on else (0, 0, 0)
 
-    def set_leds(self, buffer: list[list[int]]):
-        self.leds = buffer
+    def close(self):
+        """Stop writing to the serial port.
+
+        The update thread is a daemon, so without this it outlives whoever
+        made it and keeps writing to a port that may have gone -- which is
+        a crash in somebody else's stack frame, not a tidy error here.
+        """
+        self.running = False
+        self.update_thread.join(timeout=STOP_SECONDS)
+        # the thread first: closing the port under it is a write to a handle
+        # that has gone, which is the thing this is here to avoid
+        self.fc_mega.close()

@@ -1,0 +1,201 @@
+"""The Configure dialogue: looking through the camera at what a scan sees.
+
+It opens dark, as a scan looks. Done records that someone looked; Cancel
+puts back what it was opened with. It belongs to the browser it opened in.
+"""
+
+from typing import Optional
+
+import viser
+
+from marimapper.ui.commands import from_a_person
+from marimapper.ui.per_browser import PerBrowser
+from marimapper.ui.pipeline_events import PipelineError
+from marimapper.ui.state import MMState
+
+PREVIEW_SIZE = (480, 640, 3)
+
+
+EXPOSURE_NOTE = (
+    "Exposure is in whatever units your camera takes, so the right value "
+    "could be -10 or 1000. Try a whole number, watch the picture, and lower "
+    "it until only the LED shows."
+)
+
+NO_EXPOSURE_NOTE = (
+    "This camera doesn't let its exposure be set from here -- network "
+    "streams never do, and some webcams don't. Darken the picture in the "
+    "camera's own settings or app, or dim the room, until only the LED "
+    "shows, then set the threshold below."
+)
+
+
+def parse_exposure(text: str) -> Optional[int]:
+    """The whole number typed, or None while it isn't one yet."""
+    try:
+        return int(text.strip())
+    except ValueError:
+        return None
+
+
+def exposure_text(value: int) -> str:
+    return str(int(value))
+
+
+def placeholder():
+    import numpy as np
+
+    return np.full(PREVIEW_SIZE, 16, dtype=np.uint8)
+
+
+class Configure:
+    """The dialogue, while it is open. One at a time, for one browser."""
+
+    def __init__(self, app):
+        self._app = app
+        self._shown = PerBrowser(limit=1)  # one browser at a time
+        self._preview = None
+        # what Cancel puts back: (exposure, threshold, test LED)
+        self._before = None
+
+    def start(self, client) -> bool:
+        """Open it dark, with an LED blinking. True if it went up."""
+        state = self._app.state
+        reason = state.why_not_configure()
+        if reason:
+            raise PipelineError(reason)
+        if not self.open(client, state):
+            return False
+
+        self._before = (state.camera.exposure, state.camera.threshold, state.test_led)
+
+        self._app.cameras.set_dark(True)
+        self._app.led_backend.set_test_led(True)
+        state.ask_for_redraw()
+        return True
+
+    def stop(self) -> bool:
+        """Take it down and put the camera back, recording nothing. True if it was up."""
+        if not self.is_open():
+            return False
+
+        self.close()
+        self._app.cameras.set_dark(False)
+        self._app.led_backend.set_test_led(False)
+        self._app.state.ask_for_redraw()
+        return True
+
+    def done(self) -> None:
+        """Close it, recording that someone looked: the only thing that sets prepared."""
+        if self.stop():
+            self._app.cameras.change(prepared=True)
+
+    def cancel(self) -> None:
+        """Close it and put back what it was opened with."""
+        if not self.stop():
+            return
+
+        exposure, threshold, test_led = self._before
+        # after closing, so the exposure does not take the camera dark again
+        self._app.cameras.set_exposure(exposure)
+        self._app.cameras.set_threshold(threshold)
+        self._app.state.test_led = test_led
+
+    def set_led(self, led_id: int) -> None:
+        self._app.state.test_led = led_id
+        if self.is_open():
+            self._app.led_backend.set_test_led(True)
+
+    def set_exposure(self, exposure: int) -> None:
+        """Saved, and seen at once while the dialogue is open."""
+        self._app.cameras.set_exposure(exposure)
+        if self.is_open():
+            self._app.cameras.set_dark(True)
+
+    def set_threshold(self, threshold: int) -> None:
+        self._app.cameras.set_threshold(threshold)
+
+    def open(self, client, state: MMState) -> bool:
+        """Build it in the browser that asked. True if it went up."""
+        return self._shown.show(client, lambda client: self.build(client, state))
+
+    def build(self, client, state: MMState):
+        with client.gui.add_modal("Configure") as modal:
+            self._preview = client.gui.add_image(placeholder(), label="Camera")
+
+            self.add_led(client, state)
+            self.add_exposure(client, state)
+            self.add_threshold(client, state)
+
+            done = client.gui.add_button("Done", icon=viser.Icon.CHECK)
+            done.on_click(lambda _: self._app.commands.later(self.done))
+
+            cancel = client.gui.add_button("Cancel", icon=viser.Icon.X)
+            cancel.on_click(lambda _: self._app.commands.later(self.cancel))
+
+        return modal
+
+    def add_led(self, client, state: MMState) -> None:
+        led = client.gui.add_number(
+            "LED",
+            state.test_led,
+            min=0,
+            step=1,
+            hint="Which LED to blink while you aim and tune. It blinks rather "
+            "than sitting there: in a dark frame a steady dot and a "
+            "reflection look alike, and one of them goes away.",
+        )
+
+        @led.on_update
+        @from_a_person
+        def _(event):
+            self._app.commands.later(self.set_led, int(event.target.value))
+
+    def add_exposure(self, client, state: MMState) -> None:
+        if not state.camera_controls_exposure:
+            client.gui.add_markdown(NO_EXPOSURE_NOTE)
+            return
+
+        client.gui.add_markdown(EXPOSURE_NOTE)
+        exposure = client.gui.add_text(
+            "Exposure",
+            exposure_text(state.camera.exposure),
+            hint="How dark the camera goes while scanning. Lower is darker.",
+        )
+
+        @exposure.on_update
+        @from_a_person
+        def _(event):
+            value = parse_exposure(event.target.value)
+            if value is not None:
+                self._app.commands.later(self.set_exposure, value)
+
+    def add_threshold(self, client, state: MMState) -> None:
+        threshold = client.gui.add_slider(
+            "Threshold",
+            0,
+            255,
+            1,
+            state.camera.threshold,
+            hint="How bright a pixel must be to count as an LED. Raise it if "
+            "the picture finds things that aren't LEDs.",
+        )
+
+        @threshold.on_update
+        @from_a_person
+        def _(event):
+            self._app.commands.later(self.set_threshold, int(event.target.value))
+
+    def belongs_to(self, client) -> bool:
+        return self._shown.shown_in(client)
+
+    def close(self) -> None:
+        self._shown.close_all()
+        self._preview = None
+
+    def is_open(self) -> bool:
+        return self._shown.any()
+
+    def show_frame(self, image) -> None:
+        if self._preview is not None:
+            self._preview.image = image

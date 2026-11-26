@@ -1,0 +1,139 @@
+"""Projects on disk: one .marimapper file each, holding the saved state."""
+
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+from pathlib import Path
+
+SUFFIX = ".marimapper"
+
+# Windows: os.replace fails while an indexer or scanner holds the file
+SAVE_ATTEMPTS = 5
+SAVE_RETRY_SECONDS = 0.05
+
+
+def data_directory() -> Path:
+    """Where this platform keeps an application's own files."""
+    if sys.platform == "win32":
+        root = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+    elif sys.platform == "darwin":
+        root = Path.home() / "Library" / "Application Support"
+    else:
+        root = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+
+    return Path(root) / "marimapper" / "projects"
+
+
+_directory = data_directory()
+
+
+def projects_directory() -> Path:
+    return _directory
+
+
+def use_directory(path) -> Path:
+    """Keep projects somewhere else, as --projects asks."""
+    global _directory
+    _directory = Path(path).expanduser()
+    return _directory
+
+
+def _root(directory) -> Path:
+    return Path(directory) if directory is not None else _directory
+
+
+def _replace(source: Path, destination: Path) -> None:
+    for attempt in range(SAVE_ATTEMPTS):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt == SAVE_ATTEMPTS - 1:
+                raise
+            time.sleep(SAVE_RETRY_SECONDS)
+
+
+def slugify(value, allow_unicode=False):
+    """
+    Taken from https://github.com/django/django/blob/master/django/utils/text.py
+    Convert to ASCII if 'allow_unicode' is False. Convert spaces or repeated
+    dashes to single dashes. Remove characters that aren't alphanumerics,
+    underscores, or hyphens. Convert to lowercase. Also strip leading and
+    trailing whitespace, dashes, and underscores.
+    """
+    value = str(value)
+    if allow_unicode:
+        value = unicodedata.normalize("NFKC", value)
+    else:
+        value = (
+            unicodedata.normalize("NFKD", value)
+            .encode("ascii", "ignore")
+            .decode("ascii")
+        )
+    value = re.sub(r"[^\w\s-]", "", value.lower())
+    return re.sub(r"[-\s]+", "-", value).strip("-_")
+
+
+class BadName(ValueError):
+    """A project name that cannot be a file in the projects directory."""
+
+
+def path_for(name: str, directory=None) -> Path:
+    """The project's file. Names are flat: a separator would write anywhere."""
+    root = _root(directory)
+    path = root / (name + SUFFIX)
+
+    if path.parent != root:
+        raise BadName(f"'{name}' is not a project name")
+
+    return path
+
+
+def list_projects(directory=None) -> list:
+    root = _root(directory)
+    root.mkdir(parents=True, exist_ok=True)
+
+    found = []
+    for filename in os.listdir(root):
+        if not filename.endswith(SUFFIX):
+            continue
+        if (root / filename).is_file():
+            found.append(filename[: -len(SUFFIX)])
+    return sorted(found)
+
+
+def exists(name: str, directory=None) -> bool:
+    return path_for(name, directory).is_file()
+
+
+def load(name: str, directory=None) -> dict:
+    with open(path_for(name, directory), "r") as file:
+        return json.load(file)
+
+
+def save(name: str, contents: dict, directory=None) -> None:
+    """Write the project atomically, so an interrupted save can't truncate it."""
+    path = path_for(name, directory)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+
+    with open(tmp_path, "w") as file:
+        file.write(json.dumps(contents, sort_keys=True, indent=4))
+
+    _replace(tmp_path, path)
+
+
+def rename(old: str, new: str, directory=None) -> None:
+    """Rename a project, inside the file as well as on it. Copied before removed."""
+    contents = load(old, directory)
+    contents["name"] = new
+    save(new, contents, directory)
+    delete(old, directory)
+
+
+def delete(name: str, directory=None) -> None:
+    """Remove the project file, and only that."""
+    os.remove(path_for(name, directory))

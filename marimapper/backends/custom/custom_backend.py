@@ -1,23 +1,21 @@
-import argparse
 import importlib.util
-from functools import partial
+from functools import lru_cache, partial
 from inspect import signature
 from pathlib import Path
 import os
 
 
-def custom_backend_factory(args: argparse.Namespace):
-    return partial(load_custom_backend, args.file)
+def factory(file):
+    return partial(load_custom_backend, Path(file))
 
 
-def custom_backend_set_args(parser):
-    parser.add_argument(
-        "file", type=Path, default=Path("my_backend.py"), help="The backend file"
-    )
+@lru_cache(maxsize=None)
+def load_custom_class(backend_file: Path):
+    """The Backend class in the file, without building one.
 
-
-def load_custom_backend(backend_file: Path):
-
+    Enough to ask what it offers -- a map download, say -- before anything
+    is connected. Read once per file.
+    """
     if not os.path.isfile(backend_file):
         raise RuntimeError(f"path {backend_file} does not exist")
 
@@ -29,7 +27,12 @@ def load_custom_backend(backend_file: Path):
 
     custom_backend_specs.loader.exec_module(custom_backend)
 
-    backend = custom_backend.Backend()
+    return custom_backend.Backend
+
+
+def load_custom_backend(backend_file: Path):
+
+    backend = load_custom_class(Path(backend_file))()
 
     check_backend(backend)
 

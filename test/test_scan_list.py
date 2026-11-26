@@ -1,0 +1,287 @@
+from dataclasses import replace
+
+from marimapper.ui.scan_list import ScanList, describe
+from marimapper.ui.state import Detection, MMState, Scan
+
+
+def a_scan(view_id=0, found=0, **changes):
+    """A scan that saw `found` LEDs, wherever it saw them."""
+    detections = [Detection(i, 0.5, 0.5) for i in range(found)]
+    return replace(Scan(view_id=view_id, detections=detections), **changes)
+
+
+def test_a_scan_without_a_label_is_named_by_its_view():
+    assert describe(a_scan(2)) == "Scan 2"
+
+
+def test_a_label_replaces_the_default_name():
+    assert describe(a_scan(2, label="front wall")) == "front wall"
+
+
+def test_the_led_count_comes_from_what_was_seen():
+    assert describe(a_scan(2, found=15, scan_range="0-20")) == "Scan 2 (15 LEDs, 0-20)"
+    assert describe(a_scan(2, found=15, scan_range="0-20", label="roof")) == (
+        "roof (15 LEDs, 0-20)"
+    )
+
+
+def test_a_scan_that_saw_nothing_does_not_claim_zero_leds():
+    assert describe(a_scan(2, found=0)) == "Scan 2"
+
+
+def test_the_row_says_what_the_scan_swept():
+    """Every strip is drawn across the same extent now, so a short strip is
+    short because the scan was -- and this is where you read which."""
+    assert describe(a_scan(2, found=3, scan_range="0-100,200-300")) == (
+        "Scan 2 (3 LEDs, 0-100,200-300)"
+    )
+
+
+def test_a_scan_from_before_ranges_says_how_far_it_reached():
+    assert describe(a_scan(2, found=15)) == "Scan 2 (15 LEDs, 0-14)"
+
+
+def test_a_scan_that_swept_nothing_and_saw_nothing_just_has_a_name():
+    assert describe(a_scan(2)) == "Scan 2"
+
+
+def test_the_signature_follows_everything_on_the_row():
+    state = MMState()
+    state.scans = [a_scan(0, found=4)]
+    before = ScanList.signature(state)
+
+    changes = (
+        {"enabled": False},
+        {"label": "x"},
+        {"detections": []},
+        # the range decides how wide the row's strip is drawn
+        {"scan_range": "0-999"},
+    )
+    for change in changes:
+        state.scans = [replace(a_scan(0, found=4), **change)]
+        assert ScanList.signature(state) != before, change
+
+
+def test_the_signature_follows_scans_being_added_and_removed():
+    state = MMState()
+    state.scans = [a_scan(0)]
+    one = ScanList.signature(state)
+
+    state.scans = [a_scan(0), a_scan(1)]
+    assert ScanList.signature(state) != one
+
+    state.scans = [a_scan(0)]
+    assert ScanList.signature(state) == one
+
+
+def test_active_scans_excludes_the_ones_switched_off():
+    state = MMState()
+    state.scans = [a_scan(0), a_scan(1, enabled=False), a_scan(2)]
+
+    assert [scan.view_id for scan in state.active_scans()] == [0, 2]
+
+
+# ----------------------------------------- the strip the row carries
+
+
+def test_the_strip_shows_what_was_missed_as_well_as_what_was_found():
+    """The only place a scan says which LEDs it did not see."""
+    import numpy as np
+    from marimapper.ui.scan_list import strip_for
+    from marimapper.ui.ui_style import Color
+
+    # asked for 0-3, saw 0 and 1
+    scan = replace(a_scan(0, found=2), scan_range="0-3")
+    strip = strip_for(scan)
+
+    shades = {tuple(strip[0, column]) for column in range(strip.shape[1])}
+    assert any(np.allclose(s, Color.YES, atol=60) for s in shades), "nothing found"
+    assert any(np.allclose(s, Color.WARNING, atol=60) for s in shades), "nothing missed"
+
+
+def test_a_scan_with_no_range_still_draws_what_it_saw():
+    """Imported scans, and any taken before the range was recorded."""
+    from marimapper.ui.scan_list import strip_for
+
+    strip = strip_for(a_scan(0, found=4))
+
+    assert strip.shape[0] > 0 and strip.shape[1] > 0
+
+
+# ------------------------------------------- one scale across all the rows
+
+
+def a_state(*scans_in) -> MMState:
+    state = MMState()
+    state.scans = list(scans_in)
+    return state
+
+
+def width_of(scan, span):
+    """The unstretched strip, which is one column per LED of the span."""
+    from marimapper.ui.custom_ui_elements import progress_image
+    from marimapper.ui import ranges
+
+    asked = ranges.selection(scan.scan_range) or sorted(
+        {d.led_id for d in scan.detections}
+    )
+    seen = {d.led_id for d in scan.detections}
+    return progress_image(asked, {led: led in seen for led in asked}, span).shape[1]
+
+
+def test_every_row_is_drawn_across_the_same_extent():
+    """The whole point: a scan of a tenth of the strip looks like a tenth."""
+    from marimapper.ui import scans as scans_module
+
+    small = replace(a_scan(0, found=2), scan_range="0-100")
+    large = replace(a_scan(1, found=2), scan_range="0-1600")
+    span = scans_module.span(a_state(small, large))
+
+    assert width_of(small, span) == width_of(large, span)
+
+
+def test_a_scan_takes_the_share_of_the_width_it_swept():
+    from marimapper.ui.custom_ui_elements import progress_image
+    from marimapper.ui.ui_style import Color
+    from marimapper.ui import ranges
+
+    import numpy as np
+
+    asked = ranges.selection("0-99")
+    strip = progress_image(asked, {led: True for led in asked}, (0, 999))[0]
+
+    skipped = np.array(Color.SKIPPED)
+    its_own = sum(
+        1
+        for column in strip
+        if not (
+            np.allclose(column, skipped, atol=2)
+            or np.allclose(column, np.round(skipped * 0.8), atol=2)
+        )
+    )
+
+    assert strip.shape[0] == 1000, "it was not drawn across the span"
+    assert its_own == 100, "it did not take a tenth of it"
+
+
+def test_a_strip_with_no_span_still_fills_itself():
+    """Scan Control draws its own, and is not part of the shared scale."""
+    from marimapper.ui.custom_ui_elements import progress_image
+
+    assert progress_image([0, 1, 2], {}).shape[1] == 3
+
+
+def test_leds_outside_the_span_are_not_drawn():
+    """A span is somebody else's extent and may not reach this scan."""
+    from marimapper.ui.custom_ui_elements import progress_image
+
+    strip = progress_image([0, 1, 900], {}, (0, 9))
+
+    assert strip.shape[1] == 10, "it grew to fit an LED it was not drawn for"
+
+
+def test_a_new_scan_rescales_the_rows_that_were_already_there():
+    """Every strip is drawn across the span, so one arriving redraws all."""
+    state = MMState()
+    state.scans = [replace(a_scan(0, found=2), scan_range="0-100")]
+    before = ScanList.signature(state)
+
+    state.scans = state.scans + [replace(a_scan(1, found=2), scan_range="0-1600")]
+
+    assert ScanList.signature(state) != before
+
+
+def test_the_span_moving_on_its_own_still_redraws():
+    """The rest of the signature is per-scan fields and a detection count,
+    and the span is neither: a scan with no range is measured by where its
+    detections are, which can move without any of them changing."""
+    state = MMState()
+    state.scans = [Scan(view_id=0, detections=[Detection(0, 0.5, 0.5)])]
+    before = ScanList.signature(state)
+
+    # same scan, same count, same everything the row says -- 500 LEDs away
+    state.scans = [Scan(view_id=0, detections=[Detection(500, 0.5, 0.5)])]
+
+    assert ScanList.signature(state) != before
+
+
+# ------------------------------------------------- what a row is made of
+
+
+class Recorded:
+    def __init__(self, kind, label=None, value=None):
+        self.kind = kind
+        self.label = label
+        self.value = value
+        self.visible = True
+
+    def on_update(self, handler):
+        return handler
+
+    def on_click(self, handler):
+        return handler
+
+    def remove(self):
+        pass
+
+
+class RecordingGui:
+    """Enough of viser's gui to see what a row is built out of."""
+
+    def __init__(self):
+        self.made = []
+
+    def _made(self, widget):
+        self.made.append(widget)
+        return widget
+
+    def add_markdown(self, content):
+        return self._made(Recorded("markdown", content))
+
+    def add_checkbox(self, label, value, **kwargs):
+        return self._made(Recorded("checkbox", label, value))
+
+    def add_image(self, image, **kwargs):
+        return self._made(Recorded("image"))
+
+    def add_button(self, label, **kwargs):
+        return self._made(Recorded("button", label))
+
+
+class Container:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+def a_row(scan):
+    gui = RecordingGui()
+    rows = ScanList(gui, Container(), commands=None, app=None)
+    rows.rebuild(a_state(scan))
+    return gui.made
+
+
+def test_the_name_is_not_squeezed_into_the_checkbox():
+    """It was the checkbox's label, and a long one wrapped into the sliver
+    of width the checkbox left over."""
+    made = a_row(replace(a_scan(0, found=813), label="led_map_2d_1"))
+
+    names = [w for w in made if w.kind == "markdown" and "led_map_2d_1" in w.label]
+    assert names, "the scan's name is not on a line of its own"
+
+
+def test_the_checkbox_is_just_the_switch():
+    made = a_row(replace(a_scan(0, found=813), label="led_map_2d_1"))
+
+    (box,) = [w for w in made if w.kind == "checkbox"]
+    assert box.label == "Enable"
+    assert box.value is True
+
+
+def test_a_row_still_has_its_strip_and_its_delete():
+    made = a_row(a_scan(0, found=3))
+
+    assert [w for w in made if w.kind == "image"], "no strip"
+    assert [w for w in made if w.kind == "button" and w.label == "Delete"], "no delete"

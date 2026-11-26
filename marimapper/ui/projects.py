@@ -1,0 +1,133 @@
+"""The open project: opening, starting, switching, and when to save.
+
+Opening and starting both end in switched(). A saved field changing is
+written within SAVE_SOON_SECONDS; switching and quitting save at once.
+"""
+
+import logging
+import time
+from pathlib import Path
+
+from marimapper.ui.commands import needs_the_camera
+from marimapper.ui import imports, project
+from marimapper.ui.pipeline_events import PipelineError
+from marimapper.ui.state import MMState
+
+# a cap, not a restarting delay: a dragged slider is dozens of changes a second
+SAVE_SOON_SECONDS = 2.0
+
+
+class Projects:
+    def __init__(self, app):
+        self._app = app
+        self._state = app.state
+        self._save_due_at = None  # when a save_soon() falls due
+
+    def refuse_while_scanning(self) -> None:
+        if self._state.mid_scan():
+            raise PipelineError(
+                "Finish the scan, and save or discard it, before changing project"
+            )
+
+    @needs_the_camera
+    def load(self, name: str) -> None:
+        """Open a saved project, once the backend is down."""
+        self.refuse_while_scanning()
+        logging.info("Marimapper UI loading project")
+        self.save()
+        self._app.led_backend.disconnect(then=lambda: self.opened(name))
+
+    @needs_the_camera
+    def new(self, name: str) -> None:
+        """Start an empty project, once the backend is down."""
+        self.refuse_while_scanning()
+        self.save()
+        self._app.led_backend.disconnect(then=lambda: self.started(name))
+
+    def opened(self, name: str) -> None:
+        try:
+            self._state.load_json(project.load(name))
+        except (OSError, ValueError, TypeError, KeyError) as broken:
+            # load_json is all or nothing, so the open project is intact
+            raise PipelineError(f"Could not open {name}: {broken}")
+
+        self.switched(name)
+        # the map is never saved, so build one whatever auto-reconstruct says
+        self._app.mapping.reconstruct_now()
+        logging.info("Marimapper UI loaded project")
+
+    def started(self, name: str) -> None:
+        self._state.load_json(MMState().to_json())
+        self.switched(name)
+        self.save()
+
+    def switched(self, name: str) -> None:
+        """Clear what the last project left behind, whichever way this one arrived."""
+        app, state = self._app, self._state
+        # the filename names the project, not the copy inside it
+        state.name = name
+
+        # the last project's scans share view ids with this one's
+        app.scanning.abandon()
+        state.forget_project()
+        app.mapping.clear_map()
+
+        # both panels show what this project saved
+        app.led_backend.choose(state.backend)
+        app.camera_panel.fill(state)
+        app.cameras.take_saved()
+        app.cameras.refresh()
+
+        # what was just read in is not a change
+        state.take_project_changed()
+
+    @needs_the_camera
+    def import_from(self, name: str, directory=None) -> None:
+        """Start a project under this name from a directory of 2D maps."""
+        self.refuse_while_scanning()
+        directory = Path(directory or self._app.import_from or "")
+
+        try:
+            found = imports.scans_from(directory)
+        except imports.NothingToImport as empty:
+            raise PipelineError(str(empty))
+
+        self.started(name)
+        self._state.scans = found
+        self._app.mapping.request_reconstruction()
+        self._app.notify_all(f"Imported {len(found)} scans from {directory}")
+
+    def rename(self, old: str, new: str) -> None:
+        """Rename a project; the open one is saved first."""
+        if old == self._state.name:
+            self.save()
+
+        project.rename(old, new)
+
+        if old == self._state.name:
+            self._state.name = new
+
+        self._app.notify_all(f"Renamed {old} to {new}")
+
+    def delete(self, name: str) -> None:
+        project.delete(name)
+        self._app.notify_all(f"Deleted project {name}")
+
+    def save_soon(self) -> None:
+        """Save within SAVE_SOON_SECONDS, however many more changes come first."""
+        if self._save_due_at is None:
+            self._save_due_at = time.time() + SAVE_SOON_SECONDS
+
+    def save(self) -> None:
+        self._save_due_at = None
+        if not self._state.name:
+            return
+
+        project.save(self._state.name, self._state.to_json())
+        logging.info("Marimapper UI saved project")
+
+    def tick(self) -> None:
+        if self._state.take_project_changed():
+            self.save_soon()
+        if self._save_due_at is not None and time.time() >= self._save_due_at:
+            self.save()

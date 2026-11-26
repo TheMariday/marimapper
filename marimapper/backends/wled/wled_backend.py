@@ -1,15 +1,10 @@
 import requests
 from ipaddress import ip_address
 from functools import partial
-import argparse
 
 
-def wled_backend_factory(argparse_args: argparse.Namespace):
-    return partial(Backend, argparse_args.server)
-
-
-def wled_backend_set_args(parser):
-    parser.add_argument("--server", default="4.3.2.1")
+def factory(server):
+    return partial(Backend, server)
 
 
 class Backend:
@@ -25,12 +20,14 @@ class Backend:
 
         self.state_endpoint = f"http://{wled_base_url}/json/state"
         self.info_endpoint = f"http://{wled_base_url}/json/info"
+        # one connection kept open, rather than a new one for every LED
+        self.session = requests.Session()
         self.reset_wled()
 
     def get_led_count(self):
 
         # Send the HTTP GET request to WLED info API
-        response = requests.get(self.info_endpoint)
+        response = self.session.get(self.info_endpoint)
 
         # Get the LED Count straight from the WLED Device :D
         if response.status_code != 200:
@@ -52,7 +49,7 @@ class Backend:
         }
 
         # Send the HTTP POST request to WLED API
-        response = requests.post(self.state_endpoint, json=payload)
+        response = self.session.post(self.state_endpoint, json=payload)
 
         # Check if the request was successful (HTTP status code 200)
         if response.status_code != 200:
@@ -66,10 +63,14 @@ class Backend:
         payload = {"seg": {"i": [led_index, "FFFFFF" if on else "000000"]}}
 
         # Send the HTTP POST request to WLED API
-        response = requests.post(self.state_endpoint, json=payload)
+        response = self.session.post(self.state_endpoint, json=payload)
 
         # Check if the request was successful (HTTP status code 200)
         if response.status_code != 200:
             raise ConnectionError(
                 f"WLED Backend failed to set LED state. Status code: {response.status_code}"
             )
+
+    def close(self):
+        """Put the connection down; asked for by the loop when it stops."""
+        self.session.close()

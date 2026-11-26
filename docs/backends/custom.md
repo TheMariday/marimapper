@@ -25,15 +25,53 @@ class Backend:
         #     some_led_library.set_led(led_index, (0, 0, 0))
 ```
 
-Fill out the blanks and check it by running `marimapper_check_backend custom my_backend.py` in the same directory
+Fill out the blanks and start marimapper with it:
 
-Once you've checked it works, you can run marimapper in the same directory with `marimapper custom my_backend.py` and it will use your backend!
+`marimapper --custom-backend my_backend.py`
 
-But my backend requires a library! Like `requests`! What do?
+Your backend is now at the top of the **Backend Type** dropdown, named after your file, so `my_backend`.
+Pick it and press **Connect**. If something's not right in your file, this is where you'll hear about it.
+
+Then press **Configure** and your chosen LED should blink. If it does, you're ready to scan!
+
+## Extra credit
+
+Does your controller want the finished map too? Add any of these to your `Backend` and marimapper will pick them up:
+
+```python
+    def upload_map(self, positions: dict) -> None:
+        # positions is {led_index: (x, y, z)}, send it to your controller!
+        # This gets you an "Upload map to my_backend" button on the File tab
+
+    @staticmethod
+    def download_map(positions: dict, led_count: int) -> tuple[str, bytes]:
+        # Turn positions into whatever file your controller likes to eat
+        # led_count is how many LEDs the file needs room for, some may not have a position
+        # This gets you a "my_backend map" button on the File tab
+        return "my_map.json", b"..."
+
+    def close(self) -> None:
+        # Let go of any ports or threads, this is called when you press Disconnect
+
+    def blackout(self, last_lit) -> None:
+        # Turn everything off! Every time marimapper turns an LED off, it comes through here
+        # last_lit is the only LED marimapper could have lit, so turning off just that one is fine
+        # It's None when marimapper doesn't know, like the first time after connecting,
+        # when your controller might still be playing its own show. Then, turn off the lot
+        # Without this, marimapper uses set_led(last_lit, False) instead, or LED 0 when it's None
+```
+
+The map comes out the way it's turned in the 3D view, so line it up under **Orientation** first.
+
+## But my backend requires a library! Like `requests`! What do?
 
 Pip: `pip install requests`
-PipX:`pipx inject marimapper requests`
-UV: `uv tool install marimapper --with requests`
 
-If you think others would find your backend useful (behave), please drop me a Github Issue, 
+PipX: `pipx inject marimapper requests`
+
+UV: `uv tool install git+https://github.com/TheMariday/marimapper --with requests`
+
+If you think others would find your backend useful (behave), please drop me a Github Issue,
 find me on Telegram or open a pull request so we can add it into marimapper!
+
+There's a guide for that [here](../../marimapper/backends/backend_writing_guide.md)

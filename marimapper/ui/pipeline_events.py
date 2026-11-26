@@ -1,0 +1,91 @@
+"""What crosses the seam between the UI and the capture pipeline."""
+
+from dataclasses import dataclass
+from typing import Optional, Union
+
+
+class PipelineError(RuntimeError):
+    """The pipeline could not be started, with a reason worth showing a user."""
+
+
+@dataclass
+class CameraSpec:
+
+    device: int | str  # an index, or a network stream's address
+    exposure: int = -10
+    threshold: int = 128
+    # part of the spec, so a reopened camera comes back the way it went
+    dark: bool = False
+    # a webcam's (width, height) and format; None leaves it to the camera
+    resolution: tuple | None = None
+    fourcc: str | None = None
+
+
+@dataclass
+class Frame:
+
+    jpeg: bytes
+
+
+@dataclass
+class Detected:
+    """One LED of a scan dealt with. A hit carries where it was seen, normalised."""
+
+    led_id: int
+    found: bool
+    view_id: int = -1
+    point: Optional[tuple] = None
+
+
+@dataclass
+class ScanFinished:
+    view_id: int
+    kept: bool  # False when discarded, because it found nothing
+    stopped: bool = False
+    moved: bool = False
+
+    def needs_asking(self) -> bool:
+        """Found something, but whether it is worth keeping is not ours to say."""
+        return self.kept and (self.stopped or self.moved)
+
+
+@dataclass
+class Reconstructed:
+
+    leds_3d: list
+
+
+@dataclass
+class CameraLost:
+
+    message: str
+
+
+@dataclass
+class ReconstructFailed:
+    """A reconstruction raised, or its process died. The last map stands."""
+
+    message: str
+
+
+@dataclass
+class PipelineStopped:
+
+    message: str
+
+
+@dataclass
+class ScanFailed:
+    message: str
+
+
+Event = Union[
+    Frame,
+    Detected,
+    ScanFinished,
+    ScanFailed,
+    Reconstructed,
+    ReconstructFailed,
+    CameraLost,
+    PipelineStopped,
+]

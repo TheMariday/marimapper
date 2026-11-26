@@ -1,0 +1,337 @@
+import viser
+
+from marimapper.backends import backend_utils
+from marimapper.database_populator import CAMERA_MODELS
+from marimapper.ui.commands import from_a_person
+from marimapper.ui import custom_ui_elements as viser_custom
+
+from marimapper.ui import ranges
+from marimapper.ui import exports
+from marimapper.ui import backends
+from marimapper.ui.state import MMState
+from marimapper.ui.ui_style import BELOW_EVERYTHING, CONNECT, draw_connect
+
+
+def set_value(handle, value):
+    """Write a widget only when it would change: writing always fights typing."""
+    if handle.value != value:
+        handle.value = value
+
+
+NO_LIMIT = -1
+
+
+def parse_delay(text: str):
+    """Seconds typed into the delay box, or None while it isn't a number."""
+    try:
+        seconds = float(text.strip())
+    except ValueError:
+        return None
+    return seconds if 0 <= seconds < float("inf") else None
+
+
+def duration(seconds: float) -> str:
+    """45s, 3m 05s, 1h 02m."""
+    seconds = int(round(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, seconds = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m {seconds:02d}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes:02d}m"
+
+
+def scan_speed(reached: int, total: int, elapsed: float) -> str:
+    """Speed and time left, averaged over the whole scan so hidden LEDs don't jolt it."""
+    if reached == 0 or elapsed <= 0:
+        return "Starting..."
+    rate = reached / elapsed
+    left = max(0, total - reached) / rate
+    return f"**{rate:.1f}** LEDs/s, about **{duration(left)}** left"
+
+
+def delay_text(seconds: float) -> str:
+    return f"{seconds:g}"
+
+
+class MarimapperSidebar:
+
+    def __init__(self, gui: viser.GuiApi, state: MMState):
+
+        self.state = state
+
+        self.project_name_text = gui.add_markdown("Unknown")
+
+        self.tabs = gui.add_tab_group()
+
+        with self.tabs.add_tab("Capture", icon=viser.Icon.DEVICE_COMPUTER_CAMERA):
+
+            # filled in by CameraPanel
+            self.camera_folder = gui.add_folder("Camera")
+
+            self.backend_folder = gui.add_folder("Backend")
+            with self.backend_folder:
+                self.backend_dropdown = gui.add_dropdown(
+                    "Backend Type", backends.choices(), initial_value=backends.CHOOSE
+                )
+                self.led_driver_ui = None
+                # pinned under the driver's settings, which are added later
+                self.led_driver_connect = gui.add_button(
+                    "Connect",
+                    color=CONNECT,
+                    order=BELOW_EVERYTHING,
+                    hint="Opens the LED driver. Nothing can light an LED "
+                    "until this is done.",
+                )
+
+            with gui.add_folder("Configure"):
+                self.configure_button = gui.add_button(
+                    "Configure",
+                    hint="Look through the camera at the exposure a scan uses, "
+                    "and set what counts as an LED. Scanning waits for this.",
+                )
+
+            with gui.add_folder("Scan Control"):
+
+                self.scan_start_button = gui.add_button("Start Scan")
+                self.scan_stop_button = gui.add_button("Stop Scan", disabled=True)
+
+                self.scan_range_text = gui.add_text(
+                    "LEDs",
+                    state.scan_range,
+                    hint="Which LEDs to scan. A range like 0-600, a list like "
+                    "0,45,100-200, or any mixture. Both ends are included.",
+                )
+                self.scan_range_summary = gui.add_markdown(
+                    ranges.describe(state.scan_range)
+                )
+
+                self.scan_progress = viser_custom.CustomProgress(gui)
+                self.scan_speed = gui.add_markdown("", visible=False)
+
+                self.check_movement_checkbox = gui.add_checkbox(
+                    "Check for movement",
+                    state.check_movement,
+                    hint="Sweep the first LED again at the end, and warn if it "
+                    "has moved.",
+                )
+
+        with self.tabs.add_tab("Scans", icon=viser.Icon.LIST):
+            # filled in by ScanList
+            self.scans_folder = gui.add_folder("Scans")
+
+        with self.tabs.add_tab("Reconstruction", icon=viser.Icon.CIRCUIT_CHANGEOVER):
+
+            with gui.add_folder("Reconstruct"):
+                self.reconstruction_status = gui.add_markdown("Done")
+                self.auto_reconstruct_checkbox = gui.add_checkbox(
+                    "Auto-reconstruct",
+                    state.auto_reconstruct,
+                    hint="Rebuild the map whenever the scans or these settings "
+                    "change. Turn it off to make several changes and rebuild "
+                    "once.",
+                )
+                self.reconstruct_delay_text = gui.add_text(
+                    "Delay (s)",
+                    delay_text(state.reconstruct_delay),
+                    visible=state.auto_reconstruct,
+                    hint="While a scan runs, how long to wait after one "
+                    "reconstruction before starting the next. 0 keeps up as "
+                    "fast as it can; more leaves the machine some room.",
+                )
+                self.reconstruct_now_button = gui.add_button(
+                    "Reconstruct now",
+                    icon=viser.Icon.REFRESH,
+                    visible=not state.auto_reconstruct,
+                )
+
+            with gui.add_folder("Statistics"):
+                self.reconstruction_statistics = gui.add_markdown(
+                    "some statistics here"
+                )
+
+            with gui.add_folder("Post-processing"):
+                self.reconstruction_processing_gap_fill_number = gui.add_number(
+                    "Max gap fill",
+                    state.led_fill,
+                    min=NO_LIMIT,
+                    step=1,
+                    hint="The most missing LEDs in a row that are filled in "
+                    "between their neighbours. -1 is no limit.",
+                )
+                self.reconstruction_processing_spacing_error_number = gui.add_number(
+                    "Max spacing error",
+                    state.interpolation_max_error,
+                    min=NO_LIMIT,
+                    step=0.05,
+                    hint="How far a gap's ends may be from where even spacing "
+                    "would put them, as a fraction of the spacing, for the gap "
+                    "to be filled. 0.2 is within 20%. -1 is no limit.",
+                )
+
+                self.camera_model_dropdown = gui.add_dropdown(
+                    "Camera model",
+                    tuple(CAMERA_MODELS),
+                    initial_value=state.camera_model,
+                    hint="How colmap models the lens. SIMPLE_RADIAL suits most "
+                    "webcams; a wider lens may want OPENCV.",
+                )
+
+            with gui.add_folder("Orientation"):
+                self.reset_transform_button = gui.add_button(
+                    "Reset transform",
+                    icon=viser.Icon.ROTATE,
+                    hint="Puts the map back where the reconstruction left it.",
+                )
+
+        with self.tabs.add_tab("File", icon=viser.Icon.FILE_DOWNLOAD):
+
+            with gui.add_folder("Project"):
+                self.file_project_load_button = gui.add_button("Load Project")
+                self.file_project_new_button = gui.add_button("New Project")
+
+            with gui.add_folder("Export"):
+                self.export_2d_button = gui.add_button(
+                    exports.SCANS_2D,
+                    hint="Downloads a zip, one index,u,v CSV per enabled scan.",
+                )
+                self.export_3d_button = gui.add_button(
+                    exports.MAP_3D_KIND,
+                    hint="Downloads the reconstruction as index,x,y,z with normals.",
+                )
+                self.export_3d_ply_button = gui.add_button(
+                    exports.MAP_3D_KIND_PLY,
+                    hint="Downloads the reconstruction as a PLY point cloud, "
+                    "one vertex per LED index.",
+                )
+                # one per driver offering its own map file
+                self.export_driver_buttons = {
+                    spec.download_label(): gui.add_button(
+                        spec.download_label(),
+                        hint=f"Downloads the reconstruction as a {spec.name} map.",
+                    )
+                    for spec in backend_utils.downloads()
+                }
+                self.export_summary = gui.add_markdown("_Nothing exported yet_")
+
+            self.upload_folder = gui.add_folder("Upload")
+            with self.upload_folder:
+                self.upload_map_button = gui.add_button(
+                    "Upload map",
+                    hint="Sends the reconstruction to the connected controller. "
+                    "Connect it under Capture first.",
+                )
+
+        @self.backend_dropdown.on_update
+        @from_a_person
+        def _(event):
+            self.state.backend = backends.name_for(self.backend_dropdown.value)
+
+        self.bind(self.reconstruction_processing_gap_fill_number, "led_fill")
+        self.bind(
+            self.reconstruction_processing_spacing_error_number,
+            "interpolation_max_error",
+        )
+        self.bind(self.camera_model_dropdown, "camera_model")
+        self.bind(self.check_movement_checkbox, "check_movement")
+
+        self.bind(self.scan_range_text, "scan_range")
+
+    def bind(self, handle, field_name: str):
+
+        @handle.on_update
+        @from_a_person
+        def _(event):
+            setattr(self.state, field_name, handle.value)
+
+    def set_led_driver_ui(self, led_driver_ui):
+        self.led_driver_ui = led_driver_ui
+
+    def render(self, state: MMState, configuring: bool = False, capture=None):
+        """Write the state out to the widgets: the only place that does.
+
+        capture is the scan in flight, which the strip and speed line show.
+        """
+
+        self.project_name_text.content = state.name if state.name else "Unknown"
+
+        self.reconstruction_status.content = (
+            "Reconstructing" if state.reconstructing else "Done"
+        )
+        set_value(self.auto_reconstruct_checkbox, state.auto_reconstruct)
+        self.reconstruct_now_button.visible = not state.auto_reconstruct
+        self.reconstruct_delay_text.visible = state.auto_reconstruct
+        # only when it says something else, or it fights "1." on the way to "1.5"
+        if parse_delay(self.reconstruct_delay_text.value) != state.reconstruct_delay:
+            set_value(self.reconstruct_delay_text, delay_text(state.reconstruct_delay))
+        self.reconstruct_now_button.disabled = state.reconstructing
+
+        self.reconstruction_statistics.content = (
+            f"**{state.reconstructed_count}** LEDs reconstructed "
+            f"from **{len(state.active_scans())}** scans"
+        )
+
+        set_value(self.backend_dropdown, backends.chosen(state.backend))
+        set_value(self.scan_range_text, state.scan_range)
+        self.scan_range_summary.content = ranges.describe(state.scan_range)
+
+        # a scan in flight owns the strip; after, it is the selection
+        if capture is not None:
+            self.scan_progress.sweep(capture.led_ids, capture.results())
+        else:
+            self.scan_progress.show(
+                ranges.selection(state.scan_range), state.last_sweep
+            )
+        set_value(self.reconstruction_processing_gap_fill_number, state.led_fill)
+        set_value(
+            self.reconstruction_processing_spacing_error_number,
+            state.interpolation_max_error,
+        )
+        set_value(self.camera_model_dropdown, state.camera_model)
+        set_value(self.check_movement_checkbox, state.check_movement)
+
+        self.scan_stop_button.disabled = not state.scanning
+        self.scan_speed.visible = state.scanning
+        if capture is not None:
+            self.scan_speed.content = scan_speed(*capture.progress())
+        self.export_summary.content = state.export_note or "_Nothing exported yet_"
+        self.reset_transform_button.disabled = state.map_transform.is_identity()
+
+        self.configure_button.label = (
+            "Reconfigure" if state.camera.prepared else "Configure"
+        )
+        self.configure_button.disabled = bool(state.why_not_configure()) or configuring
+        self.scan_start_button.disabled = bool(state.why_not_scan())
+
+        self.file_project_load_button.disabled = state.mid_scan()
+        self.file_project_new_button.disabled = state.mid_scan()
+
+        self.scan_range_text.disabled = state.scanning
+
+        self.export_2d_button.disabled = not state.active_scans()
+        self.export_3d_button.disabled = state.reconstructed_count == 0
+        self.export_3d_ply_button.disabled = state.reconstructed_count == 0
+        for button in self.export_driver_buttons.values():
+            button.disabled = state.reconstructed_count == 0
+
+        self.upload_folder.visible = bool(state.upload_to)
+        self.upload_map_button.label = (
+            "Uploading..."
+            if state.uploading_map
+            else f"Upload map to {state.upload_to}"
+        )
+        self.upload_map_button.disabled = bool(state.why_not_upload())
+
+        # the driver is built in the backend thread, so its settings are fixed
+        if self.led_driver_ui is not None:
+            self.led_driver_ui.disabled(state.backend_connected)
+
+        self.backend_dropdown.disabled = state.backend_connected
+        draw_connect(
+            self.led_driver_connect,
+            connected=state.backend_connected,
+            busy=state.connecting,
+            ready=bool(state.backend),
+            scanning=state.scanning,
+        )

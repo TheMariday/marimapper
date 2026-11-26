@@ -1,51 +1,43 @@
-import os
-from pathlib import Path
+"""Detection on rendered frames, checked against the maps committed with them.
+
+The 9-point box was rendered from nine cameras, one frame per LED. Finding
+the LED in each frame has to give back the 2D maps committed beside the
+renders -- which the reconstruction tests read as their sample scans.
+"""
+
+import pytest
+
 from marimapper.camera import Camera
 from marimapper.detector import find_led
-from marimapper.file_tools import write_2d_leds_to_file, load_detections
+from marimapper.file_tools import leds_2d_csv, load_detections
 from marimapper.led import LED2D
-from utils import get_test_dir
+from utils import SCANS, get_test_dir
 
 
-def test_capture_sequence():
-    output_dir_full = get_test_dir("scan")
-
-    os.makedirs(output_dir_full, exist_ok=True)
-
-    for view_index in range(9):
-
-        cam = Camera(
-            get_test_dir(
-                f"MariMapper-Test-Data/9_point_box/cam_{view_index}/capture_%04d.png"
-            )
-        )
-
-        leds = []
-
-        for led_id in range(24):
-
-            point = find_led(cam, display=False)
-
-            if point:
-                leds.append(LED2D(led_id, 0, point))
-
-        filepath = output_dir_full / f"led_map_2d_{view_index:04}.csv"
-
-        write_2d_leds_to_file(leds, filepath)
+def detected(view_index: int) -> list:
+    cam = Camera(get_test_dir(f"{SCANS}/cam_{view_index}/capture_%04d.png"))
+    leds = []
+    for led_id in range(24):
+        point = find_led(cam, display=False)
+        if point:
+            leds.append(LED2D(led_id, 0, point))
+    return leds
 
 
-def test_capture_sequence_correctness():
-    output_dir_full = get_test_dir("scan")
+@pytest.mark.parametrize("view_index", range(9))
+def test_detection_gives_back_the_committed_map(view_index):
+    committed = get_test_dir(f"{SCANS}/led_map_2d_{view_index:04}.csv")
 
-    for view_index in range(9):
+    found = leds_2d_csv(detected(view_index))
 
-        filepath = Path(output_dir_full, f"led_map_2d_{view_index:04}.csv")
+    assert found == committed.read_text().replace("\r\n", "\n").strip()
 
-        leds = load_detections(filepath, view_index)
 
-        if view_index in [0, 4, 8]:
-            assert (  # If it's a straight on view, there should be 9 points
-                len(leds) == 9
-            )
-        else:
-            assert len(leds) == 15  # If it's a diagonal-ish view, then we see 15 points
+@pytest.mark.parametrize("view_index", range(9))
+def test_each_view_sees_the_leds_it_should(view_index):
+    leds = load_detections(
+        get_test_dir(f"{SCANS}/led_map_2d_{view_index:04}.csv"), view_index
+    )
+
+    # straight on, the front nine; at an angle, fifteen of them
+    assert len(leds) == (9 if view_index in [0, 4, 8] else 15)

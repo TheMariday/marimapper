@@ -2,11 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import pycolmap
 
-from marimapper.database_populator import (
-    populate_database,
-    camera_model_radial,
-    camera_model_type,
-)
+from marimapper.database_populator import DEFAULT_CAMERA_MODEL, populate_database
 from marimapper.led import LED3D, LED2D, get_view_ids
 from marimapper.model import binary_to_led_map_3d
 from marimapper.utils import SupressLogging
@@ -17,17 +13,16 @@ logger = get_logger()
 
 def sfm(
     leds_2d: list[LED2D],
-    camera_model: camera_model_type = camera_model_radial,
+    camera_model: str = DEFAULT_CAMERA_MODEL,
     camera_fov: int = 60,
 ) -> list[LED3D]:
-    # if no leds, don't bother
+    """Reconstruct a 3D map from 2D detections, all views sharing one camera."""
     if len(leds_2d) == 0:
         logger.debug("no leds :(")
         return []
 
     logger.debug("Reconstructing science...")
 
-    # also if we're just on 1 view, don't bother
     if len(get_view_ids(leds_2d)) <= 1:
         logger.debug("<= 1 view :(")
         return []
@@ -42,6 +37,10 @@ def sfm(
         options.min_num_matches = 9  # default 15
         options.mapper.abs_pose_min_num_inliers = 9  # default 30
         options.mapper.init_min_num_inliers = 50  # used to be 100
+        # colmap's defaults, set because they matter: intrinsics are refined from
+        # every view, not taken from the stated fov
+        options.ba_refine_focal_length = True
+        options.ba_refine_extra_params = True
 
         with SupressLogging():
             pycolmap.incremental_mapping(
@@ -51,12 +50,8 @@ def sfm(
                 options=options,
             )
 
-        # NOTE!
-        # There might be more map folders than just "0", however this is the base section and only the one we're
-        # interested in at the moment. We could iterate through all avaliable maps
-        # However I think it might be misleading or confusing as they will appear with no relative transform.
-        # Because of this, lots of existing functionality like inter-led distance might break
-        # Leaving it out for now but perhaps something to come back to.
+        # NOTE: colmap may return more maps than "0", but only the first is used:
+        # others would have no transform relative to it.
 
         leds_3d = []
         for map_id in range(0, 10):
