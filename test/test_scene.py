@@ -4,6 +4,7 @@ import pytest
 from marimapper.led import LED3D, View
 from marimapper.scene import (
     MAX_STRIP_DISTANCE,
+    PARKED_ROOT,
     UnplacedView,
     get_all_views,
     strip_segments,
@@ -216,8 +217,8 @@ def drawn_with(seen, leds=None):
 def test_a_placed_camera_is_drawn_with_its_dots_and_name():
     made = drawn_with({3: UnplacedView(3, [(0.25, 0.5)], label="from the left")})
 
-    assert "/map/0/views/3" in made, "the placed camera was not drawn"
-    assert made["/map/0/views/3"].get("image") is None, "a picture hides the map"
+    assert "/map/0/views/3/camera" in made, "the placed camera was not drawn"
+    assert made["/map/0/views/3/camera"].get("image") is None, "a picture hides the map"
     assert len(made["/map/0/views/3/dots"]["points"]) == 1, "it lost its detections"
     assert made["/map/0/views/3/name"]["text"] == "from the left"
 
@@ -300,6 +301,21 @@ class Gizmo:
         self.removed = True
 
 
+class Frame:
+    """A frame's handle: where it is, and every move it is given."""
+
+    def __init__(self, name, position=(0.0, 0.0, 0.0), wxyz=(1.0, 0.0, 0.0, 0.0), **k):
+        self.name = name
+        self.moves = []
+        self.__dict__["position"] = position
+        self.__dict__["wxyz"] = wxyz
+
+    def __setattr__(self, key, value):
+        if key in ("position", "wxyz"):
+            self.moves.append((key, value))
+        super().__setattr__(key, value)
+
+
 class Scene:
     """Enough viser to see what a render asks for."""
 
@@ -313,7 +329,11 @@ class Scene:
         pass
 
     def add_frame(self, name, **k):
-        pass
+        frame = Frame(name, **k)
+        if name != "/origin":
+            self.paths.append(name)
+            self.made[name] = k
+        return frame
 
     def add_grid(self, name, **k):
         pass
@@ -358,9 +378,26 @@ def test_everything_a_map_owns_hangs_under_its_gizmo():
 
     root = map_path(0)
     assert scene.gizmos[0].name == root
-    assert scene.paths, "nothing was drawn"
-    for path in scene.paths:
+    owned = [path for path in scene.paths if not path.startswith(PARKED_ROOT)]
+    assert owned, "nothing was drawn"
+    for path in owned:
         assert path.startswith(root + "/"), f"{path} would not move with the map"
+
+
+def test_parked_cameras_stay_put_when_the_map_is_moved():
+    """Unplaced and turned off, they are not part of the map."""
+    from marimapper.scene import SceneRenderer, map_path
+
+    scene = Scene()
+    SceneRenderer(scene).render(
+        a_map(),
+        unplaced=[UnplacedView(9, [(0.5, 0.5)])],
+        disabled=[UnplacedView(8, [(0.5, 0.5)], disabled=True)],
+    )
+
+    parked = [path for path in scene.paths if path.startswith(PARKED_ROOT + "/")]
+    assert {"/parked/unplaced/9/camera", "/parked/disabled/8/camera"} <= set(parked)
+    assert not [path for path in parked if path.startswith(map_path(0))]
 
 
 def test_the_gizmo_is_made_once_however_often_the_map_redraws():
@@ -468,7 +505,7 @@ def test_drawing_the_same_scene_twice_sends_nothing_the_second_time():
 
 def test_a_scan_in_flight_resends_only_its_own_camera():
     """It used to resend every camera and the whole map on each detection."""
-    from marimapper.scene import SceneRenderer, map_path
+    from marimapper.scene import SceneRenderer
 
     scene = Counting()
     renderer = SceneRenderer(scene)
@@ -480,13 +517,13 @@ def test_a_scan_in_flight_resends_only_its_own_camera():
         leds, [UnplacedView(8, [(0.1, 0.1)]), UnplacedView(9, [(0.5, 0.5)])]
     )
 
-    assert scene.sent == [f"{map_path(0)}/unplaced/9/dots"], "only its dots"
+    assert scene.sent == [f"{PARKED_ROOT}/unplaced/9/dots"], "only its dots"
 
 
 def test_a_camera_s_dots_and_name_go_before_it_does():
     """Children first: the camera's going takes them anyway, and then they
     would be removed twice."""
-    from marimapper.scene import SceneRenderer, map_path
+    from marimapper.scene import SceneRenderer
 
     scene = Scene()
     renderer = SceneRenderer(scene)
@@ -494,9 +531,13 @@ def test_a_camera_s_dots_and_name_go_before_it_does():
 
     renderer.render([], [])
 
-    camera = f"{map_path(0)}/unplaced/9"
-    assert scene.removed[-1] == camera
-    assert set(scene.removed[:-1]) == {f"{camera}/dots", f"{camera}/name"}
+    frame = f"{PARKED_ROOT}/unplaced/9"
+    assert scene.removed[-1] == frame
+    assert set(scene.removed[:-1]) == {
+        f"{frame}/camera",
+        f"{frame}/dots",
+        f"{frame}/name",
+    }
 
 
 def test_a_new_reconstruction_resends_the_map():
@@ -513,7 +554,7 @@ def test_a_new_reconstruction_resends_the_map():
 
 
 def test_a_node_taken_away_and_brought_back_is_sent_again():
-    from marimapper.scene import SceneRenderer, map_path
+    from marimapper.scene import SceneRenderer
 
     scene = Counting()
     renderer = SceneRenderer(scene)
@@ -524,8 +565,8 @@ def test_a_node_taken_away_and_brought_back_is_sent_again():
 
     renderer.render([], parked)
 
-    camera = f"{map_path(0)}/unplaced/9"
-    assert scene.sent == [camera, f"{camera}/dots"]
+    frame = f"{PARKED_ROOT}/unplaced/9"
+    assert scene.sent == [f"{frame}/camera", f"{frame}/dots"]
 
 
 def test_strip_lines_are_worked_out_once_per_map(monkeypatch):
@@ -546,3 +587,113 @@ def test_strip_lines_are_worked_out_once_per_map(monkeypatch):
 
     assert len(worked_out) == 1
     assert f"{map_path(0)}/normals" in renderer._paths
+
+
+# ------------------------------------------------- a camera's colour and place
+
+
+def colours_drawn(**render) -> dict:
+    """{camera path: its colour} for one render."""
+    from marimapper.scene import SceneRenderer
+
+    scene = Scene()
+    SceneRenderer(scene).render(**render)
+    return {
+        path: made["color"]
+        for path, made in scene.made.items()
+        if path.endswith("/camera")
+    }
+
+
+def test_each_kind_of_camera_has_its_own_colour():
+    from marimapper.scene import (
+        ACTIVE_COLOR,
+        DISABLED_COLOR,
+        PLACED_COLOR,
+        UNPLACEABLE_COLOR,
+    )
+
+    colours = colours_drawn(
+        leds=a_map(),
+        seen={3: UnplacedView(3)},
+        unplaced=[UnplacedView(9, failed=True), UnplacedView(7, active=True)],
+        disabled=[UnplacedView(8, disabled=True)],
+    )
+
+    assert colours == {
+        "/map/0/views/3/camera": PLACED_COLOR,
+        "/parked/unplaced/9/camera": UNPLACEABLE_COLOR,
+        "/parked/unplaced/7/camera": ACTIVE_COLOR,
+        "/parked/disabled/8/camera": DISABLED_COLOR,
+    }
+    assert len(set(colours.values())) == 4
+
+
+def test_the_scan_running_shows_as_running_once_placed_too():
+    from marimapper.scene import ACTIVE_COLOR
+
+    colours = colours_drawn(leds=a_map(), seen={3: UnplacedView(3, active=True)})
+
+    assert colours == {"/map/0/views/3/camera": ACTIVE_COLOR}
+
+
+def test_scans_turned_off_park_along_the_grid_s_left_edge():
+    from marimapper.scene import GRID_SIZE, row_spacing, side_position
+
+    spacing = row_spacing()
+    x, y, z = side_position(0, spacing)
+
+    assert x == -GRID_SIZE / 2
+    assert -GRID_SIZE / 2 < z < GRID_SIZE / 2
+
+
+def test_a_camera_parked_at_the_side_looks_in_at_the_model_upright():
+    from marimapper.scene import SIDE_ROTATION
+
+    rotation = rotation_of(SIDE_ROTATION)
+
+    assert np.allclose(rotation @ [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])  # facing in
+    assert np.allclose(rotation @ [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])  # image down
+    assert np.isclose(np.linalg.det(rotation), 1.0)
+
+
+def test_a_camera_is_made_inside_a_frame_already_in_place():
+    """viser makes a node and then sends where it goes: made in place, a
+    camera showed at its parent's origin for a moment before snapping there."""
+    from marimapper.scene import ROW_ROTATION, SceneRenderer, row_position, row_spacing
+
+    scene = Scene()
+    SceneRenderer(scene).render([], unplaced=[UnplacedView(9, [(0.5, 0.5)])])
+
+    frame = "/parked/unplaced/9"
+    assert scene.paths.index(frame) < scene.paths.index(f"{frame}/camera")
+    assert scene.made[frame]["position"] == row_position(0, row_spacing())
+    assert scene.made[frame]["wxyz"] == ROW_ROTATION
+    assert (
+        "position" not in scene.made[f"{frame}/camera"]
+    ), "the camera sits at its frame"
+
+
+def test_a_camera_the_map_moves_is_moved_not_made_again():
+    from marimapper.scene import SceneRenderer
+
+    scene = Counting()
+    frames = {}
+    real = scene.add_frame
+
+    def add_frame(name, **k):
+        frames[name] = real(name, **k)
+        return frames[name]
+
+    scene.add_frame = add_frame
+    renderer = SceneRenderer(scene)
+    seen = {3: UnplacedView(3)}
+    renderer.render(a_map(), seen=seen)
+    scene.sent.clear()
+
+    moved = a_map()
+    moved[0].views = [View(3, np.array([1.0, 2.0, 3.0]), (1.0, 0.0, 0.0, 0.0))]
+    renderer.render(moved, seen=seen)
+
+    assert "/map/0/views/3/camera" not in scene.sent
+    assert ("position", (1.0, 2.0, 3.0)) in frames["/map/0/views/3"].moves

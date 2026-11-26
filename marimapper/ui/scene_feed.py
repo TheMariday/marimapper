@@ -21,7 +21,10 @@ class SceneFeed:
 
         self._drawn_at = time.time()
         self._scene.render(
-            self._app.mapping.leds_3d, self.unplaced_views(), self.scan_views()
+            self._app.mapping.leds_3d,
+            self.unplaced_views(),
+            self.scan_views(),
+            disabled=self.disabled_views(),
         )
 
     def unplaced_views(self) -> list:
@@ -36,8 +39,23 @@ class SceneFeed:
                 scanning.points(view_id),
                 failed=view_id in left_out,
                 label=scanning.name(view_id),
+                active=scanning.is_capture(view_id),
             )
             for view_id in scans.unplaced(self._state, placed, scanning.capturing())
+        ]
+
+    def disabled_views(self) -> list:
+        """The scans turned off, parked at the side with what they saw."""
+        scanning = self._app.scanning
+        return [
+            UnplacedView(
+                scan.view_id,
+                scanning.kept_points(scan),
+                label=scans.name_of(scan),
+                disabled=True,
+            )
+            for scan in self._state.scans
+            if not scan.enabled
         ]
 
     def scan_views(self) -> dict:
@@ -56,6 +74,9 @@ class SceneFeed:
         capturing = scanning.capturing()
         if capturing is not None:
             views[capturing] = UnplacedView(
-                capturing, scanning.points(capturing), label=scanning.name(capturing)
+                capturing,
+                scanning.points(capturing),
+                label=scanning.name(capturing),
+                active=True,
             )
         return views

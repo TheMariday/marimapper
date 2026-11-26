@@ -12,7 +12,11 @@ from marimapper.ui.state import MMState
 from marimapper.ui.ui_style import (
     BELOW_EVERYTHING,
     CONNECT,
+    GAP_FILLED_TEXT,
+    MERGED_TEXT,
+    RECONSTRUCTED_TEXT,
     SCAN_LABELS,
+    colored_number,
     draw_toggle,
 )
 
@@ -28,14 +32,27 @@ NO_LIMIT = -1
 
 DEFAULT_MARK = " (default)"
 
+# colmap's camera models, by how much lens distortion each solves for: 0, 1,
+# 4 and 8 values. The project file keeps colmap's names.
+DISTORTION_LEVELS = {
+    "SIMPLE_PINHOLE": "None",
+    "SIMPLE_RADIAL": "Low",
+    "OPENCV": "Medium",
+    "FULL_OPENCV": "High",
+}
+MODEL_FOR_LEVEL = {level: model for model, level in DISTORTION_LEVELS.items()}
+
 
 def model_label(model: str) -> str:
     """The camera model as the dropdown offers it: the default says so."""
-    return model + DEFAULT_MARK if model == DEFAULT_CAMERA_MODEL else model
+    label = DISTORTION_LEVELS.get(model, model)
+    return label + DEFAULT_MARK if model == DEFAULT_CAMERA_MODEL else label
 
 
 def model_from(label: str) -> str:
-    return label.removesuffix(DEFAULT_MARK)
+    """The colmap camera model a dropdown entry stands for."""
+    label = label.removesuffix(DEFAULT_MARK)
+    return MODEL_FOR_LEVEL.get(label, label)
 
 
 def parse_delay(text: str):
@@ -72,6 +89,28 @@ def delay_text(seconds: float) -> str:
     return f"{seconds:g}"
 
 
+# viser can't choose a tab from the server. A picture that fails to load runs
+# its onerror in the browser, which presses Capture: once per project, so a
+# panel shown again (collapsed and expanded, say) doesn't jump back. Pressed
+# and clicked: viser 1.1's tabs choose on pointer down, 1.0's on click.
+OPEN_CAPTURE_TAB = (
+    '<img src="data:," alt="" style="display:none" onerror="'
+    "if (window.mmProject !== {n}) {{ window.mmProject = {n};"
+    " var tab = Array.from(document.querySelectorAll('[role=tab]'))"
+    ".find(function (t) {{ return t.textContent.trim() === 'Capture'; }});"
+    " if (tab) {{ var press = {{bubbles: true, isPrimary: true, pointerId: 1,"
+    " pointerType: 'mouse', button: 0}};"
+    " tab.dispatchEvent(new PointerEvent('pointerdown', press));"
+    " tab.dispatchEvent(new PointerEvent('pointerup', press));"
+    ' tab.click(); }} }}">'
+)
+
+
+def open_capture_tab(opened: int) -> str:
+    """What the hidden HTML holds after the nth project: nothing before the first."""
+    return OPEN_CAPTURE_TAB.format(n=opened) if opened else ""
+
+
 class MarimapperSidebar:
 
     def __init__(self, gui: viser.GuiApi, state: MMState):
@@ -79,6 +118,8 @@ class MarimapperSidebar:
         self.state = state
 
         self.project_name_text = gui.add_markdown("Unknown")
+        # outside the tabs: an inactive tab's contents aren't in the page
+        self.capture_tab_opener = gui.add_html("")
 
         self.tabs = gui.add_tab_group()
 
@@ -137,9 +178,8 @@ class MarimapperSidebar:
                     "has moved.",
                 )
 
-        with self.tabs.add_tab("Scans", icon=viser.Icon.LIST):
-            # filled in by ScanList
-            self.scans_folder = gui.add_folder("Scans")
+        # filled in by ScanList: the tab holds nothing else, so no folder
+        self.scans_tab = self.tabs.add_tab("Scans", icon=viser.Icon.LIST)
 
         with self.tabs.add_tab("Reconstruction", icon=viser.Icon.CIRCUIT_CHANGEOVER):
 
@@ -191,11 +231,14 @@ class MarimapperSidebar:
                 )
 
                 self.camera_model_dropdown = gui.add_dropdown(
-                    "Camera model",
+                    "Lens distortion",
                     tuple(model_label(model) for model in CAMERA_MODELS),
                     initial_value=model_label(state.camera_model),
-                    hint="How colmap models the lens. SIMPLE_RADIAL suits most "
-                    "webcams; a wider lens may want OPENCV.",
+                    hint="How much lens bending to correct for. Start with None; "
+                    "go up only if straight runs of LEDs come out curved. Each "
+                    "step needs more LEDs, and too few makes the map worse or "
+                    "leaves cameras unplaced. (colmap's SIMPLE_PINHOLE, "
+                    "SIMPLE_RADIAL, OPENCV and FULL_OPENCV.)",
                 )
 
             with gui.add_folder("Orientation"):
@@ -277,6 +320,9 @@ class MarimapperSidebar:
         """
 
         self.project_name_text.content = state.name if state.name else "Unknown"
+        opener = open_capture_tab(state.projects_opened)
+        if self.capture_tab_opener.content != opener:
+            self.capture_tab_opener.content = opener
 
         self.reconstruction_status.content = (
             "Reconstructing" if state.reconstructing else "Done"
@@ -289,9 +335,12 @@ class MarimapperSidebar:
             set_value(self.reconstruct_delay_text, delay_text(state.reconstruct_delay))
         self.reconstruct_now_button.disabled = state.reconstructing
 
+        # each count in the colour its LEDs are drawn in the map
         self.reconstruction_statistics.content = (
-            f"**{state.reconstructed_count}** LEDs reconstructed "
-            f"from **{len(state.active_scans())}** scans"
+            f"{colored_number(state.reconstructed_count, RECONSTRUCTED_TEXT)} "
+            f"LEDs reconstructed from **{len(state.active_scans())}** scans\n\n"
+            f"{colored_number(state.gap_filled_count, GAP_FILLED_TEXT)} gap filled, "
+            f"{colored_number(state.merged_count, MERGED_TEXT)} merged"
         )
 
         set_value(self.backend_dropdown, backends.chosen(state.backend))

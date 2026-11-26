@@ -80,14 +80,18 @@ class Colors:
     BLUE = [0, 0, 255]
     ORANGE = [255, 165, 0]
     AQUA = [0, 255, 255]
+    MAGENTA = [255, 0, 255]
 
 
 def get_color(info: LEDInfo):
 
     if info == LEDInfo.RECONSTRUCTED:
         return Colors.GREEN
-    if info in [LEDInfo.INTERPOLATED, LEDInfo.MERGED]:
+    if info == LEDInfo.INTERPOLATED:
         return Colors.AQUA
+    # placed twice from cameras that disagreed: measured, unlike a gap filled
+    if info == LEDInfo.MERGED:
+        return Colors.MAGENTA
     if info == LEDInfo.DETECTED:
         return Colors.ORANGE
     if info == LEDInfo.UNRECONSTRUCTABLE:

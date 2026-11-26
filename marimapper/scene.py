@@ -1,9 +1,11 @@
 """Draws an LED map into a viser scene, reconstructed or not.
 
-Scans with no camera pose park in a row along the grid's far edge. Each
-camera shows what it saw as dots on its image plane, see-through so the map
-shows behind, with its name on the camera. A map and its cameras hang under
-one node with a gizmo, so dragging moves them together.
+A map and the cameras it placed hang under one node with a gizmo, so
+dragging moves them together. Scans with no camera pose park along the grid's
+far edge, and scans turned off along its left; both hang outside the gizmo,
+so moving the map leaves them where they are. Each camera's colour says which
+it is, and it shows what it saw as dots on its image plane, see-through so
+the map shows behind, with its name on the camera.
 """
 
 from dataclasses import dataclass, field
@@ -24,7 +26,17 @@ ROW_CAMERAS_APART = 2.0
 # a half turn about the RIGHT axis: about up would hang the image upside down
 ROW_ROTATION = (0.0, 1.0, 0.0, 0.0)
 
-UNPLACEABLE_COLOR = (255, 80, 80)
+# a half turn about the RIGHT axis, then a quarter turn about up: facing +x
+# from the grid's left edge, image the right way up
+SIDE_ROTATION = (0.0, float(np.sqrt(0.5)), 0.0, float(np.sqrt(0.5)))
+
+PLACED_COLOR = LED_COLOR_GREY
+ACTIVE_COLOR = (70, 150, 255)  # the scan running now
+UNPLACEABLE_COLOR = (255, 80, 80)  # left out of a finished map
+DISABLED_COLOR = (110, 110, 110)  # turned off in the Scans tab
+
+# outside the map's handle, so moving the map leaves them be
+PARKED_ROOT = "/parked"
 
 DOT_COLOR = (255, 165, 0)  # orange, as a detected-but-unreconstructed LED
 # small: a strip's LEDs sit close together on the plane, and wider dots merge
@@ -54,12 +66,26 @@ START_LOOK_AT = (0.0, 0.0, 0.0)
 
 @dataclass
 class UnplacedView:
-    """A scan with detections but no camera pose. failed: reconstruction left it out."""
+    """What a scan saw, for its camera. failed: a finished map left it out;
+    active: it is the scan running now; disabled: it is turned off."""
 
     view_id: int
     detections: list = field(default_factory=list)  # (u, v), normalised
     failed: bool = False
     label: str = ""
+    active: bool = False
+    disabled: bool = False
+
+
+def camera_color(view: UnplacedView) -> tuple:
+    """The camera's outline: running, off, left out, or just placed or waiting."""
+    if view.active:
+        return ACTIVE_COLOR
+    if view.disabled:
+        return DISABLED_COLOR
+    if view.failed:
+        return UNPLACEABLE_COLOR
+    return PLACED_COLOR
 
 
 def image_plane(camera_fov: int = 60) -> tuple:
@@ -119,6 +145,17 @@ def row_position(index: int, spacing: float) -> tuple:
     )
 
 
+def side_position(index: int, spacing: float) -> tuple:
+    """Along the grid's left edge from its far corner, further out once full."""
+    per_row = max(1, int(GRID_SIZE // spacing))
+    column, row = index % per_row, index // per_row
+    return (
+        -ROW_DISTANCE - row * spacing,
+        0.0,
+        -GRID_SIZE / 2 + (column + 0.5) * spacing,
+    )
+
+
 def strip_segments(leds: list[LED3D]) -> np.ndarray:
     """Index pairs joining each LED to its neighbour on the strip, in linear time."""
     index_of = {led.led_id: index for index, led in enumerate(leds)}
@@ -142,6 +179,8 @@ class SceneRenderer:
         self._paths: set = set()
         # path -> what it was last drawn from; unchanged nodes are not sent again
         self._drawn: dict = {}
+        # path -> the frame a camera hangs in, moved rather than made again
+        self._frames: dict = {}
         self._map_shown = None
         self._map_nodes: set = set()  # what draw_map last put up
         self._views_for = None
@@ -176,7 +215,7 @@ class SceneRenderer:
         return self._gizmos[index]
 
     def show_handle(self, shown: bool, index: int = 0):
-        """Offer the handle or not. Disabled, not hidden: hiding would hide the parked cameras."""
+        """Offer the handle or not. Disabled, not hidden: hiding it hides the map."""
         handle = self.gizmo(index)
         if self._handle_shown[index] == shown:
             return  # each of these is a message to every browser
@@ -207,6 +246,7 @@ class SceneRenderer:
         self._handle_shown = {}
         self._paths = set()
         self._drawn = {}
+        self._frames = {}
 
     def _put(self, path: str, key, draw) -> None:
         """Draw this node, unless it was last drawn from the same thing."""
@@ -214,9 +254,19 @@ class SceneRenderer:
             draw()
             self._drawn[path] = key
 
-    def render(self, leds: list[LED3D], unplaced=(), seen=None, map_index: int = 0):
-        """Draw the map. `seen` is what each scan saw, by view id: a placed
-        camera missing from it belongs to a scan turned off, and is not drawn.
+    def render(
+        self,
+        leds: list[LED3D],
+        unplaced=(),
+        seen=None,
+        map_index: int = 0,
+        disabled=(),
+    ):
+        """Draw the map and every scan's camera.
+
+        `seen` is what each enabled scan saw, by view id: a placed camera
+        missing from it is a scan turned off since the map was built, which
+        `disabled` parks at the side instead.
         """
         wanted: set = set()
         root = map_path(map_index)
@@ -229,46 +279,31 @@ class SceneRenderer:
             scan = seen.get(view.view_id) if seen is not None else None
             if seen is not None and scan is None:
                 continue  # turned off since this map was built
-            path = f"{root}/views/{view.view_id}"
-            pose = (
+            wanted |= self.put_camera(
+                f"{root}/views/{view.view_id}",
                 tuple(map(float, view.position)),
                 tuple(map(float, view.rotation)),
+                scan,
+                camera_color(scan) if scan is not None else PLACED_COLOR,
             )
-            self._put(
-                path,
-                ("placed", pose),
-                lambda path=path, view=view: self._scene.add_camera_frustum(
-                    path,
-                    fov=np.deg2rad(self._camera_fov),
-                    aspect=1.0,  # the reconstruction camera model is square
-                    scale=FRUSTUM_SCALE,
-                    color=LED_COLOR_GREY,
-                    wxyz=view.rotation,
-                    position=view.position,
-                ),
-            )
-            wanted.add(path)
-            if scan is not None:
-                wanted.update(self.put_what_it_saw(path, scan))
 
         spacing = row_spacing(self._camera_fov)
         for index, view in enumerate(unplaced):
-            path = f"{root}/unplaced/{view.view_id}"
-            self._put(
-                path,
-                ("unplaced", index, view.failed),
-                lambda path=path, index=index, view=view: self._scene.add_camera_frustum(
-                    path,
-                    fov=np.deg2rad(self._camera_fov),
-                    aspect=1.0,
-                    scale=FRUSTUM_SCALE,
-                    color=UNPLACEABLE_COLOR if view.failed else LED_COLOR_GREY,
-                    wxyz=ROW_ROTATION,
-                    position=row_position(index, spacing),
-                ),
+            wanted |= self.put_camera(
+                f"{PARKED_ROOT}/unplaced/{view.view_id}",
+                row_position(index, spacing),
+                ROW_ROTATION,
+                view,
+                camera_color(view),
             )
-            wanted.add(path)
-            wanted.update(self.put_what_it_saw(path, view))
+        for index, view in enumerate(disabled):
+            wanted |= self.put_camera(
+                f"{PARKED_ROOT}/disabled/{view.view_id}",
+                side_position(index, spacing),
+                SIDE_ROTATION,
+                view,
+                DISABLED_COLOR,
+            )
 
         if leds:
             # a reconstruction is a new list each time, so its id says whether the map
@@ -277,23 +312,63 @@ class SceneRenderer:
             self._put(f"{root}/map", id(leds), lambda: self.draw_map(leds, root))
             wanted.update(self._map_nodes)
 
-        # a camera's dots and name before the camera
+        # a camera's dots and name before the camera, and it before its frame
         for path in sorted(self._paths - wanted, key=len, reverse=True):
             self._scene.remove_by_name(path)
             self._drawn.pop(path, None)
+            self._frames.pop(path, None)
         if not leds:
             self._drawn.pop(f"{root}/map", None)
 
         self._paths = wanted
 
-    def put_what_it_saw(self, camera: str, scan: UnplacedView) -> set:
+    def place(self, path: str, position, wxyz) -> None:
+        """The frame a camera hangs in, made once and moved after.
+
+        viser makes a node, then sends where it goes, so a camera made in its
+        place showed at its parent's origin for a moment first. Made inside a
+        frame that is already there, it appears where it belongs.
+        """
+        frame = self._frames.get(path)
+        if frame is None:
+            self._frames[path] = self._scene.add_frame(
+                path, show_axes=False, position=position, wxyz=wxyz
+            )
+            return
+        if not np.allclose(frame.position, position):
+            frame.position = position
+        if not np.allclose(frame.wxyz, wxyz):
+            frame.wxyz = wxyz
+
+    def put_camera(self, path: str, position, wxyz, scan, color) -> set:
+        """A camera in its frame, with what its scan saw. Returns the paths."""
+        self.place(path, position, wxyz)
+        camera = f"{path}/camera"
+        self._put(
+            camera,
+            ("camera", color),
+            lambda: self._scene.add_camera_frustum(
+                camera,
+                fov=np.deg2rad(self._camera_fov),
+                aspect=1.0,  # the reconstruction camera model is square
+                scale=FRUSTUM_SCALE,
+                color=color,
+            ),
+        )
+        paths = {path, camera}
+        if scan is not None:
+            paths |= self.put_what_it_saw(path, scan)
+        return paths
+
+    def put_what_it_saw(self, frame: str, scan: UnplacedView) -> set:
         """The scan's detections as dots on its camera's image plane, and its
-        name on the camera: children, so they move with it. Returns their paths.
+        name on the camera: in its frame, so they move with it. Returns their
+        paths.
         """
         paths = set()
 
         if len(scan.detections):
-            dots = f"{camera}/dots"
+            dots = f"{frame}/dots"
             self._put(
                 dots,
                 ("dots", len(scan.detections), scan.label),
@@ -307,8 +382,8 @@ class SceneRenderer:
             paths.add(dots)
 
         if scan.label:
-            name = f"{camera}/name"
-            # at the camera, its parent: viser's labels break given a position
+            name = f"{frame}/name"
+            # at the camera, in its frame: viser's labels break given a position
             self._put(
                 name,
                 ("name", scan.label),

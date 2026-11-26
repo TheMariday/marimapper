@@ -47,35 +47,6 @@ def test_a_scan_that_swept_nothing_and_saw_nothing_just_has_a_name():
     assert describe(a_scan(2)) == "Scan 2"
 
 
-def test_the_signature_follows_everything_on_the_row():
-    state = MMState()
-    state.scans = [a_scan(0, found=4)]
-    before = ScanList.signature(state)
-
-    changes = (
-        {"enabled": False},
-        {"label": "x"},
-        {"detections": []},
-        # the range decides how wide the row's strip is drawn
-        {"scan_range": "0-999"},
-    )
-    for change in changes:
-        state.scans = [replace(a_scan(0, found=4), **change)]
-        assert ScanList.signature(state) != before, change
-
-
-def test_the_signature_follows_scans_being_added_and_removed():
-    state = MMState()
-    state.scans = [a_scan(0)]
-    one = ScanList.signature(state)
-
-    state.scans = [a_scan(0), a_scan(1)]
-    assert ScanList.signature(state) != one
-
-    state.scans = [a_scan(0)]
-    assert ScanList.signature(state) == one
-
-
 def test_active_scans_excludes_the_ones_switched_off():
     state = MMState()
     state.scans = [a_scan(0), a_scan(1, enabled=False), a_scan(2)]
@@ -182,40 +153,18 @@ def test_leds_outside_the_span_are_not_drawn():
     assert strip.shape[1] == 10, "it grew to fit an LED it was not drawn for"
 
 
-def test_a_new_scan_rescales_the_rows_that_were_already_there():
-    """Every strip is drawn across the span, so one arriving redraws all."""
-    state = MMState()
-    state.scans = [replace(a_scan(0, found=2), scan_range="0-100")]
-    before = ScanList.signature(state)
-
-    state.scans = state.scans + [replace(a_scan(1, found=2), scan_range="0-1600")]
-
-    assert ScanList.signature(state) != before
-
-
-def test_the_span_moving_on_its_own_still_redraws():
-    """The rest of the signature is per-scan fields and a detection count,
-    and the span is neither: a scan with no range is measured by where its
-    detections are, which can move without any of them changing."""
-    state = MMState()
-    state.scans = [Scan(view_id=0, detections=[Detection(0, 0.5, 0.5)])]
-    before = ScanList.signature(state)
-
-    # same scan, same count, same everything the row says -- 500 LEDs away
-    state.scans = [Scan(view_id=0, detections=[Detection(500, 0.5, 0.5)])]
-
-    assert ScanList.signature(state) != before
-
-
 # ------------------------------------------------- what a row is made of
 
 
 class Recorded:
-    def __init__(self, kind, label=None, value=None):
+    def __init__(self, kind, label=None, value=None, image=None):
         self.kind = kind
         self.label = label
+        self.content = label  # a markdown's text
         self.value = value
+        self.image = image
         self.visible = True
+        self.removed = False
 
     def on_update(self, handler):
         return handler
@@ -224,7 +173,7 @@ class Recorded:
         return handler
 
     def remove(self):
-        pass
+        self.removed = True
 
 
 class RecordingGui:
@@ -244,7 +193,7 @@ class RecordingGui:
         return self._made(Recorded("checkbox", label, value))
 
     def add_image(self, image, **kwargs):
-        return self._made(Recorded("image"))
+        return self._made(Recorded("image", image=image))
 
     def add_button(self, label, **kwargs):
         return self._made(Recorded("button", label))
@@ -258,10 +207,14 @@ class Container:
         return False
 
 
-def a_row(scan):
+def a_list():
     gui = RecordingGui()
-    rows = ScanList(gui, Container(), commands=None, app=None)
-    rows.rebuild(a_state(scan))
+    return ScanList(gui, Container(), commands=None, app=None), gui
+
+
+def a_row(scan):
+    rows, gui = a_list()
+    rows.render(a_state(scan))
     return gui.made
 
 
@@ -306,3 +259,114 @@ def test_a_row_still_has_its_strip_and_its_delete():
 
     assert [w for w in made if w.kind == "image"], "no strip"
     assert [w for w in made if w.kind == "button" and w.label == "Delete"], "no delete"
+
+
+# ------------------------------------------ rows are changed, not rebuilt
+
+
+def shown(gui) -> list:
+    return [w for w in gui.made if not w.removed]
+
+
+def test_turning_a_scan_off_changes_its_row_in_place():
+    """Rebuilding every row on a toggle could leave viser showing none."""
+    from marimapper.ui.scan_list import DISABLED
+
+    rows, gui = a_list()
+    state = a_state(a_scan(0, found=3), a_scan(1, found=3))
+    rows.render(state)
+    before = shown(gui)
+
+    state.scans = [replace(state.scans[0], enabled=False), state.scans[1]]
+    rows.render(state)
+
+    assert shown(gui) == before, "the rows were made again"
+    first = rows._rows[0]
+    assert first.enabled.value is False
+    assert first.title.content.endswith(DISABLED)
+
+
+def test_the_status_ends_the_scan_s_name():
+    from marimapper.ui.scan_list import RECONSTRUCTED, UNRECONSTRUCTIBLE
+
+    rows, _gui = a_list()
+    state = a_state(a_scan(0, found=3), a_scan(1, found=3))
+
+    rows.render(state, reconstructed={0}, left_out={1})
+
+    assert rows._rows[0].title.content == f"**Scan 0 (3 LEDs, 0-2)** · {RECONSTRUCTED}"
+    assert rows._rows[1].title.content.endswith(UNRECONSTRUCTIBLE)
+
+
+def test_deleting_a_scan_takes_only_its_own_row():
+    rows, gui = a_list()
+    state = a_state(a_scan(0, found=3), a_scan(1, found=3))
+    rows.render(state)
+    second = rows._rows[1].handles
+
+    state.scans = [state.scans[1]]
+    rows.render(state)
+
+    assert list(rows._rows) == [1]
+    assert all(not handle.removed for handle in second)
+    assert len([w for w in gui.made if w.removed]) == 4, "one row's four widgets"
+
+
+def test_a_new_scan_joins_the_end_and_rescales_the_others():
+    """Every strip is drawn across the span, so one arriving redraws all."""
+    rows, _gui = a_list()
+    state = a_state(replace(a_scan(0, found=2), scan_range="0-100"))
+    rows.render(state)
+    first_strip = rows._rows[0].strip.image
+
+    state.scans = state.scans + [replace(a_scan(1, found=2), scan_range="0-1600")]
+    rows.render(state)
+
+    assert list(rows._rows) == [0, 1]
+    assert rows._rows[0].strip.image is not first_strip
+
+
+def test_the_span_moving_on_its_own_still_redraws():
+    """A scan with no range is measured by where its detections are, which
+    can move without the count changing."""
+    rows, _gui = a_list()
+    state = a_state(Scan(view_id=0, detections=[Detection(0, 0.5, 0.5)]))
+    rows.render(state)
+    before = rows._rows[0].strip.image
+
+    state.scans = [Scan(view_id=0, detections=[Detection(500, 0.5, 0.5)])]
+    rows.render(state)
+
+    assert rows._rows[0].strip.image is not before
+
+
+def test_nothing_changed_sends_nothing():
+    rows, gui = a_list()
+    state = a_state(a_scan(0, found=3))
+    rows.render(state)
+    strip = rows._rows[0].strip.image
+
+    rows.render(state)
+
+    assert rows._rows[0].strip.image is strip
+    assert len(gui.made) == 1 + 4, "the 'no scans' line and one row"
+
+
+def test_another_project_s_scans_in_another_order_are_drawn_in_theirs():
+    rows, _gui = a_list()
+    rows.render(a_state(a_scan(0), a_scan(1)))
+
+    rows.render(a_state(a_scan(5), a_scan(0)))
+
+    assert list(rows._rows) == [5, 0]
+
+
+def test_no_scans_says_so_and_stops_saying_it():
+    from marimapper.ui.scan_list import NO_SCANS
+
+    rows, _gui = a_list()
+    rows.render(a_state())
+    assert rows._none.content == NO_SCANS and rows._none.visible
+
+    rows.render(a_state(a_scan(0)))
+    assert rows._none.visible is False

@@ -84,7 +84,7 @@ class MarimapperUI:
 
         self.sidebar = MarimapperSidebar(self.server.gui, self.state)
         self.scan_list = ScanList(
-            self.server.gui, self.sidebar.scans_folder, self.commands, self
+            self.server.gui, self.sidebar.scans_tab, self.commands, self
         )
         self.camera_panel = CameraPanel(
             self.server.gui, self.sidebar.camera_folder, self.commands, self

@@ -167,6 +167,11 @@ class Session:
     camera_dark: bool = False
     reconstructing: bool = False
     reconstructed_count: int = 0
+    # of those: filled in between neighbours, and placed twice and merged
+    gap_filled_count: int = 0
+    merged_count: int = 0
+    # counts projects created, opened or imported: each one shows Capture
+    projects_opened: int = 0
 
     def mid_scan(self) -> bool:
         """A scan is running, or waiting on Save or Discard."""

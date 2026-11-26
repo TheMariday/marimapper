@@ -10,7 +10,7 @@ version = "V4.0.0"
 dependencies = [
     "numpy",
     "opencv-python",
-    "viser",
+    "viser==1.1.1",      # the UI leans on its tab and shutdown behaviour, which changed in 1.1
     "pycolmap==3.11.1", # 2 track is broken on > 3.12. see https://github.com/TheMariday/marimapper/issues/79
     "pyserial",          # required by fcmega
     "pixelblaze-client", # required by pixelblaze           # required by wled

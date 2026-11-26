@@ -43,7 +43,11 @@ class Controls:
         server.on_client_connect(self.client_arrived)
         server.on_client_disconnect(self.client_left)
 
-    def client_left(self, client):
+    async def client_left(self, client):
+        """Async, so viser runs it on its own loop rather than its thread
+        pool: at Ctrl-C the browsers go after the pool has shut, and a call
+        handed to it raised "cannot schedule new futures after shutdown".
+        It only queues, so it never holds the loop up."""
         self._commands.later(self._app.browser_left, client)
 
     def client_arrived(self, client):

@@ -151,8 +151,10 @@ Untick a scan to leave it out of the map, or delete it. Deleting can't be undone
   **Reconstruct now** when you're ready
 - **Delay (s)** - how long to wait between updates while scanning, to give a slow machine some room
 - **Max gap fill** and **Max spacing error** - how missing LEDs are filled in between found ones. `-1` is no limit
-- **Camera model** - how your lens is modelled. `SIMPLE_RADIAL` suits most webcams, the `OPENCV` ones fit
-  wide or distorted lenses better
+- **Lens distortion** - how much lens bending to correct for: None (the default), Low, Medium or High. Start
+  with None and go up only if straight runs of LEDs come out curved: each step needs more LEDs, and too few
+  makes the map worse or leaves cameras unplaced. These are colmap's `SIMPLE_PINHOLE`, `SIMPLE_RADIAL`,
+  `OPENCV` and `FULL_OPENCV` camera models
 - **Orientation** - drag the handle in the 3D view to turn the map the right way up. Exports come out the way
   it's turned. **Reset transform** puts it back
 

@@ -1,5 +1,7 @@
 from viser.theme import TitlebarButton, TitlebarImage, TitlebarConfig
 
+from marimapper.led import Colors
+
 REPOSITORY = "https://github.com/TheMariday/marimapper/"
 
 # deliberate
@@ -7,6 +9,53 @@ HELP = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
 # #034AA6, the blue from the logo
 BRAND_COLOR = (3, 74, 166)
+
+# the panel's text, and what it sits on: viser's dark theme, which is forced
+PANEL_TEXT = (201, 201, 201)  # #c9c9c9
+PANEL_BACKGROUND = (36, 36, 36)  # #242424
+
+
+def luminance(rgb) -> float:
+    """WCAG relative luminance: 0 for black, 1 for white."""
+
+    def linear(channel):
+        c = channel / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (linear(channel) for channel in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def as_bright_as(rgb, target=PANEL_TEXT) -> tuple:
+    """rgb's hue at target's brightness: mixed towards white if darker, black
+    if brighter. On one background, the same brightness is the same contrast."""
+    want = luminance(target)
+    towards = (255, 255, 255) if luminance(rgb) < want else (0, 0, 0)
+
+    def mixed(amount):
+        return tuple(c + (t - c) * amount for c, t in zip(rgb, towards))
+
+    low, high = 0.0, 1.0
+    for _ in range(40):
+        middle = (low + high) / 2
+        overshot = (luminance(mixed(middle)) > want) == (towards == (255, 255, 255))
+        low, high = (low, middle) if overshot else (middle, high)
+    return tuple(round(c) for c in mixed((low + high) / 2))
+
+
+def hex_color(rgb) -> str:
+    return "#{:02x}{:02x}{:02x}".format(*rgb)
+
+
+# the map's LED colours, for numbers in the panel: as easy to read as its text
+RECONSTRUCTED_TEXT = hex_color(as_bright_as(Colors.GREEN))
+GAP_FILLED_TEXT = hex_color(as_bright_as(Colors.AQUA))
+MERGED_TEXT = hex_color(as_bright_as(Colors.MAGENTA))
+
+
+def colored_number(number: int, color: str) -> str:
+    """A bold number in a colour, for markdown: viser passes the HTML through."""
+    return f'<span style="color: {color}"><strong>{number}</strong></span>'
 
 
 # a connect button says what pressing it will do; no colour while busy

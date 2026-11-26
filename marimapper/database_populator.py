@@ -19,8 +19,9 @@ ARBITRARY_SCALE = 2000
 
 # colmap's lens models, simplest first:
 # https://github.com/colmap/colmap/blob/main/src/colmap/sensor/models.h
-CAMERA_MODELS = ("SIMPLE_RADIAL", "SIMPLE_PINHOLE", "OPENCV", "FULL_OPENCV")
-DEFAULT_CAMERA_MODEL = "SIMPLE_RADIAL"
+CAMERA_MODELS = ("SIMPLE_PINHOLE", "SIMPLE_RADIAL", "OPENCV", "FULL_OPENCV")
+# the fewest lens values to fit, so it places cameras from the fewest LEDs
+DEFAULT_CAMERA_MODEL = "SIMPLE_PINHOLE"
 
 # colmap's CALIBRATED configuration: a pair whose relative pose is solvable
 EXTRA_PARAMETERS = {

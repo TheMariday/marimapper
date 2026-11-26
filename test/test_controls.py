@@ -492,7 +492,7 @@ def test_the_camera_model_is_a_project_setting(wired, sidebar):
     state.camera_model = "OPENCV"
     sidebar.render(state, configuring=False)
 
-    assert sidebar.camera_model_dropdown.value == "OPENCV"
+    assert sidebar.camera_model_dropdown.value == "Medium"
 
 
 def test_the_default_camera_model_says_so(wired, sidebar):
@@ -502,19 +502,50 @@ def test_the_default_camera_model_says_so(wired, sidebar):
     state.camera_model = DEFAULT_CAMERA_MODEL
     sidebar.render(state, configuring=False)
 
-    assert DEFAULT_CAMERA_MODEL == "SIMPLE_RADIAL"
-    assert sidebar.camera_model_dropdown.options[0] == "SIMPLE_RADIAL (default)"
-    assert sidebar.camera_model_dropdown.value == "SIMPLE_RADIAL (default)"
+    assert DEFAULT_CAMERA_MODEL == "SIMPLE_PINHOLE"
+    assert tuple(sidebar.camera_model_dropdown.options) == (
+        "None (default)",
+        "Low",
+        "Medium",
+        "High",
+    )
+    assert sidebar.camera_model_dropdown.value == "None (default)"
 
 
 def test_picking_the_default_keeps_the_model_s_own_name(wired, sidebar):
-    """The project file and colmap want SIMPLE_RADIAL, not the label."""
+    """The project file and colmap want SIMPLE_PINHOLE, not the label."""
     controls, state, _commands = wired
     state.camera_model = "OPENCV"
 
-    typed_into(sidebar.camera_model_dropdown, "SIMPLE_RADIAL (default)")
+    typed_into(sidebar.camera_model_dropdown, "None (default)")
 
-    assert state.camera_model == "SIMPLE_RADIAL"
+    assert state.camera_model == "SIMPLE_PINHOLE"
+
+
+def test_each_camera_model_is_named_for_how_much_distortion_it_corrects():
+    """In colmap's order, simplest first: 0, 1, 4 and 8 distortion values."""
+    from marimapper.database_populator import CAMERA_MODELS
+    from marimapper.ui.sidebar import model_from, model_label
+
+    assert [
+        model_label(model).removesuffix(" (default)") for model in CAMERA_MODELS
+    ] == [
+        "None",
+        "Low",
+        "Medium",
+        "High",
+    ]
+    assert [model_from(model_label(model)) for model in CAMERA_MODELS] == list(
+        CAMERA_MODELS
+    )
+
+
+def test_a_model_without_a_level_shows_its_own_name():
+    """A hand-edited project file can name another of colmap's models."""
+    from marimapper.ui.sidebar import model_from, model_label
+
+    assert model_label("OPENCV_FISHEYE") == "OPENCV_FISHEYE"
+    assert model_from("OPENCV_FISHEYE") == "OPENCV_FISHEYE"
 
 
 def typed_into(handle, value, by_a_client=True):
@@ -534,7 +565,7 @@ def typed_into(handle, value, by_a_client=True):
 def test_picking_a_camera_model_writes_it_to_the_state(wired, sidebar):
     controls, state, _commands = wired
 
-    typed_into(sidebar.camera_model_dropdown, "FULL_OPENCV")
+    typed_into(sidebar.camera_model_dropdown, "High")
 
     assert state.camera_model == "FULL_OPENCV"
 
@@ -544,7 +575,7 @@ def test_the_server_writing_the_dropdown_is_not_somebody_picking(wired, sidebar)
     controls, state, _commands = wired
     state.camera_model = "OPENCV"
 
-    typed_into(sidebar.camera_model_dropdown, "FULL_OPENCV", by_a_client=False)
+    typed_into(sidebar.camera_model_dropdown, "High", by_a_client=False)
 
     assert state.camera_model == "OPENCV"
 
@@ -589,7 +620,7 @@ def test_the_scans_have_a_tab_of_their_own(wired, sidebar):
     # Capture, Reconstruction, Scans, File. viser does not hand back a tab's
     # label, so the count is as close as this gets to naming them.
     assert len(sidebar.tabs._tab_handles) == 4
-    assert sidebar.scans_folder is not None
+    assert sidebar.scans_tab is not None
 
 
 def test_the_spacing_error_box_asks_to_rebuild_like_the_gap_fill(wired, sidebar):

@@ -66,6 +66,7 @@ class Projects:
         app, state = self._app, self._state
         # the filename names the project, not the copy inside it
         state.name = name
+        state.projects_opened += 1  # back to the Capture tab
 
         # the last project's scans share view ids with this one's
         app.scanning.abandon()

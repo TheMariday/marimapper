@@ -874,7 +874,8 @@ def test_one_button_starts_and_stops_a_scan(app):
 
 
 def panels(app) -> dict:
-    """Whatever the app is holding that rebuilds itself, found by asking.
+    """Whatever the app is holding that draws itself into a container, found
+    by asking.
 
     Not a list: a list goes stale the moment a panel is added, and this test
     exists because something that was never drawn shipped that way.
@@ -882,7 +883,7 @@ def panels(app) -> dict:
     return {
         name: thing
         for name, thing in vars(app).items()
-        if hasattr(thing, "render") and hasattr(thing, "_signature")
+        if hasattr(thing, "render") and hasattr(thing, "_container")
     }
 
 
@@ -905,13 +906,21 @@ def test_the_loop_draws_every_panel(app):
     assert empty == [], f"{empty} were never drawn"
 
 
-# What each panel is the one responsible for noticing. Checked against what
-# the app actually holds, so a new panel fails here until it says what it
-# watches rather than quietly never rebuilding.
-# The camera panel is not here: it is built once and updated in place,
-# because a rebuild would take its preview with it. It has its own check.
+def a_webcam(state):
+    state.camera = CameraConfig(source=WEBCAM, device=0)
+
+
+# What each panel is the one responsible for noticing, and how it shows it.
+# Checked against what the app actually holds, so a new panel fails here
+# until it says what it watches rather than quietly never changing. Both are
+# built once and changed in place: rebuilding took the camera's preview with
+# it, and could leave the scans showing none.
 NOTICES = {
-    "scan_list": lambda state: setattr(state, "scans", [Scan(view_id=0)]),
+    "scan_list": (
+        lambda state: setattr(state, "scans", [Scan(view_id=0)]),
+        lambda panel: 0 in panel._rows,
+    ),
+    "camera_panel": (a_webcam, lambda panel: panel._advanced.visible),
 }
 
 
@@ -926,18 +935,17 @@ def test_every_panel_says_what_it_watches(app):
 
 
 def test_every_panel_notices_its_own_change(app):
-    """A panel the loop renders but never rebuilds is the same bug, later."""
+    """A panel the loop renders but never changes is the same bug, later."""
     app.render()
-    before = {name: panel._signature for name, panel in panels(app).items()}
 
-    for change in NOTICES.values():
+    for change, _shows in NOTICES.values():
         change(app.state)
     app.render()
 
-    same = [
-        name for name, panel in panels(app).items() if panel._signature == before[name]
+    missed = [
+        name for name, panel in panels(app).items() if not NOTICES[name][1](panel)
     ]
-    assert same == [], f"{same} did not notice"
+    assert missed == [], f"{missed} did not notice"
 
 
 # ------------------------------------------- a browser that goes away
@@ -958,10 +966,16 @@ def test_something_is_listening_for_a_browser_leaving(app):
 
 
 def test_a_browser_leaving_reaches_the_app(app):
-    """Through the queue, because the callback runs on viser's threadpool."""
+    """Through the queue: viser awaits the callback on its own loop."""
+    import asyncio
+    import inspect
+
     browser = a_browser()
     for callback in app.server._client_disconnect_cb:
-        callback(browser)
+        if inspect.iscoroutinefunction(callback):
+            asyncio.run(callback(browser))
+        else:
+            callback(browser)
 
     queued = [describe(call) for call in app.commands.drain()]
 
@@ -2876,3 +2890,79 @@ def test_a_scan_stopped_before_any_led_lit_says_so(app):
     assert said == [("06 Nov 14:03:22 was stopped before any LED lit.", False)]
     assert (app.state.scanning, app.state.scan_stopping) == (False, False)
     assert app.state.scans == []
+
+
+# ------------------------------------------- a new project opens on Capture
+
+
+@pytest.mark.parametrize("arrive", ["started", "opened"])
+def test_a_new_or_opened_project_goes_back_to_the_capture_tab(app, monkeypatch, arrive):
+    from marimapper.ui import project as projects
+    from marimapper.ui.sidebar import open_capture_tab
+
+    monkeypatch.setattr(projects, "load", lambda name: {})
+    app.render()
+    assert app.sidebar.capture_tab_opener.content == "", "Capture before any project"
+
+    getattr(app.projects, arrive)("first")
+    app.render()
+    first = app.sidebar.capture_tab_opener.content
+
+    getattr(app.projects, arrive)("second")
+    app.render()
+
+    assert first == open_capture_tab(1)
+    assert app.sidebar.capture_tab_opener.content == open_capture_tab(2)
+    assert "'Capture'" in first and "tab.click()" in first
+    assert "'pointerdown'" in first, "viser 1.1's tabs choose on pointer down"
+
+
+def test_the_capture_tab_is_opened_once_per_project_not_every_redraw(app):
+    app.projects.started("first")
+    app.render()
+    shown = app.sidebar.capture_tab_opener.content
+
+    app.state.ask_for_redraw()
+    app.render()
+
+    assert app.sidebar.capture_tab_opener.content == shown
+
+
+# ------------------------------------------- what the statistics count
+
+
+def test_the_statistics_count_gap_filled_and_merged_leds(app):
+    """How much of the map was filled in or worked out from disagreeing cameras."""
+    from marimapper.led import LED3D
+    from marimapper.ui.ui_style import (
+        GAP_FILLED_TEXT,
+        MERGED_TEXT,
+        RECONSTRUCTED_TEXT,
+        colored_number,
+    )
+
+    plain, filled, merged = LED3D(0), LED3D(1), LED3D(2)
+    filled.interpolated = True
+    merged.merged = True
+    app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
+
+    app.mapping.show_map([plain, filled, merged])
+    app.render()
+
+    said = app.sidebar.reconstruction_statistics.content
+    assert f"{colored_number(3, RECONSTRUCTED_TEXT)} LEDs reconstructed" in said
+    assert "from **2** scans" in said
+    assert f"{colored_number(1, GAP_FILLED_TEXT)} gap filled" in said
+    assert f"{colored_number(1, MERGED_TEXT)} merged" in said
+
+
+def test_no_map_counts_nothing_filled_or_merged(app):
+    from marimapper.led import LED3D
+
+    filled = LED3D(1)
+    filled.interpolated = True
+    app.mapping.show_map([filled])
+
+    app.mapping.clear_map()
+
+    assert (app.state.gap_filled_count, app.state.merged_count) == (0, 0)

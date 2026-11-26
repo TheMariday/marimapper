@@ -1,3 +1,4 @@
+import signal
 from multiprocessing import Process, Event, get_logger
 from marimapper.led import (
     rescale,
@@ -97,6 +98,9 @@ class SFM(Process):
         self._exit_event.set()
 
     def run(self):
+        # Ctrl-C reaches every process on the console. The one that started
+        # this stops it, so here it would only print a KeyboardInterrupt.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
 
         while not self._exit_event.is_set():
 

@@ -230,3 +230,17 @@ def test_what_goes_wrong_reaches_the_caller():
 
     with pytest.raises(TypeError, match="not iterable"):
         state.load_json({"scans": 7})
+
+
+def test_a_new_project_uses_the_most_forgiving_camera_model():
+    """SIMPLE_PINHOLE fits the fewest lens values, so it places cameras from
+    the fewest LEDs."""
+    assert MMState().camera_model == "SIMPLE_PINHOLE"
+
+
+def test_a_project_keeps_the_model_it_was_saved_with():
+    state = MMState()
+
+    state.load_json({"name": "old", "camera_model": "SIMPLE_RADIAL"})
+
+    assert state.camera_model == "SIMPLE_RADIAL"

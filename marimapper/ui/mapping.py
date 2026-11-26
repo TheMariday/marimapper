@@ -179,6 +179,9 @@ class Mapping:
         self._reconstructed_at = time.time()
         self.leds_3d = leds_3d
         self._state.reconstructed_count = len(leds_3d)
+        self._state.gap_filled_count = sum(led.interpolated for led in leds_3d)
+        # colmap placed it twice, from cameras that disagreed: one point between
+        self._state.merged_count = sum(led.merged for led in leds_3d)
 
     def clear_map(self) -> None:
         """No map, and nothing on its way allowed to land."""

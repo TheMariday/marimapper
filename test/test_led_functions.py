@@ -55,7 +55,16 @@ def test_get_color():
     merged_led = LED3D(0)
     merged_led.merged = True
 
-    assert merged_led.get_color() == Colors.AQUA
+    assert merged_led.get_color() == Colors.MAGENTA
+
+
+def test_merged_and_gap_filled_leds_look_different():
+    """A merged LED was measured; a gap-filled one was guessed."""
+    filled, merged = LED3D(0), LED3D(1)
+    filled.interpolated = True
+    merged.merged = True
+
+    assert filled.get_color() != merged.get_color()
 
 
 def test_get_next():

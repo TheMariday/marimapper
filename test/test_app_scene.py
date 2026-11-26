@@ -176,7 +176,11 @@ def test_a_scan_in_flight_shows_its_dots_once_a_live_map_places_it(app):
 
 
 def statuses(app) -> dict:
-    return {view_id: line.content for view_id, line in app.scan_list._statuses.items()}
+    """Each row's status: the end of its name."""
+    return {
+        view_id: row.title.content.rsplit(" · ", 1)[1]
+        for view_id, row in app.scan_list._rows.items()
+    }
 
 
 def test_each_scan_says_whether_it_was_reconstructed(app):
@@ -197,13 +201,13 @@ def test_a_status_changes_in_place_without_moving_the_list(app):
     app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
     app.render()
     assert statuses(app) == {0: NOT_YET, 1: NOT_YET}
-    built = list(app.scan_list._handles)
+    built = [row.title for row in app.scan_list._rows.values()]
 
     app.mapping.leds_3d = [placed(0), placed(1)]
     app.render()
 
     assert statuses(app) == {0: RECONSTRUCTED, 1: RECONSTRUCTED}
-    assert app.scan_list._handles == built, "the list was rebuilt"
+    assert [row.title for row in app.scan_list._rows.values()] == built
 
 
 def test_statuses_hold_while_the_next_map_is_built(app):
@@ -262,7 +266,7 @@ def test_a_new_detection_resends_only_the_camera_in_flight(app):
     app.handle(Detected(4, found=True, view_id=1, point=(0.2, 0.3)))
     drawn_again(app)
 
-    assert names == ["/map/0/unplaced/1/dots"], "only its dots"
+    assert names == ["/parked/unplaced/1/dots"], "only its dots"
 
 
 def test_a_reconstruction_resends_the_map(app):
@@ -303,7 +307,7 @@ def test_the_scene_is_not_redrawn_on_every_tick_of_a_scan(app):
     capturing(app)
     app.scene_feed.draw()
     drawn = []
-    app.scene.render = lambda *args: drawn.append(args)
+    app.scene.render = lambda *args, **kwargs: drawn.append(args)
 
     for led in range(10):  # a tick each, well inside the limit
         app.handle(Detected(led, found=True, view_id=0, point=(0.1, 0.1)))
@@ -480,8 +484,8 @@ def test_the_scene_is_handed_every_scan_not_just_the_lost_ones(app):
     from marimapper.ui.state import Detection, Scan
 
     drawn = {}
-    app.scene.render = lambda leds, unplaced=(), seen=None: drawn.update(
-        leds=leds, unplaced=list(unplaced), seen=seen
+    app.scene.render = lambda leds, unplaced=(), seen=None, disabled=(): drawn.update(
+        leds=leds, unplaced=list(unplaced), seen=seen, disabled=list(disabled)
     )
     app.state.scans = [Scan(view_id=0, detections=[Detection(0, 0.25, 0.5)])]
     app.scene_feed._drawn_at = 0
@@ -489,3 +493,33 @@ def test_the_scene_is_handed_every_scan_not_just_the_lost_ones(app):
     app.scene_feed.draw()
 
     assert sorted(drawn["seen"]) == [0]
+
+
+# ------------------------------------------------- which camera is which
+
+
+def test_the_scan_running_is_marked_so_whether_parked_or_placed(app):
+    app.state.scans = [Scan(view_id=0)]
+    capturing(app, view_id=1)
+    app.handle(Detected(4, found=True, view_id=1, point=(0.2, 0.3)))
+
+    parked = {view.view_id: view.active for view in app.scene_feed.unplaced_views()}
+    seen = app.scene_feed.scan_views()
+
+    assert parked == {0: False, 1: True}
+    assert seen[1].active and not seen[0].active
+
+
+def test_scans_turned_off_are_parked_with_what_they_saw(app):
+    from marimapper.ui.state import Detection
+
+    app.state.scans = [
+        Scan(view_id=0, detections=[Detection(0, 0.1, 0.2)]),
+        Scan(view_id=1, enabled=False, detections=[Detection(0, 0.3, 0.4)]),
+    ]
+
+    (off,) = app.scene_feed.disabled_views()
+
+    assert off.view_id == 1 and off.disabled
+    assert off.detections == [(0.3, 0.4)]
+    assert 1 not in app.scene_feed.scan_views()

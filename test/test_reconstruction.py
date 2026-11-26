@@ -232,9 +232,10 @@ HIGHBEAM = Path(__file__).parent.parent / "docs" / "highbeam_example"
 @lru_cache(maxsize=1)
 def highbeam_both_ways() -> tuple:
     """V3's map and V4's of the highbeam example, LED for LED."""
+    # solved as V3 solved it: V3's default was SIMPLE_RADIAL, V4's isn't
     v4 = {
         led.led_id: np.asarray(led.point.position, float)
-        for led in sfm(get_all_2d_led_maps(HIGHBEAM))
+        for led in sfm(get_all_2d_led_maps(HIGHBEAM), camera_model="SIMPLE_RADIAL")
     }
     with open(HIGHBEAM / "led_map_3d.csv") as f:
         v3 = {
