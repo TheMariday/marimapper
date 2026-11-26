@@ -108,59 +108,58 @@ def test_a_scan_the_reconstruction_placed_leaves_the_row(app):
     assert app.scene_feed.unplaced_views() == []
 
 
-def test_a_scan_the_reconstruction_left_out_is_marked(app):
+def seeing(view_id: int, led_ids, **more) -> Scan:
+    from marimapper.ui.state import Detection
+
+    return Scan(
+        view_id=view_id,
+        detections=[Detection(led_id, 0.5, 0.5) for led_id in led_ids],
+        **more,
+    )
+
+
+def test_an_unplaced_camera_knows_how_many_leds_others_saw_too(app):
+    app.state.scans = [seeing(0, range(0, 20)), seeing(1, range(15, 40))]
+
+    overlaps = {view.view_id: view.overlap for view in app.scene_feed.unplaced_views()}
+
+    assert overlaps == {0: 5, 1: 5}
+
+
+def test_a_scan_turned_off_overlaps_nothing(app):
+    from dataclasses import replace
+
     app.state.scans = [
-        Scan(view_id=0),
-        Scan(view_id=1),
+        seeing(0, range(20)),
+        replace(seeing(1, range(20)), enabled=False),
     ]
-    app.mapping.leds_3d = [placed(0)]
 
-    unplaced = app.scene_feed.unplaced_views()
-
-    assert [view.view_id for view in unplaced] == [1]
-    assert unplaced[0].failed is True
+    assert app.scene_feed.unplaced_views()[0].overlap == 0
 
 
-def test_a_scan_is_not_blamed_while_a_reconstruction_is_still_running(app):
-    """It may yet be placed; calling it a failure now would be a red flash."""
-    app.state.scans = [
-        Scan(view_id=0),
-        Scan(view_id=1),
-    ]
-    app.mapping.leds_3d = [placed(0)]
-    app.state.reconstructing = True
+def test_the_scan_in_flight_counts_towards_overlap(app):
+    app.state.scans = [seeing(0, range(20))]
+    capturing(app, view_id=1)
+    for led_id in range(12):
+        app.handle(Detected(led_id, found=True, view_id=1, point=(0.5, 0.5)))
 
-    assert app.scene_feed.unplaced_views()[0].failed is False
+    overlaps = {view.view_id: view.overlap for view in app.scene_feed.unplaced_views()}
 
-
-def test_a_scan_is_not_blamed_before_anything_has_been_reconstructed(app):
-    app.state.scans = [Scan(view_id=0)]
-
-    assert app.scene_feed.unplaced_views()[0].failed is False
+    assert overlaps == {0: 12, 1: 12}
 
 
-def test_a_camera_left_out_stays_red_while_the_next_map_is_built(app):
-    """Red, grey, red with every rebuild was the flicker."""
-    app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
-    app.mapping.leds_3d = [placed(0)]
-    assert app.scene_feed.unplaced_views()[0].failed is True
+def test_each_dot_is_in_its_led_s_colour(app):
+    """Reconstructed green; seen by two cameras red; by one, yellow."""
+    from marimapper import palette
 
-    app.state.reconstructing = True
+    reconstructed = placed(0)
+    reconstructed.point.set_position(1.0, 0.0, 0.0)
+    app.state.scans = [seeing(0, [0, 1, 2]), seeing(1, [1])]
+    app.mapping.leds_3d = [reconstructed]
 
-    assert app.scene_feed.unplaced_views()[0].failed is True
+    colours = app.scene_feed.scan_views()[0].dot_colors.tolist()
 
-
-def test_nothing_turns_red_while_a_scan_runs(app):
-    """Live maps place and lose cameras as LEDs arrive."""
-    app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
-    capturing(app, view_id=2)
-    app.state.scanning = True
-    app.mapping.leds_3d = [placed(0)]
-
-    assert [view.failed for view in app.scene_feed.unplaced_views()] == [
-        False,
-        False,
-    ]
+    assert colours == [list(palette.GREEN), list(palette.RED), list(palette.YELLOW)]
 
 
 def test_a_scan_in_flight_shows_its_dots_once_a_live_map_places_it(app):
@@ -178,17 +177,21 @@ def test_a_scan_in_flight_shows_its_dots_once_a_live_map_places_it(app):
 def statuses(app) -> dict:
     """Each row's status: the end of its name."""
     return {
-        view_id: row.title.content.rsplit(" · ", 1)[1]
+        view_id: row.title.content.rsplit(" · ", 1)[1].removesuffix("</span>")
         for view_id, row in app.scan_list._rows.items()
     }
 
 
 def test_each_scan_says_whether_it_was_reconstructed(app):
-    from marimapper.ui.scan_list import RECONSTRUCTED, UNRECONSTRUCTIBLE
+    from marimapper.ui.scan_list import POOR_OVERLAP, RECONSTRUCTED, UNRECONSTRUCTIBLE
 
     app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
     app.mapping.leds_3d = [placed(0)]
+    app.render()
 
+    assert statuses(app) == {0: RECONSTRUCTED, 1: POOR_OVERLAP}
+
+    app.state.scans = [seeing(0, range(20)), seeing(1, range(20))]
     app.render()
 
     assert statuses(app) == {0: RECONSTRUCTED, 1: UNRECONSTRUCTIBLE}

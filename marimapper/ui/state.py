@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field, fields, asdict, replace
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL
+from marimapper.processes.camera_loop import MOVEMENT_TOLERANCE
 
 from marimapper.ui import ranges
 from marimapper.ui.transform import Transform
@@ -133,6 +134,8 @@ class Project:
     led_fill: int = 3  # -1 is no limit
     camera_model: str = DEFAULT_CAMERA_MODEL
     check_movement: bool = True
+    # how far the first LED may move during a scan, of the picture's width
+    movement_tolerance: float = MOVEMENT_TOLERANCE
     auto_reconstruct: bool = True
     reconstruct_delay: float = 1.0  # seconds between live reconstructions
     interpolation_max_error: float = 0.2  # of the LED spacing; -1 is no limit
@@ -149,7 +152,6 @@ class Session:
     backend_connected: bool = False
     backend_leds: int = 0  # how many the connected backend reports
     scanning: bool = False
-    export_note: str = ""
     # the chosen driver's name if it takes a map upload, else empty
     upload_to: str = ""
     uploading_map: bool = False
@@ -176,10 +178,6 @@ class Session:
     def mid_scan(self) -> bool:
         """A scan is running, or waiting on Save or Discard."""
         return self.scanning or self.scan_undecided
-
-    def forget_project(self) -> None:
-        """Drop what the session held about the project that was open."""
-        self.export_note = ""
 
 
 _FLAGS = ("_dirty", "_project_changed")

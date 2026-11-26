@@ -1,6 +1,7 @@
 """The scans of a project and the detections in them: plain functions."""
 
 import time
+from collections import Counter
 from dataclasses import replace
 
 from marimapper.led import LED2D, Point2D
@@ -57,6 +58,19 @@ def leds_2d(state: MMState) -> list:
     for scan in state.active_scans():
         leds.extend(detections_for(scan))
     return leds
+
+
+def overlaps(active: list) -> dict:
+    """view id -> how many of its LEDs another of these scans saw too."""
+    cameras = Counter()
+    for scan in active:
+        cameras.update({d.led_id for d in scan.detections})
+    return {
+        scan.view_id: sum(
+            1 for led_id in {d.led_id for d in scan.detections} if cameras[led_id] >= 2
+        )
+        for scan in active
+    }
 
 
 def with_change(scans: list, view_id: int, **changes) -> list:

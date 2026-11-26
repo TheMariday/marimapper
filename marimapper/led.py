@@ -5,6 +5,8 @@ from typing import Union
 from enum import Enum
 from multiprocessing import get_logger
 
+from marimapper import palette
+
 logger = get_logger()
 
 # the highest LED id anything handles: ranges and strips hold one entry per
@@ -74,30 +76,20 @@ class LEDInfo(Enum):
     UNRECONSTRUCTABLE: int = 5
 
 
-class Colors:
-    RED = [255, 0, 0]
-    GREEN = [0, 255, 0]
-    BLUE = [0, 0, 255]
-    ORANGE = [255, 165, 0]
-    AQUA = [0, 255, 255]
-    MAGENTA = [255, 0, 255]
+# what each kind of LED is drawn in, wherever it is drawn: see palette
+INFO_COLORS = {
+    LEDInfo.NONE: palette.GREY,
+    LEDInfo.RECONSTRUCTED: palette.GREEN,
+    LEDInfo.INTERPOLATED: palette.BLUE,
+    # placed twice from cameras that disagreed: measured, unlike a gap filled
+    LEDInfo.MERGED: palette.BLUE,
+    LEDInfo.DETECTED: palette.YELLOW,
+    LEDInfo.UNRECONSTRUCTABLE: palette.RED,
+}
 
 
 def get_color(info: LEDInfo):
-
-    if info == LEDInfo.RECONSTRUCTED:
-        return Colors.GREEN
-    if info == LEDInfo.INTERPOLATED:
-        return Colors.AQUA
-    # placed twice from cameras that disagreed: measured, unlike a gap filled
-    if info == LEDInfo.MERGED:
-        return Colors.MAGENTA
-    if info == LEDInfo.DETECTED:
-        return Colors.ORANGE
-    if info == LEDInfo.UNRECONSTRUCTABLE:
-        return Colors.RED
-
-    return Colors.BLUE
+    return INFO_COLORS[info]
 
 
 class LED3D:

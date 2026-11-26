@@ -26,6 +26,15 @@ class DetectionControlEnum(Enum):
     UNANSWERED = 8
 
 
+@dataclass
+class Moved:
+    """What MOVED carries: the scan, and how far its first LED found had moved
+    when it was seen again, as a share of the picture's width."""
+
+    view_id: int
+    distance: float
+
+
 class BaseQueue:
 
     def __init__(self, maxsize: int = 0, across_processes: bool = False):
@@ -64,7 +73,9 @@ class FrameQueue(BaseQueue):
 
 class Queue2D(BaseQueue):
 
-    def put(self, control: DetectionControlEnum, data: Union[LED2D, int, None]) -> None:
+    def put(
+        self, control: DetectionControlEnum, data: Union[LED2D, Moved, int, str, None]
+    ) -> None:
         self._queue.put((control, data))
 
     def get(self, timeout=None) -> tuple[DetectionControlEnum, Any]:

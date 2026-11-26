@@ -21,7 +21,12 @@ from marimapper.detector import (
 from marimapper.led import LED2D, get_distance
 from marimapper.timeout_controller import TimeoutController
 from marimapper.processes.backend_loop import BackendGone
-from marimapper.processes.queues import DetectionControlEnum, FrameQueue, Queue2D
+from marimapper.processes.queues import (
+    DetectionControlEnum,
+    FrameQueue,
+    Moved,
+    Queue2D,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +42,9 @@ PUT_OUT_ATTEMPTS = 3
 
 # not None: None means the camera's own default exposure
 UNKNOWN = object()
-MOVEMENT_TOLERANCE = 0.01  # 1% of frame
+# how far the first LED found may have moved by the end, as a share of the
+# picture's width, before the camera is said to have moved; a project sets its own
+MOVEMENT_TOLERANCE = 0.01
 
 
 def let_go(cam) -> None:
@@ -111,11 +118,18 @@ class CameraLoop(Thread):
         self._output_queues.append(output)
 
     def scan(
-        self, led_ids: list, view_id: int, check_movement: bool = True, backend=None
+        self,
+        led_ids: list,
+        view_id: int,
+        check_movement: bool = True,
+        backend=None,
+        movement_tolerance: float = MOVEMENT_TOLERANCE,
     ) -> None:
         """One sweep of these LEDs, asking backend to light each one."""
         self._stop_scan.clear()
-        self._request.put((list(led_ids), view_id, check_movement, backend))
+        self._request.put(
+            (list(led_ids), view_id, check_movement, backend, movement_tolerance)
+        )
 
     def stop_scan(self) -> None:
         """End the scan once the LED in hand has been dealt with."""
@@ -183,7 +197,9 @@ class CameraLoop(Thread):
             while not self._exit_event.is_set():
 
                 if not self._request.empty():
-                    led_ids, view_id, check_movement, backend = self._request.get()
+                    led_ids, view_id, check_movement, backend, tolerance = (
+                        self._request.get()
+                    )
                     self.run_scan(
                         cam,
                         display,
@@ -192,6 +208,7 @@ class CameraLoop(Thread):
                         view_id,
                         check_movement,
                         backend,
+                        tolerance,
                     )
                     # a scan sets dark and back, so whatever was held has gone
                     applied = UNKNOWN
@@ -228,12 +245,13 @@ class CameraLoop(Thread):
         view_id,
         check_movement=True,
         backend=None,
+        movement_tolerance=MOVEMENT_TOLERANCE,
     ):
         """One sweep, start to finish, then how it ended."""
         set_cam_dark(cam, self._dark_exposure)  # and eats the frames before it
 
         leds: list = []
-        moved = False
+        moved_by = None  # how far the first LED found had moved, once checked
         answering = True  # whether the backend can still be asked anything
 
         try:
@@ -267,7 +285,7 @@ class CameraLoop(Thread):
                 point = self.light_and_look(
                     cam, display, timeout_controller, backend, first.led_id
                 )
-                moved = self.has_moved(point, first)
+                moved_by = self.moved_by(point, first)
 
         except BackendGone as gone:
             answering = False
@@ -291,15 +309,21 @@ class CameraLoop(Thread):
             except Exception:  # a camera that has gone; run() says so
                 pass
 
+        moved = moved_by is not None and moved_by > movement_tolerance
+        if moved:
+            logger.error(
+                f"the camera moved {moved_by:.1%} of the frame's width, more "
+                f"than the {movement_tolerance:.1%} allowed"
+            )
+
         if not leds:
-            finished = DetectionControlEnum.DELETE
+            self.emit(DetectionControlEnum.DELETE, view_id)
         elif moved:
-            finished = DetectionControlEnum.MOVED
+            self.emit(DetectionControlEnum.MOVED, Moved(view_id, moved_by))
         elif self._stop_scan.is_set():
-            finished = DetectionControlEnum.STOPPED
+            self.emit(DetectionControlEnum.STOPPED, view_id)
         else:
-            finished = DetectionControlEnum.DONE
-        self.emit(finished, view_id)
+            self.emit(DetectionControlEnum.DONE, view_id)
 
     def look(self, cam, display, timeout_controller):
         start = time.time()
@@ -344,18 +368,14 @@ class CameraLoop(Thread):
 
         return False
 
-    def has_moved(self, point, first: LED2D) -> bool:
-        """Whether the first LED found, seen again, has moved since."""
+    def moved_by(self, point, first: LED2D):
+        """How far the first LED found, seen again at point, has moved since,
+        as a share of the picture's width. None when it wasn't seen again."""
         if point is None:
             logger.warning(
                 f"went back to check led {first.led_id} for movement and could no "
                 "longer find it, so cannot tell whether the camera moved"
             )
-            return False
+            return None
 
-        distance = get_distance(LED2D(first.led_id, first.view_id, point), first)
-        if distance > MOVEMENT_TOLERANCE:
-            logger.error(f"camera movement of {int(distance * 100)}% has been detected")
-            return True
-
-        return False
+        return float(get_distance(LED2D(first.led_id, first.view_id, point), first))

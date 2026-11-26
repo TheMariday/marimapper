@@ -2,7 +2,7 @@
 
 import pytest
 
-from marimapper.led import Colors
+from marimapper import palette
 from marimapper.ui.ui_style import (
     GAP_FILLED_TEXT,
     MERGED_TEXT,
@@ -35,9 +35,9 @@ def test_a_colored_number_reads_as_easily_as_the_text(color):
 @pytest.mark.parametrize(
     "led, color",
     [
-        (Colors.GREEN, RECONSTRUCTED_TEXT),
-        (Colors.AQUA, GAP_FILLED_TEXT),
-        (Colors.MAGENTA, MERGED_TEXT),
+        (palette.GREEN, RECONSTRUCTED_TEXT),
+        (palette.BLUE, GAP_FILLED_TEXT),
+        (palette.BLUE, MERGED_TEXT),
     ],
 )
 def test_a_colored_number_keeps_its_led_colour_s_hue(led, color):

@@ -239,7 +239,10 @@ def test_a_camera_knocked_during_the_sweep_is_caught_by_the_movement_check():
     """The first LED is looked at again at the end, and it is not where it was."""
     said = sweep(World(POSITIONS), [0, 1, 2], check_movement=True, move_after=2)
 
-    assert said[-1] == (Control.MOVED, 3)
+    control, moved = said[-1]
+    assert control == Control.MOVED
+    assert moved.view_id == 3
+    assert moved.distance > 0.01, "how far, of the picture's width"
 
 
 def test_a_knock_is_caught_even_when_the_first_led_asked_for_is_hidden():
@@ -249,7 +252,8 @@ def test_a_knock_is_caught_even_when_the_first_led_asked_for_is_hidden():
         World(POSITIONS, dead={0}), [0, 1, 2], check_movement=True, move_after=2
     )
 
-    assert said[-1] == (Control.MOVED, 3)
+    assert said[-1][0] == Control.MOVED
+    assert said[-1][1].view_id == 3
 
 
 def test_a_first_led_missed_at_the_start_is_not_taken_for_a_knock():

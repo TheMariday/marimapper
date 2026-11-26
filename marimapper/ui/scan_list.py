@@ -13,27 +13,47 @@ from dataclasses import dataclass, field
 
 import viser
 
-from marimapper.scene import DISABLED_COLOR, PLACED_COLOR, UNPLACEABLE_COLOR
+from marimapper import palette
+from marimapper.scene import (
+    DISABLED_COLOR,
+    PLACED_COLOR,
+    POOR_OVERLAP_COLOR,
+    UNPLACEABLE_COLOR,
+)
 from marimapper.ui import ranges, scans
 from marimapper.ui.commands import CommandQueue, from_a_person
 from marimapper.ui.custom_ui_elements import get_confirmation, progress_image, stretched
 from marimapper.ui.sidebar import set_value
 from marimapper.ui.state import MMState, Scan
-from marimapper.ui.ui_style import colored, hex_color
+from marimapper.ui.ui_style import hex_color
 
-# each in its camera's colour in the 3D view
-RECONSTRUCTED = colored("Reconstructed", hex_color(PLACED_COLOR), "em")
-UNRECONSTRUCTIBLE = colored("Unreconstructible", hex_color(UNPLACEABLE_COLOR))
-DISABLED = colored("Disabled", hex_color(DISABLED_COLOR), "em")
-NOT_YET = "_Not reconstructed yet_"
+# HTML, not markdown: the line is wrapped in a span, which markdown stops at
+RECONSTRUCTED = "<em>Reconstructed</em>"
+UNRECONSTRUCTIBLE = "<strong>Unreconstructible</strong>"
+POOR_OVERLAP = "<strong>Unreconstructible, too little overlap</strong>"
+DISABLED = "<em>Disabled</em>"
+NOT_YET = "<em>Not reconstructed yet</em>"
 NO_SCANS = "_No scans yet_"
 
+# the whole line in its camera's colour in the 3D view; not yet, the panel's
+LINE_COLORS = {
+    RECONSTRUCTED: PLACED_COLOR,
+    UNRECONSTRUCTIBLE: UNPLACEABLE_COLOR,
+    POOR_OVERLAP: POOR_OVERLAP_COLOR,
+    DISABLED: DISABLED_COLOR,
+}
 
-def status(scan: Scan, reconstructed=frozenset(), left_out=frozenset()) -> str:
-    """Whether the scan's camera is in the map, as its row says it."""
+
+def status(
+    scan: Scan, reconstructed=frozenset(), left_out=frozenset(), overlap=None
+) -> str:
+    """Whether the scan's camera is in the map, as its row says it. overlap:
+    how many of its LEDs another scan saw too; unknown, it is taken as enough."""
     if not scan.enabled:
         return DISABLED
     if scan.view_id in left_out:
+        if overlap is not None and overlap < palette.GOOD_OVERLAP:
+            return POOR_OVERLAP
         return UNRECONSTRUCTIBLE
     if scan.view_id in reconstructed:
         return RECONSTRUCTED
@@ -53,9 +73,17 @@ def describe(scan: Scan) -> str:
     return f"{name} ({', '.join(said)})" if said else name
 
 
-def title(scan: Scan, reconstructed=frozenset(), left_out=frozenset()) -> str:
-    """The row's first line: its name, then whether it is in the map."""
-    return f"**{describe(scan)}** · {status(scan, reconstructed, left_out)}"
+def title(
+    scan: Scan, reconstructed=frozenset(), left_out=frozenset(), overlap=None
+) -> str:
+    """The row's first line, its name then whether it is in the map, all in
+    the colour of its camera."""
+    said = status(scan, reconstructed, left_out, overlap)
+    line = f"<strong>{describe(scan)}</strong> · {said}"
+    colour = LINE_COLORS.get(said)
+    if colour is None:
+        return line
+    return f'<span style="color: {hex_color(colour)}">{line}</span>'
 
 
 def strip_for(scan: Scan, span=None):
@@ -124,16 +152,20 @@ class ScanList:
                 self.remove_row(view_id)
 
         span = scans.span(state)
+        overlaps = scans.overlaps(state.active_scans())
         for scan in state.scans:
             row = self._rows.get(scan.view_id)
             if row is None:
                 self._rows[scan.view_id] = self.add_row(scan, span)
                 row = self._rows[scan.view_id]
-            self.update_row(row, scan, span, reconstructed, left_out)
+            overlap = overlaps.get(scan.view_id)
+            self.update_row(row, scan, span, reconstructed, left_out, overlap)
 
-    def update_row(self, row: Row, scan: Scan, span, reconstructed, left_out):
+    def update_row(
+        self, row: Row, scan: Scan, span, reconstructed, left_out, overlap=None
+    ):
         row.name = scans.name_of(scan)
-        said = title(scan, reconstructed, left_out)
+        said = title(scan, reconstructed, left_out, overlap)
         if row.title.content != said:
             row.title.content = said
         set_value(row.enabled, scan.enabled)

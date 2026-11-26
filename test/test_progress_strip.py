@@ -4,6 +4,7 @@ Built on its own here: it is a viser image and some numpy, and nothing about
 it depends on the sidebar it sits in.
 """
 
+import numpy as np
 import pytest
 import viser
 
@@ -25,13 +26,20 @@ def _strip(progress):
 
 
 def _shade(strip, column):
-    """The colour of a stripe, undoing the every-other-one dimming."""
+    """The colour of a stripe, undoing the every-other-one dimming: whichever
+    of the strip's colours, dimmed as the strip dims them, it matches."""
     import numpy as np
 
-    pixel = strip[column]
-    if column % 2:
-        pixel = np.round(pixel / 0.8)
-    return tuple(int(channel) for channel in pixel)
+    from marimapper.ui.ui_style import Color
+
+    pixel = tuple(int(channel) for channel in strip[column])
+    if not column % 2:
+        return pixel
+    shades = (Color.SKIPPED, Color.PENDING, Color.MISSED, Color.FOUND, Color.LIT)
+    for shade in shades:
+        if tuple(int(c) for c in np.round(np.array(shade) * 0.8)) == pixel:
+            return shade
+    return pixel
 
 
 def test_the_strip_spans_the_whole_selection(progress):
@@ -77,7 +85,7 @@ def test_results_land_against_the_right_led(progress):
     progress.set(45, True)
 
     assert progress.data == {45: True}
-    assert _shade(_strip(progress), 45) == Color.YES
+    assert _shade(_strip(progress), 45) == Color.FOUND
 
 
 def test_an_led_that_was_not_found_is_marked_differently(progress):
@@ -87,7 +95,7 @@ def test_an_led_that_was_not_found_is_marked_differently(progress):
 
     progress.set(1, False)
 
-    assert _shade(_strip(progress), 1) == Color.WARNING
+    assert _shade(_strip(progress), 1) == Color.MISSED
 
 
 def test_an_led_outside_the_scan_is_ignored(progress):
@@ -162,3 +170,21 @@ def test_results_taken_away_redraw_it_whole(progress):
 
     assert progress.data == {0: True}
     assert np.array_equal(progress.drawn, progress_image(leds, {0: True})[0])
+
+
+def test_the_led_lit_now_is_white_and_moves_on(progress):
+    from marimapper.ui.custom_ui_elements import progress_image
+    from marimapper.ui.ui_style import Color
+
+    leds = list(range(10))
+    progress.sweep(leds, {0: True}, lit=1)
+    # on an odd column, and still full white: the lit one is never dimmed
+    assert tuple(_strip(progress)[1]) == Color.LIT
+
+    progress.sweep(leds, {0: True, 1: False}, lit=2)
+
+    assert _shade(_strip(progress), 1) == Color.MISSED
+    assert tuple(_strip(progress)[2]) == Color.LIT
+    assert np.array_equal(
+        progress.drawn, progress_image(leds, {0: True, 1: False}, lit=2)[0]
+    )

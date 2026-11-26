@@ -1,4 +1,6 @@
 import pytest
+
+from marimapper import palette
 import cv2
 import numpy as np
 
@@ -58,7 +60,7 @@ def test_detection_coordinates_preserve_geometry_at_capture_resolution(width, he
 
     rendered = draw_led_detections(image, point)
     # The preview marker must land on the same sensor pixel as the detection.
-    assert tuple(rendered[center[1], center[0]]) == (0, 255, 0)
+    assert tuple(rendered[center[1], center[0]]) == palette.LIT
 
 
 @pytest.mark.parametrize("width,height", [(1920, 1080), (3840, 2160)])

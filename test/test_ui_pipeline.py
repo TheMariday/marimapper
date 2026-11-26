@@ -10,7 +10,7 @@ import time
 import pytest
 
 from marimapper.led import LED2D, Point2D
-from marimapper.processes.queues import DetectionControlEnum, FrameQueue
+from marimapper.processes.queues import DetectionControlEnum, FrameQueue, Moved
 from marimapper.ui.commands import CommandQueue, describe
 from marimapper.ui.pipeline import Pipeline, translate
 from marimapper.ui.pipeline_events import (
@@ -70,16 +70,20 @@ def test_a_miss_has_no_point_to_carry():
 
 
 @pytest.mark.parametrize(
-    "control, finished",
+    "control, data, finished",
     [
-        (DetectionControlEnum.DONE, ScanFinished(view_id=2, kept=True)),
-        (DetectionControlEnum.DELETE, ScanFinished(view_id=2, kept=False)),
-        (DetectionControlEnum.STOPPED, ScanFinished(2, kept=True, stopped=True)),
-        (DetectionControlEnum.MOVED, ScanFinished(2, kept=True, moved=True)),
+        (DetectionControlEnum.DONE, 2, ScanFinished(view_id=2, kept=True)),
+        (DetectionControlEnum.DELETE, 2, ScanFinished(view_id=2, kept=False)),
+        (DetectionControlEnum.STOPPED, 2, ScanFinished(2, kept=True, stopped=True)),
+        (
+            DetectionControlEnum.MOVED,
+            Moved(2, distance=0.03),
+            ScanFinished(2, kept=True, moved=True, moved_by=0.03),
+        ),
     ],
 )
-def test_every_way_a_scan_ends_is_told_apart(control, finished):
-    assert translate(control, 2) == finished
+def test_every_way_a_scan_ends_is_told_apart(control, data, finished):
+    assert translate(control, data) == finished
 
 
 def test_a_failure_comes_with_a_message():
@@ -373,7 +377,7 @@ def test_the_camera_drives_the_scan_and_is_handed_the_backend(fakes):
 
     pipeline.start_scan([0, 1, 2], view_id=7)
 
-    assert camera.built[0].requests == [([0, 1, 2], 7, False, backend.built[0])]
+    assert camera.built[0].requests == [([0, 1, 2], 7, False, backend.built[0], 0.01)]
     assert backend.built[0].requests == [], "the backend was told to sweep too"
 
 
@@ -569,6 +573,18 @@ def test_a_scan_is_swept_with_the_movement_check_it_was_given(fakes):
     pipeline.start_scan([0, 1], view_id=0, check_movement=False)
 
     assert pipeline._camera.requests[-1][2] is False
+
+
+def test_a_scan_is_swept_with_the_movement_tolerance_it_was_given(fakes):
+    pipeline = piped(fakes)
+    pipeline.open_camera(CameraSpec(device=0))
+    pipeline.start(backend_factory=FakeDriver)
+
+    pipeline.start_scan([0, 1], view_id=0, movement_tolerance=0.04)
+    pipeline.start_scan([0, 1], view_id=1)
+
+    assert pipeline._camera.requests[-2][4] == 0.04
+    assert pipeline._camera.requests[-1][4] == 0.04, "kept when not told"
 
 
 def test_a_scan_keeps_the_last_answer_when_not_told(fakes):

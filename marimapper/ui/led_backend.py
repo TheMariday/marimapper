@@ -182,8 +182,6 @@ class LedBackend:
         state = self._state
         state.uploading_map = False
         if error is not None:
-            state.export_note = f"_Upload failed: {error}_"
             self._app.notify_all(f"Map upload failed: {error}", error=True)
             return
-        state.export_note = f"_Uploaded the map to {state.upload_to}_"
         self._app.notify_all(f"Uploaded the map to {state.upload_to}")

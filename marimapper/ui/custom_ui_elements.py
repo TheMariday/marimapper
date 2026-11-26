@@ -36,11 +36,16 @@ STRIP_HEIGHT = 32
 STRIP_WIDTH = 640
 
 
-def progress_image(leds, found: dict, span=None) -> np.ndarray:
+# a stripe for the LED lit right now, in place of True or False
+LIT = "lit"
+
+
+def progress_image(leds, found: dict, span=None, lit=None) -> np.ndarray:
     """A stripe per LED, lowest to highest, coloured by whether each was found.
 
-    LEDs inside the range but not asked for are darker. span draws across
-    another extent instead of its own, so rows of strips compare.
+    LEDs inside the range but not asked for are darker; lit, the LED lit right
+    now, is white. span draws across another extent instead of its own, so
+    rows of strips compare.
     """
     leds = np.fromiter(leds, dtype=np.int64)
     if span:
@@ -61,17 +66,29 @@ def progress_image(leds, found: dict, span=None) -> np.ndarray:
         seen = np.fromiter(found.values(), dtype=bool, count=len(found))
         wanted = np.isin(ids, asked)
         ids, seen = ids[wanted], seen[wanted]
-        strip[0, ids[seen] - first] = Color.YES
-        strip[0, ids[~seen] - first] = Color.WARNING
+        strip[0, ids[seen] - first] = Color.FOUND
+        strip[0, ids[~seen] - first] = Color.MISSED
 
     # every other stripe a shade down, so you can count them
     strip[:, 1::2] = np.round(strip[:, 1::2] * 0.8)
+
+    # never dimmed: it is the one to find at a glance
+    if lit is not None and 0 <= lit - first < width:
+        strip[0, lit - first] = Color.LIT
     return strip
 
 
-def stripe_colour(column: int, found: bool) -> np.ndarray:
-    colour = np.array(Color.YES if found else Color.WARNING, dtype=np.int64)
-    return np.round(colour * 0.8).astype(np.int64) if column % 2 else colour
+def stripe_colour(column: int, found) -> np.ndarray:
+    """found: True, False, None for not reached yet, or LIT."""
+    shade = {
+        True: Color.FOUND,
+        False: Color.MISSED,
+        None: Color.PENDING,
+        LIT: Color.LIT,
+    }
+    colour = np.array(shade[found], dtype=np.int64)
+    dimmed = column % 2 and found is not LIT
+    return np.round(colour * 0.8).astype(np.int64) if dimmed else colour
 
 
 def stretched(strip: np.ndarray) -> np.ndarray:
@@ -90,27 +107,31 @@ class CustomProgress:
         self.leds = []
         self.selected = set()
         self.data = {}
+        self.lit = None
         self.update()
 
     def start(self, led_ids):
         self.leds = list(led_ids)
         self.selected = set(self.leds)
         self.data = {}
+        self.lit = None
         self.update()
 
     def show(self, led_ids):
         """Draw a selection as it is typed: between scans, all still to look at."""
         led_ids = list(led_ids)
-        if led_ids == self.leds and not self.data:
+        if led_ids == self.leds and not self.data and self.lit is None:
             return  # an image re-encoded for nothing, every render
 
         self.leds = led_ids
         self.selected = set(led_ids)
         self.data = {}
+        self.lit = None
         self.update()
 
-    def sweep(self, led_ids, results: dict):
-        """Draw a scan as it goes, repainting only what changed."""
+    def sweep(self, led_ids, results: dict, lit=None):
+        """Draw a scan as it goes, repainting only what changed. lit: the LED
+        lit right now, if any."""
         led_ids = list(led_ids)
         if led_ids == self.leds:
             changed = {
@@ -118,10 +139,16 @@ class CustomProgress:
                 for led, found in results.items()
                 if self.data.get(led) != found
             }
-            if not changed and len(results) == len(self.data):
+            if not changed and len(results) == len(self.data) and lit == self.lit:
                 return
             if self.data.keys() <= results.keys():
                 self.data = dict(results)
+                if self.lit is not None and self.lit != lit:
+                    # back to what it is underneath
+                    changed.setdefault(self.lit, results.get(self.lit))
+                if lit is not None:
+                    changed[lit] = LIT
+                self.lit = lit
                 self.paint(
                     {
                         led: found
@@ -134,11 +161,13 @@ class CustomProgress:
         self.leds = led_ids
         self.selected = set(led_ids)
         self.data = dict(results)
+        self.lit = lit
         self.update()
 
     def clear(self):
         """Forget the last scan's results, keeping the selection drawn."""
         self.data = {}
+        self.lit = None
         self.update()
 
     def set(self, led_id, success):
@@ -156,7 +185,7 @@ class CustomProgress:
         self.image.image = stretched(self.drawn[np.newaxis])
 
     def update(self):
-        strip = progress_image(self.leds, self.data)
+        strip = progress_image(self.leds, self.data, lit=self.lit)
         self.drawn = strip[0]  # one pixel per LED, before it is stretched
         self.image.image = stretched(strip)
 
@@ -164,8 +193,12 @@ class CustomProgress:
 def get_confirmation(client, message, yes_lambda, no_lambda=None, color=Color.DEFAULT):
 
     with client.gui.add_modal(message) as modal:
-        client.gui.add_button("Yes", color=Color.YES).on_click(lambda _: on_click(True))
-        client.gui.add_button("No", color=Color.NO).on_click(lambda _: on_click(False))
+        client.gui.add_button("Yes", color=Color.YES, icon=viser.Icon.CHECK).on_click(
+            lambda _: on_click(True)
+        )
+        client.gui.add_button("No", color=Color.NO, icon=viser.Icon.X).on_click(
+            lambda _: on_click(False)
+        )
 
         def on_click(confirmed):
             modal.close()
@@ -195,6 +228,6 @@ def notify(
             )
         if modal:
             with client.gui.add_modal(message) as modal_handle:
-                client.gui.add_button("OK", color=Color.CONFIRM).on_click(
-                    lambda _, handle=modal_handle: handle.close()
-                )
+                client.gui.add_button(
+                    "OK", color=Color.CONFIRM, icon=viser.Icon.CHECK
+                ).on_click(lambda _, handle=modal_handle: handle.close())

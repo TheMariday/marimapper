@@ -43,6 +43,7 @@ class ScanFinished:
     kept: bool  # False when discarded, because it found nothing
     stopped: bool = False
     moved: bool = False
+    moved_by: float = 0.0  # moved: how far, as a share of the picture's width
 
     def needs_asking(self) -> bool:
         """Found something, but whether it is worth keeping is not ours to say."""

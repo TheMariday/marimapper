@@ -607,34 +607,66 @@ def colours_drawn(**render) -> dict:
 
 def test_each_kind_of_camera_has_its_own_colour():
     from marimapper.scene import (
-        ACTIVE_COLOR,
         DISABLED_COLOR,
         PLACED_COLOR,
+        POOR_OVERLAP_COLOR,
         UNPLACEABLE_COLOR,
     )
 
     colours = colours_drawn(
         leds=a_map(),
         seen={3: UnplacedView(3)},
-        unplaced=[UnplacedView(9, failed=True), UnplacedView(7, active=True)],
+        unplaced=[UnplacedView(9, overlap=10), UnplacedView(7, overlap=9)],
         disabled=[UnplacedView(8, disabled=True)],
     )
 
     assert colours == {
         "/map/0/views/3/camera": PLACED_COLOR,
         "/parked/unplaced/9/camera": UNPLACEABLE_COLOR,
-        "/parked/unplaced/7/camera": ACTIVE_COLOR,
+        "/parked/unplaced/7/camera": POOR_OVERLAP_COLOR,
         "/parked/disabled/8/camera": DISABLED_COLOR,
     }
     assert len(set(colours.values())) == 4
 
 
-def test_the_scan_running_shows_as_running_once_placed_too():
-    from marimapper.scene import ACTIVE_COLOR
+def thicknesses_drawn(**render) -> dict:
+    from marimapper.scene import SceneRenderer
 
-    colours = colours_drawn(leds=a_map(), seen={3: UnplacedView(3, active=True)})
+    scene = Scene()
+    SceneRenderer(scene).render(**render)
+    return {
+        path: made["thickness"]
+        for path, made in scene.made.items()
+        if path.endswith("/camera")
+    }
 
-    assert colours == {"/map/0/views/3/camera": ACTIVE_COLOR}
+
+def test_the_scan_running_is_drawn_bold_placed_or_not():
+    from marimapper import palette
+
+    drawn = thicknesses_drawn(
+        leds=a_map(),
+        seen={3: UnplacedView(3, active=True)},
+        unplaced=[UnplacedView(9)],
+    )
+
+    assert drawn == {
+        "/map/0/views/3/camera": palette.ACTIVE_CAMERA_LINE,
+        "/parked/unplaced/9/camera": palette.CAMERA_LINE,
+    }
+
+
+def test_a_camera_s_dots_take_the_colours_given():
+    from marimapper.scene import SceneRenderer
+
+    scene = Scene()
+    colours = np.array([[1, 2, 3], [4, 5, 6]], dtype=np.uint8)
+    SceneRenderer(scene).render(
+        [], unplaced=[UnplacedView(9, [(0.1, 0.1), (0.2, 0.2)], dot_colors=colours)]
+    )
+
+    drawn = scene.made["/parked/unplaced/9/dots"]["colors"]
+    assert np.array_equal(drawn, colours)
 
 
 def test_scans_turned_off_park_along_the_grid_s_left_edge():

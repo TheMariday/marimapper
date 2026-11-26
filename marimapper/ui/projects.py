@@ -70,7 +70,6 @@ class Projects:
 
         # the last project's scans share view ids with this one's
         app.scanning.abandon()
-        state.forget_project()
         app.mapping.forget_project()
 
         # both panels show what this project saved

@@ -58,6 +58,12 @@ class Capture:
     def found(self) -> int:
         return len(self.detections)
 
+    def lit(self) -> Optional[int]:
+        """The LED lit now: the next to be reached, as the sweep goes in order."""
+        if self.stage is not Stage.RUNNING or len(self.reached) >= len(self.led_ids):
+            return None
+        return self.led_ids[len(self.reached)]
+
     def points(self) -> list:
         """Where it saw its LEDs, as (u, v). The capture's own list: don't change it."""
         return self.found_points

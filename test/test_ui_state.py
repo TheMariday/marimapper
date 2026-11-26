@@ -244,3 +244,25 @@ def test_a_project_keeps_the_model_it_was_saved_with():
     state.load_json({"name": "old", "camera_model": "SIMPLE_RADIAL"})
 
     assert state.camera_model == "SIMPLE_RADIAL"
+
+
+def test_a_new_project_allows_the_camera_one_percent_of_movement():
+    assert MMState().movement_tolerance == 0.01
+
+
+def test_a_project_saved_before_the_movement_tolerance_allows_one_percent():
+    state = MMState()
+
+    state.load_json({"name": "old", "check_movement": True})
+
+    assert state.movement_tolerance == 0.01
+
+
+def test_the_movement_tolerance_is_saved_with_the_project():
+    state = MMState()
+    state.movement_tolerance = 0.04
+
+    again = MMState()
+    again.load_json(state.to_json())
+
+    assert again.movement_tolerance == 0.04

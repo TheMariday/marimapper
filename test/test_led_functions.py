@@ -1,10 +1,10 @@
+from marimapper import palette
 from utils import get_led
 from marimapper.led import (
     LED3D,
     remove_duplicates,
     fill_gaps,
     get_next,
-    Colors,
 )
 
 
@@ -45,26 +45,26 @@ def test_get_color():
 
     led = LED3D(0)
 
-    assert led.get_color() == Colors.BLUE
+    assert led.get_color() == palette.GREY
 
     interpolated_led = LED3D(0)
     interpolated_led.interpolated = True
 
-    assert interpolated_led.get_color() == Colors.AQUA
+    assert interpolated_led.get_color() == palette.BLUE
 
     merged_led = LED3D(0)
     merged_led.merged = True
 
-    assert merged_led.get_color() == Colors.MAGENTA
+    assert merged_led.get_color() == palette.BLUE
 
 
-def test_merged_and_gap_filled_leds_look_different():
-    """A merged LED was measured; a gap-filled one was guessed."""
+def test_merged_and_gap_filled_leds_look_alike():
+    """Both blue: neither is a clean reconstruction."""
     filled, merged = LED3D(0), LED3D(1)
     filled.interpolated = True
     merged.merged = True
 
-    assert filled.get_color() != merged.get_color()
+    assert filled.get_color() == merged.get_color()
 
 
 def test_get_next():

@@ -2,6 +2,8 @@
 
 import logging
 
+import viser
+
 from marimapper.ui import custom_ui_elements as viser_custom
 from marimapper.ui import project
 from marimapper.ui.commands import CommandQueue, from_a_person
@@ -106,7 +108,9 @@ def open_a_project(
     with client.gui.add_modal("welcome!" if welcome else "Save/Load") as splash_modal:
         if app.import_from:
             where = str(app.import_from)
-            import_button = client.gui.add_button(f"Import from {where}")
+            import_button = client.gui.add_button(
+                f"Import from {where}", icon=viser.Icon.FILE_IMPORT
+            )
 
             @import_button.on_click
             def _(event):
@@ -114,13 +118,15 @@ def open_a_project(
                     event.client, commands, app, splash_modal, importing=where
                 )
 
-        new_button = client.gui.add_button("New Project")
+        new_button = client.gui.add_button("New Project", icon=viser.Icon.FILE_PLUS)
         new_button.on_click(
             lambda _: name_a_project(client, commands, app, splash_modal)
         )
         new_button.visible = allow_new
 
-        rename_button = client.gui.add_button(f"Rename {current_name}")
+        rename_button = client.gui.add_button(
+            f"Rename {current_name}", icon=viser.Icon.PENCIL
+        )
         rename_button.on_click(
             lambda event: rename_a_project(
                 event.client, commands, app, current_name, splash_modal
@@ -171,8 +177,12 @@ def open_a_project(
 def ask_to_keep_a_scan(client, commands: CommandQueue, app, view_id: int, question):
     """Save or discard a scan that did not end cleanly. Returns the modal."""
     with client.gui.add_modal(question) as modal:
-        save = client.gui.add_button("Save", color=Color.YES)
-        discard = client.gui.add_button("Discard", color=Color.NO)
+        save = client.gui.add_button(
+            "Save", color=Color.YES, icon=viser.Icon.DEVICE_FLOPPY
+        )
+        discard = client.gui.add_button(
+            "Discard", color=Color.NO, icon=viser.Icon.TRASH
+        )
 
         save.on_click(lambda _: commands.later(app.scanning.decide, view_id, True))
         discard.on_click(lambda _: commands.later(app.scanning.decide, view_id, False))

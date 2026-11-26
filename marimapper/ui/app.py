@@ -203,6 +203,7 @@ class MarimapperUI:
             )
 
         self.sidebar.render(self.state, self.configure.is_open(), self.capture)
+        self.sidebar.status_strip.render(self.state, self.mapping.leds_3d, self.capture)
         self.scene.set_transform(self.state.map_transform)
         self.scan_list.render(
             self.state, self.mapping.reconstructed(), self.mapping.left_out()
@@ -280,7 +281,6 @@ class MarimapperUI:
             download.content,
             save_immediately=True,
         )
-        self.state.export_note = f"_Sent {named}_"
 
 
 def parse_args(argv=None):

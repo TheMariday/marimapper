@@ -1,6 +1,7 @@
+import viser
 from viser.theme import TitlebarButton, TitlebarImage, TitlebarConfig
 
-from marimapper.led import Colors
+from marimapper import palette
 
 REPOSITORY = "https://github.com/TheMariday/marimapper/"
 
@@ -48,9 +49,9 @@ def hex_color(rgb) -> str:
 
 
 # the map's LED colours, for numbers in the panel: as easy to read as its text
-RECONSTRUCTED_TEXT = hex_color(as_bright_as(Colors.GREEN))
-GAP_FILLED_TEXT = hex_color(as_bright_as(Colors.AQUA))
-MERGED_TEXT = hex_color(as_bright_as(Colors.MAGENTA))
+RECONSTRUCTED_TEXT = hex_color(as_bright_as(palette.GREEN))
+GAP_FILLED_TEXT = hex_color(as_bright_as(palette.BLUE))
+MERGED_TEXT = GAP_FILLED_TEXT  # blue, as gap filled
 
 
 def colored(text, color: str, tag: str = "strong") -> str:
@@ -65,8 +66,8 @@ def colored_number(number: int, color: str) -> str:
 
 
 # a connect button says what pressing it will do; no colour while busy
-CONNECT = "green"
-DISCONNECT = "red"
+CONNECT = palette.GREEN_BUTTON
+DISCONNECT = palette.RED_BUTTON
 CONNECTING = None
 
 
@@ -77,6 +78,15 @@ def connect_colour(connected: bool, busy: bool):
 # (off, turning on, on, turning off)
 CONNECT_LABELS = ("Connect", "Connecting...", "Disconnect", "Disconnecting...")
 SCAN_LABELS = ("Start Scan", "Starting...", "Stop Scan", "Stopping...")
+
+# (off, on, busy): what pressing it will do, as the label says
+CONNECT_ICONS = (viser.Icon.PLUG, viser.Icon.PLUG_X, viser.Icon.LOADER_2)
+SCAN_ICONS = (viser.Icon.PLAYER_PLAY, viser.Icon.PLAYER_STOP, viser.Icon.LOADER_2)
+
+
+def toggle_icon(on: bool, busy: bool, icons: tuple = CONNECT_ICONS):
+    off, on_icon, busy_icon = icons
+    return busy_icon if busy else (on_icon if on else off)
 
 
 def toggle_label(on: bool, busy: bool, labels: tuple = CONNECT_LABELS) -> str:
@@ -93,6 +103,7 @@ def draw_toggle(
     ready: bool,
     blocked: bool = False,
     labels: tuple = CONNECT_LABELS,
+    icons: tuple = CONNECT_ICONS,
 ):
     """Connect for the camera and the backend, and Start Scan: one shape, so
     they stay alike. Green to turn on, red to turn off, grey while it does.
@@ -101,6 +112,9 @@ def draw_toggle(
     """
     button.label = toggle_label(on, busy, labels)
     button.color = connect_colour(on, busy)
+    icon = toggle_icon(on, busy, icons)
+    if button.icon != icon:  # setting it resends the svg
+        button.icon = icon
     button.disabled = blocked or busy or not (ready or on)
 
 
@@ -109,14 +123,19 @@ BELOW_EVERYTHING = 1e6
 
 
 class Color:
-    WARNING = (255, 128, 128)
-    ERROR = (255, 0, 0)
-    DEFAULT = (0, 0, 128)
-    YES = (0, 255, 0)
-    PENDING = (128, 128, 128)  # asked for, not reached yet
-    SKIPPED = (56, 56, 56)  # inside the span, but nobody asked for it
-    NO = (255, 0, 0)
+    """Buttons and toasts, in palette's hues; and the scan strip's shades."""
+
+    ERROR = palette.RED_BUTTON
+    DEFAULT = palette.BLUE_BUTTON
+    YES = palette.GREEN_BUTTON
+    NO = palette.RED_BUTTON
     CONFIRM = YES
+
+    SKIPPED = palette.STRIP_SKIPPED
+    PENDING = palette.STRIP_PENDING
+    MISSED = palette.STRIP_MISSED
+    LIT = palette.STRIP_LIT
+    FOUND = palette.STRIP_FOUND
 
 
 def populate_theme(gui):

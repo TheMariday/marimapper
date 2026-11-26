@@ -290,6 +290,37 @@ def test_a_scan_whose_camera_moved_is_kept_to_be_asked_about():
     ]
 
 
+def a_scan_whose_first_led_moved(by: float, **tolerance) -> list:
+    """Two LEDs found, then the first seen again, by along the picture."""
+    from marimapper.led import Point2D
+
+    loop, said = a_loop()
+    seen = iter([Point2D(0.5, 0.5), Point2D(0.2, 0.2), Point2D(0.5 + by, 0.5)])
+    loop.look = lambda *_: next(seen)
+
+    loop.run_scan(loop._camera, None, None, [0, 1], 7, True, Backend(), **tolerance)
+
+    return said.said
+
+
+def test_a_moved_scan_says_how_far_its_first_led_went():
+    from marimapper.processes.queues import DetectionControlEnum as Control
+
+    control, moved = a_scan_whose_first_led_moved(by=0.015)[-1]
+
+    assert control == Control.MOVED
+    assert moved.view_id == 7
+    assert moved.distance == pytest.approx(0.015)
+
+
+def test_a_move_within_the_tolerance_given_is_not_one():
+    from marimapper.processes.queues import DetectionControlEnum as Control
+
+    said = a_scan_whose_first_led_moved(by=0.015, movement_tolerance=0.02)
+
+    assert said[-1] == (Control.DONE, 7)
+
+
 def test_each_led_is_lit_before_it_is_looked_for_and_out_before_the_next():
     """The order the whole scan depends on, now in one place."""
     from marimapper.led import Point2D

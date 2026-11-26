@@ -10,7 +10,7 @@ from typing import Optional
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL
 from marimapper.processes.backend_loop import BackendGone, BackendLoop, backend_close
-from marimapper.processes.camera_loop import CameraLoop
+from marimapper.processes.camera_loop import MOVEMENT_TOLERANCE, CameraLoop
 from marimapper.processes.queues import Queue2D, FrameQueue, DetectionControlEnum
 from marimapper.processes.sfm_process import SFM
 from marimapper.ui.reconstructor import Reconstructor
@@ -49,7 +49,7 @@ def translate(control: DetectionControlEnum, data) -> Event:
     if control == DetectionControlEnum.STOPPED:
         return ScanFinished(data, kept=True, stopped=True)
     if control == DetectionControlEnum.MOVED:
-        return ScanFinished(data, kept=True, moved=True)
+        return ScanFinished(data.view_id, kept=True, moved=True, moved_by=data.distance)
     if control == DetectionControlEnum.DELETE:
         return ScanFinished(data, kept=False)
     if control == DetectionControlEnum.LOST:
@@ -86,6 +86,7 @@ class Pipeline:
         self._device: Optional[int | str] = None
         self._frames: Optional[FrameQueue] = None
         self._check_movement = True
+        self._movement_tolerance = MOVEMENT_TOLERANCE
         # half-built while a job opens something; not alive is not a failure then
         self._starting = False
         self._updates = Queue2D()
@@ -227,11 +228,18 @@ class Pipeline:
         self._reconstructor.reconstruct(request, camera_model)
 
     def start_scan(
-        self, led_ids: list, view_id: int, check_movement: Optional[bool] = None
+        self,
+        led_ids: list,
+        view_id: int,
+        check_movement: Optional[bool] = None,
+        movement_tolerance: Optional[float] = None,
     ) -> None:
-        """One sweep of these LEDs, recorded as view_id."""
+        """One sweep of these LEDs, recorded as view_id. Movement settings not
+        given are as the last scan had them."""
         if check_movement is not None:
             self._check_movement = check_movement
+        if movement_tolerance is not None:
+            self._movement_tolerance = movement_tolerance
         if not self.connected():
             raise PipelineError("The pipeline is not running")
         if self._camera is None:
@@ -241,7 +249,13 @@ class Pipeline:
         if not led_ids:
             raise PipelineError("No LEDs to scan")
 
-        self._camera.scan(led_ids, view_id, self._check_movement, self._backend)
+        self._camera.scan(
+            led_ids,
+            view_id,
+            self._check_movement,
+            self._backend,
+            self._movement_tolerance,
+        )
 
     def abort_scan(self) -> None:
         if self._camera is not None:

@@ -584,11 +584,42 @@ def test_movement_checking_is_a_project_setting(wired, sidebar):
     controls, state, _commands = wired
 
     assert state.check_movement is True
+    assert sidebar.check_movement_dropdown.value == "Normal (1%)"
 
     state.check_movement = False
     sidebar.render(state, configuring=False)
 
-    assert sidebar.check_movement_checkbox.value is False
+    assert sidebar.check_movement_dropdown.value == "Off"
+
+
+def test_the_movement_check_offers_off_and_four_tolerances(wired, sidebar):
+    assert tuple(sidebar.check_movement_dropdown.options) == (
+        "Off",
+        "Strict (0.5%)",
+        "Normal (1%)",
+        "Loose (2%)",
+        "Very loose (4%)",
+    )
+
+
+def test_the_movement_check_shows_the_projects_tolerance(wired, sidebar):
+    controls, state, _commands = wired
+
+    state.movement_tolerance = 0.02
+    sidebar.render(state, configuring=False)
+
+    assert sidebar.check_movement_dropdown.value == "Loose (2%)"
+
+
+def test_a_tolerance_none_of_the_levels_is_offered_too(wired, sidebar):
+    """A project file edited by hand still shows what it holds."""
+    controls, state, _commands = wired
+
+    state.movement_tolerance = 0.03
+    sidebar.render(state, configuring=False)
+
+    assert sidebar.check_movement_dropdown.value == "3%"
+    assert sidebar.check_movement_dropdown.options[-1] == "3%"
 
 
 def test_movement_checking_is_fixed_while_a_scan_runs(wired, sidebar):
@@ -597,19 +628,40 @@ def test_movement_checking_is_fixed_while_a_scan_runs(wired, sidebar):
 
     state.scanning = True
     sidebar.render(state, configuring=False)
-    assert sidebar.check_movement_checkbox.disabled is True
+    assert sidebar.check_movement_dropdown.disabled is True
 
     state.scanning = False
     sidebar.render(state, configuring=False)
-    assert sidebar.check_movement_checkbox.disabled is False
+    assert sidebar.check_movement_dropdown.disabled is False
 
 
 def test_turning_movement_checking_off_writes_it_to_the_state(wired, sidebar):
+    """And keeps the tolerance, for when it is turned back on."""
     controls, state, _commands = wired
+    state.movement_tolerance = 0.02
 
-    typed_into(sidebar.check_movement_checkbox, False)
+    typed_into(sidebar.check_movement_dropdown, "Off")
 
     assert state.check_movement is False
+    assert state.movement_tolerance == 0.02
+
+
+def test_picking_a_tolerance_turns_movement_checking_on(wired, sidebar):
+    controls, state, _commands = wired
+    state.check_movement = False
+
+    typed_into(sidebar.check_movement_dropdown, "Very loose (4%)")
+
+    assert state.check_movement is True
+    assert state.movement_tolerance == 0.04
+
+
+def test_writing_the_movement_check_back_out_changes_nothing(wired, sidebar):
+    controls, state, _commands = wired
+
+    typed_into(sidebar.check_movement_dropdown, "Off", by_a_client=False)
+
+    assert state.check_movement is True
 
 
 def test_the_scans_have_a_tab_of_their_own(wired, sidebar):

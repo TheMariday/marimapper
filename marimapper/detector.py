@@ -3,6 +3,7 @@ import logging
 from typing import Callable, Optional
 import numpy as np
 
+from marimapper import palette
 from marimapper.camera import Camera
 from marimapper.led import Point2D
 
@@ -73,8 +74,9 @@ def draw_led_detections(image: cv2.Mat, led_detection: Optional[Point2D]) -> np.
     scale = max(1.0, img_width / MARK_WIDTH)
     thickness = max(1, round(scale))
 
+    # the LED lit now, white as its stripe; grey, so BGR or RGB alike
     cv2.drawContours(
-        render_image, led_detection.contours, -1, (255, 0, 0), thickness
+        render_image, led_detection.contours, -1, palette.LIT, thickness
     )  # TODO, de-normalise contours once normalised
 
     u_abs = int(led_detection.u() * img_width)
@@ -86,7 +88,7 @@ def draw_led_detections(image: cv2.Mat, led_detection: Optional[Point2D]) -> np.
     cv2.drawMarker(
         render_image,
         (u_abs, v_abs),
-        (0, 255, 0),
+        palette.LIT,
         markerSize=round(MARKER_SIZE * scale),
         thickness=thickness,
     )

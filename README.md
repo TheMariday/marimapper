@@ -128,8 +128,9 @@ This will turn each LED on and off in turn, **do not move the camera or leds dur
 The strip underneath fills in as it goes: green for found, red for missed. **Stop Scan** stops after the LED
 it's on, and asks whether to keep what it found.
 
-With **Check for movement** on, the first LED is lit again at the end. If it has moved, you'll be asked
-whether to keep the scan anyway.
+With **Movement tolerance** on, the first LED is lit again at the end. If it has moved more than the level
+you picked (Strict 0.5%, Normal 1%, Loose 2% or Very loose 4% of the picture's width), you'll be told how far
+and asked whether to keep the scan anyway. If a camera that stayed put is said to have moved, loosen it.
 
 Now rotate your leds or move your webcam to a new position, and scan again.
 

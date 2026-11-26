@@ -3,9 +3,9 @@
 A map and the cameras it placed hang under one node with a gizmo, so
 dragging moves them together. Scans with no camera pose park along the grid's
 far edge, and scans turned off along its left; both hang outside the gizmo,
-so moving the map leaves them where they are. Each camera's colour says which
-it is, and it shows what it saw as dots on its image plane, see-through so
-the map shows behind, with its name on the camera.
+so moving the map leaves them where they are. Each camera's colour says whether
+it was placed, and it shows what it saw as dots on its image plane, each in
+its LED's colour, with its name on the camera. The colours are palette's.
 """
 
 from dataclasses import dataclass, field
@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import viser
 
+from marimapper import palette
 from marimapper.led import LED3D, get_all_views, get_distance
 
 LED_COLOR_GREY = (204, 204, 204)
@@ -30,15 +31,15 @@ ROW_ROTATION = (0.0, 1.0, 0.0, 0.0)
 # from the grid's left edge, image the right way up
 SIDE_ROTATION = (0.0, float(np.sqrt(0.5)), 0.0, float(np.sqrt(0.5)))
 
-PLACED_COLOR = LED_COLOR_GREY
-ACTIVE_COLOR = (70, 150, 255)  # the scan running now
-UNPLACEABLE_COLOR = (255, 80, 80)  # left out of a finished map
-DISABLED_COLOR = (110, 110, 110)  # turned off in the Scans tab
+PLACED_COLOR = palette.WHITE
+UNPLACEABLE_COLOR = palette.RED  # overlaps the others enough, still not placed
+POOR_OVERLAP_COLOR = palette.YELLOW  # too little overlap to be placed
+DISABLED_COLOR = palette.GREY  # turned off in the Scans tab
 
 # outside the map's handle, so moving the map leaves them be
 PARKED_ROOT = "/parked"
 
-DOT_COLOR = (255, 165, 0)  # orange, as a detected-but-unreconstructed LED
+DOT_COLOR = palette.YELLOW  # seen by one camera, not reconstructed
 # small: a strip's LEDs sit close together on the plane, and wider dots merge
 DOT_SIZE = 0.03
 
@@ -66,26 +67,35 @@ START_LOOK_AT = (0.0, 0.0, 0.0)
 
 @dataclass
 class UnplacedView:
-    """What a scan saw, for its camera. failed: a finished map left it out;
-    active: it is the scan running now; disabled: it is turned off."""
+    """What a scan saw, for its camera. overlap: how many of its LEDs another
+    enabled camera saw too; active: it is the scan running now; disabled: it
+    is turned off. dot_colors: one per detection, else all DOT_COLOR."""
 
     view_id: int
     detections: list = field(default_factory=list)  # (u, v), normalised
-    failed: bool = False
+    overlap: int = 0
     label: str = ""
     active: bool = False
     disabled: bool = False
+    dot_colors: object = None
 
 
-def camera_color(view: UnplacedView) -> tuple:
-    """The camera's outline: running, off, left out, or just placed or waiting."""
-    if view.active:
-        return ACTIVE_COLOR
+def camera_color(view: UnplacedView, placed: bool = False) -> tuple:
+    """The camera's outline: off, placed, or why it is not."""
     if view.disabled:
         return DISABLED_COLOR
-    if view.failed:
+    if placed:
+        return PLACED_COLOR
+    if view.overlap >= palette.GOOD_OVERLAP:
         return UNPLACEABLE_COLOR
-    return PLACED_COLOR
+    return POOR_OVERLAP_COLOR
+
+
+def camera_thickness(view) -> float:
+    """Bold for the scan running now."""
+    if view is not None and view.active:
+        return palette.ACTIVE_CAMERA_LINE
+    return palette.CAMERA_LINE
 
 
 def image_plane(camera_fov: int = 60) -> tuple:
@@ -284,7 +294,7 @@ class SceneRenderer:
                 tuple(map(float, view.position)),
                 tuple(map(float, view.rotation)),
                 scan,
-                camera_color(scan) if scan is not None else PLACED_COLOR,
+                camera_color(scan, placed=True) if scan is not None else PLACED_COLOR,
             )
 
         spacing = row_spacing(self._camera_fov)
@@ -344,15 +354,17 @@ class SceneRenderer:
         """A camera in its frame, with what its scan saw. Returns the paths."""
         self.place(path, position, wxyz)
         camera = f"{path}/camera"
+        thickness = camera_thickness(scan)
         self._put(
             camera,
-            ("camera", color),
+            ("camera", color, thickness),
             lambda: self._scene.add_camera_frustum(
                 camera,
                 fov=np.deg2rad(self._camera_fov),
                 aspect=1.0,  # the reconstruction camera model is square
                 scale=FRUSTUM_SCALE,
                 color=color,
+                thickness=thickness,
             ),
         )
         paths = {path, camera}
@@ -369,13 +381,17 @@ class SceneRenderer:
 
         if len(scan.detections):
             dots = f"{frame}/dots"
+            colors = DOT_COLOR
+            if scan.dot_colors is not None:
+                colors = np.asarray(scan.dot_colors, dtype=np.uint8).reshape(-1, 3)
+            shades = colors.tobytes() if isinstance(colors, np.ndarray) else colors
             self._put(
                 dots,
-                ("dots", len(scan.detections), scan.label),
+                ("dots", len(scan.detections), scan.label, shades),
                 lambda: self._scene.add_point_cloud(
                     dots,
                     points=dot_positions(scan.detections, self._camera_fov),
-                    colors=DOT_COLOR,
+                    colors=colors,
                     point_size=DOT_SIZE,
                 ),
             )

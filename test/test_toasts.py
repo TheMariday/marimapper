@@ -14,7 +14,7 @@ class Gui:
         self.modals.append(title)
         yield self
 
-    def add_button(self, label, color=None):
+    def add_button(self, label, color=None, icon=None):
         self.buttons.append(label)
         return self
 

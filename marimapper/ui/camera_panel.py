@@ -24,7 +24,7 @@ from marimapper.ui.state import (
     CameraConfig,
     MMState,
 )
-from marimapper.ui.ui_style import CONNECT, draw_toggle
+from marimapper.ui.ui_style import CONNECT, CONNECT_ICONS, draw_toggle
 
 PREVIEW_SIZE = (240, 320, 3)
 
@@ -283,6 +283,7 @@ class CameraPanel:
             self._gui.add_button(
                 "Connect",
                 color=CONNECT,
+                icon=CONNECT_ICONS[0],
                 hint="Opens the camera with these settings. Configure and "
                 "scanning wait for this.",
             )

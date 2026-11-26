@@ -147,6 +147,25 @@ def test_a_stopped_or_moved_scan_waits_to_be_asked_about(app, questions, how):
     assert [view.view_id for view in app.scene_feed.unplaced_views()] == [0]
 
 
+def test_a_moved_scan_says_how_far_against_how_far_was_allowed(app, questions):
+    """So someone told a still camera moved knows how far to loosen it."""
+    app.state.movement_tolerance = 0.02
+    a_scan_that_ended(app, moved=True, moved_by=0.0234)
+    app.browser_arrived("a browser")
+
+    question = questions[0][2]
+    assert "moved 2.3% during" in question
+    assert "more than the 2% allowed" in question
+
+
+def test_a_scan_only_just_over_the_tolerance_says_by_how_much(app, questions):
+    """Not "moved 1%, more than the 1% allowed"."""
+    a_scan_that_ended(app, moved=True, moved_by=0.0104)
+    app.browser_arrived("a browser")
+
+    assert "moved 1.04% during" in questions[0][2]
+
+
 def test_a_saved_stopped_scan_keeps_only_the_leds_it_reached(app, questions):
     """What it never got to was never tried, so it is out of the range
     rather than counted as missed."""
@@ -1344,10 +1363,14 @@ def test_the_next_scan_uses_the_movement_check_as_it_is_now(app):
     app.state.check_movement = False
     app.state.scan_range = "0-2"
 
+    app.state.movement_tolerance = 0.04
+
     asked = {}
-    app.pipeline.start_scan = lambda leds, view_id, check_movement=None: asked.update(
-        checked=check_movement
-    )
+
+    def start_scan(leds, view_id, check_movement=None, movement_tolerance=None):
+        asked.update(checked=check_movement, tolerance=movement_tolerance)
+
+    app.pipeline.start_scan = start_scan
     app.pipeline.connected = lambda: True
     app.cameras.live = lambda: True
     app.state.backend_connected = True
@@ -1358,6 +1381,7 @@ def test_the_next_scan_uses_the_movement_check_as_it_is_now(app):
     app.scanning.begin()
 
     assert asked["checked"] is False
+    assert asked["tolerance"] == 0.04
 
 
 def test_a_scan_keeps_the_size_and_format_it_was_taken_at(app):
@@ -1908,20 +1932,6 @@ def test_a_detection_asks_for_a_redraw(app):
     assert app.state.dirty()
 
 
-def test_the_export_note_is_drawn_from_the_state(app):
-    app.state.export_note = "_Sent proj_led_map_3d.csv_"
-
-    app.render()
-
-    assert app.sidebar.export_summary.content == "_Sent proj_led_map_3d.csv_"
-
-
-def test_before_any_export_the_note_says_so(app):
-    app.render()
-
-    assert app.sidebar.export_summary.content == "_Nothing exported yet_"
-
-
 def test_a_failed_reconstruction_keeps_the_last_map_and_says_so(app):
     """It used to leave the status on Reconstructing for good."""
     from marimapper.ui.pipeline_events import ReconstructFailed
@@ -2050,13 +2060,14 @@ def test_a_second_press_while_uploading_sends_nothing_more(app):
 
 def test_the_controllers_answer_frees_the_button_and_says_so(app):
     controller = ready_to_upload(app)
+    said = []
+    app.notify_all = lambda message, error=False: said.append(message)
     app.state.upload_to = "PixelBlaze"
 
     app.led_backend.upload_map()
     app.jobs.wait()
     app.tick()
     assert app.state.uploading_map is False
-    assert app.state.export_note == "_Uploaded the map to PixelBlaze_"
 
     def refuses(_positions):
         raise PipelineError("no epe")
@@ -2066,7 +2077,7 @@ def test_the_controllers_answer_frees_the_button_and_says_so(app):
     app.jobs.wait()
     app.tick()
     assert app.state.uploading_map is False
-    assert app.state.export_note == "_Upload failed: no epe_"
+    assert said[-1] == "Map upload failed: no epe"
 
 
 def test_the_upload_folder_shows_only_for_a_driver_that_takes_a_map(app):
@@ -2388,24 +2399,6 @@ def test_saving_now_includes_what_was_waiting(app, monkeypatch):
 
 
 # ------------------------------------------- what a project switch leaves
-
-
-def test_a_new_project_forgets_the_last_one_s_export_note(app):
-    """It said what was sent from the project before; this one sent nothing."""
-    app.state.export_note = "_Sent old_map.csv_"
-
-    app.projects.started("fresh")
-
-    assert app.state.export_note == ""
-
-
-def test_an_opened_project_forgets_the_last_one_s_export_note(app, monkeypatch):
-    monkeypatch.setattr(project, "load", lambda name: {})
-    app.state.export_note = "_Uploaded the map to pixelblaze_"
-
-    app.projects.opened("before")
-
-    assert app.state.export_note == ""
 
 
 # ----------------------------------------------- who each event goes to
@@ -2856,7 +2849,6 @@ def test_what_the_session_does_is_not_a_reason_to_save(app, monkeypatch):
     app.projects._save_due_at = None
 
     app.state.scanning = True
-    app.state.export_note = "_Sent it_"
     app.tick()
 
     assert app.projects._save_due_at is None

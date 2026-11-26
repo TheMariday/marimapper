@@ -7,14 +7,18 @@ from marimapper.ui import custom_ui_elements as viser_custom
 
 from marimapper.ui import ranges
 from marimapper.ui import exports
+from marimapper.ui import movement
 from marimapper.ui import backends
 from marimapper.ui.state import MMState
+from marimapper.ui.status_strip import StatusStrip
 from marimapper.ui.ui_style import (
     BELOW_EVERYTHING,
     CONNECT,
+    CONNECT_ICONS,
     GAP_FILLED_TEXT,
     MERGED_TEXT,
     RECONSTRUCTED_TEXT,
+    SCAN_ICONS,
     SCAN_LABELS,
     colored_number,
     draw_toggle,
@@ -138,6 +142,7 @@ class MarimapperSidebar:
                 self.led_driver_connect = gui.add_button(
                     "Connect",
                     color=CONNECT,
+                    icon=CONNECT_ICONS[0],
                     order=BELOW_EVERYTHING,
                     hint="Opens the LED driver. Nothing can light an LED "
                     "until this is done.",
@@ -146,6 +151,7 @@ class MarimapperSidebar:
             with gui.add_folder("Configure"):
                 self.configure_button = gui.add_button(
                     "Configure",
+                    icon=viser.Icon.ADJUSTMENTS,
                     hint="Look through the camera at the exposure a scan uses, "
                     "and set what counts as an LED. Scanning waits for this.",
                 )
@@ -154,7 +160,7 @@ class MarimapperSidebar:
 
                 # Start Scan, then Stop Scan: the same shape as Connect
                 self.scan_button = gui.add_button(
-                    "Start Scan", color=CONNECT, disabled=True
+                    "Start Scan", color=CONNECT, icon=SCAN_ICONS[0], disabled=True
                 )
 
                 self.scan_range_text = gui.add_text(
@@ -171,11 +177,16 @@ class MarimapperSidebar:
                 self.scan_progress = viser_custom.CustomProgress(gui)
                 self.scan_speed = gui.add_markdown("", visible=False)
 
-                self.check_movement_checkbox = gui.add_checkbox(
-                    "Check for movement",
-                    state.check_movement,
-                    hint="Sweep the first LED again at the end, and warn if it "
-                    "has moved.",
+                self.check_movement_dropdown = gui.add_dropdown(
+                    "Movement tolerance",
+                    movement.choices(state.movement_tolerance),
+                    initial_value=movement.label(
+                        state.check_movement, state.movement_tolerance
+                    ),
+                    hint="Light the first LED found again at the end, and ask "
+                    "before saving if it has moved more than this share of the "
+                    "picture's width. Loosen it if a camera that stayed put is "
+                    "said to have moved; turn it off for a rig meant to move.",
                 )
 
         # filled in by ScanList: the tab holds nothing else, so no folder
@@ -210,6 +221,8 @@ class MarimapperSidebar:
                 self.reconstruction_statistics = gui.add_markdown(
                     "some statistics here"
                 )
+                # every LED from the lowest to the highest any scan swept
+                self.status_strip = StatusStrip(gui)
 
             with gui.add_folder("Post-processing"):
                 self.reconstruction_processing_gap_fill_number = gui.add_number(
@@ -248,23 +261,30 @@ class MarimapperSidebar:
                     hint="Puts the map back where the reconstruction left it.",
                 )
 
-        with self.tabs.add_tab("File", icon=viser.Icon.FILE_DOWNLOAD):
+        with self.tabs.add_tab("File", icon=viser.Icon.FOLDER):
 
             with gui.add_folder("Project"):
-                self.file_project_load_button = gui.add_button("Load Project")
-                self.file_project_new_button = gui.add_button("New Project")
+                self.file_project_load_button = gui.add_button(
+                    "Load Project", icon=viser.Icon.FOLDER_OPEN
+                )
+                self.file_project_new_button = gui.add_button(
+                    "New Project", icon=viser.Icon.FILE_PLUS
+                )
 
             with gui.add_folder("Export"):
                 self.export_2d_button = gui.add_button(
                     exports.SCANS_2D,
+                    icon=viser.Icon.DOWNLOAD,
                     hint="Downloads a zip, one index,u,v CSV per enabled scan.",
                 )
                 self.export_3d_button = gui.add_button(
                     exports.MAP_3D_KIND,
+                    icon=viser.Icon.DOWNLOAD,
                     hint="Downloads the reconstruction as index,x,y,z with normals.",
                 )
                 self.export_3d_ply_button = gui.add_button(
                     exports.MAP_3D_KIND_PLY,
+                    icon=viser.Icon.DOWNLOAD,
                     hint="Downloads the reconstruction as a PLY point cloud, "
                     "one vertex per LED index.",
                 )
@@ -272,16 +292,17 @@ class MarimapperSidebar:
                 self.export_driver_buttons = {
                     spec.download_label(): gui.add_button(
                         spec.download_label(),
+                        icon=viser.Icon.DOWNLOAD,
                         hint=f"Downloads the reconstruction as a {spec.name} map.",
                     )
                     for spec in backend_utils.downloads()
                 }
-                self.export_summary = gui.add_markdown("_Nothing exported yet_")
 
             self.upload_folder = gui.add_folder("Upload")
             with self.upload_folder:
                 self.upload_map_button = gui.add_button(
                     "Upload map",
+                    icon=viser.Icon.SEND,
                     hint="Sends the reconstruction to the connected controller. "
                     "Connect it under Capture first.",
                 )
@@ -297,7 +318,14 @@ class MarimapperSidebar:
             "interpolation_max_error",
         )
         self.bind(self.camera_model_dropdown, "camera_model", model_from)
-        self.bind(self.check_movement_checkbox, "check_movement")
+
+        @self.check_movement_dropdown.on_update
+        @from_a_person
+        def _(event):
+            tolerance = movement.tolerance_from(self.check_movement_dropdown.value)
+            self.state.check_movement = tolerance is not None
+            if tolerance is not None:
+                self.state.movement_tolerance = tolerance
 
         self.bind(self.scan_range_text, "scan_range")
 
@@ -351,7 +379,9 @@ class MarimapperSidebar:
 
         # a scan in flight owns the strip; after, it is grey again
         if capture is not None:
-            self.scan_progress.sweep(capture.led_ids, capture.results())
+            self.scan_progress.sweep(
+                capture.led_ids, capture.results(), lit=capture.lit()
+            )
         else:
             self.scan_progress.show(ranges.selection(state.scan_range))
         set_value(self.reconstruction_processing_gap_fill_number, state.led_fill)
@@ -360,14 +390,19 @@ class MarimapperSidebar:
             state.interpolation_max_error,
         )
         set_value(self.camera_model_dropdown, model_label(state.camera_model))
-        set_value(self.check_movement_checkbox, state.check_movement)
+        offered = movement.choices(state.movement_tolerance)
+        if tuple(self.check_movement_dropdown.options) != offered:
+            self.check_movement_dropdown.options = offered
+        set_value(
+            self.check_movement_dropdown,
+            movement.label(state.check_movement, state.movement_tolerance),
+        )
         # read once, as a scan starts: changing it mid-scan would do nothing
-        self.check_movement_checkbox.disabled = state.scanning
+        self.check_movement_dropdown.disabled = state.scanning
 
         self.scan_speed.visible = state.scanning
         if capture is not None:
             self.scan_speed.content = scan_speed(*capture.progress())
-        self.export_summary.content = state.export_note or "_Nothing exported yet_"
         self.reset_transform_button.disabled = state.map_transform.is_identity()
 
         self.configure_button.label = (
@@ -382,6 +417,7 @@ class MarimapperSidebar:
             busy=starting or state.scan_stopping,
             ready=not state.why_not_scan(),
             labels=SCAN_LABELS,
+            icons=SCAN_ICONS,
         )
 
         self.file_project_load_button.disabled = state.mid_scan()

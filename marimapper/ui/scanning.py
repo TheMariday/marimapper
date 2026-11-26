@@ -3,7 +3,7 @@
 from typing import Optional
 
 from marimapper.ui.commands import needs_the_camera
-from marimapper.ui import dialogs, ranges, scans
+from marimapper.ui import dialogs, movement, ranges, scans
 from marimapper.ui.capture import Capture
 from marimapper.ui.per_browser import PerBrowser
 from marimapper.ui.pipeline_events import PipelineError, ScanFailed, ScanFinished
@@ -86,7 +86,10 @@ class Scanning:
 
         state.scanning = True
         app.pipeline.start_scan(
-            led_ids, self.capture.view_id, check_movement=state.check_movement
+            led_ids,
+            self.capture.view_id,
+            check_movement=state.check_movement,
+            movement_tolerance=state.movement_tolerance,
         )
 
     def detected(self, led_id: int, point) -> None:
@@ -195,9 +198,15 @@ class Scanning:
         name = self.name(event.view_id)
         found = self.capture.found()
         if event.moved:
+            # the setting can't change mid-scan, so it is still the one used
+            allowed = movement.percent(self._state.movement_tolerance)
+            moved = movement.percent(event.moved_by)
+            if moved == allowed:  # only just over: say by how much
+                moved = movement.percent(event.moved_by, places=2)
             question = (
-                f"The camera moved during {name}. It found {found} LEDs, but "
-                "they may not line up with the rest. Save it anyway?"
+                f"The camera moved {moved} during "
+                f"{name}, more than the {allowed} allowed. It found {found} "
+                "LEDs, but they may not line up with the rest. Save it anyway?"
             )
         else:
             question = (

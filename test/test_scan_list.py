@@ -68,8 +68,8 @@ def test_the_strip_shows_what_was_missed_as_well_as_what_was_found():
     strip = strip_for(scan)
 
     shades = {tuple(strip[0, column]) for column in range(strip.shape[1])}
-    assert any(np.allclose(s, Color.YES, atol=60) for s in shades), "nothing found"
-    assert any(np.allclose(s, Color.WARNING, atol=60) for s in shades), "nothing missed"
+    assert any(np.allclose(s, Color.FOUND, atol=60) for s in shades), "nothing found"
+    assert any(np.allclose(s, Color.MISSED, atol=60) for s in shades), "nothing missed"
 
 
 def test_a_scan_with_no_range_still_draws_what_it_saw():
@@ -262,19 +262,27 @@ def test_a_row_says_whether_its_camera_is_in_the_map(
         (False, {0}, set(), "DISABLED_COLOR"),
     ],
 )
-def test_a_row_s_status_is_in_its_camera_s_colour(
+def test_a_row_s_whole_line_is_in_its_camera_s_colour(
     enabled, reconstructed, left_out, camera
 ):
     """So a red camera in the 3D view is the row that says Unreconstructible."""
     from marimapper import scene
-    from marimapper.ui.scan_list import status
+    from marimapper.ui.scan_list import title
     from marimapper.ui.ui_style import hex_color
 
     scan = replace(a_scan(0, found=3), enabled=enabled)
+    colour = getattr(scene, camera)
 
-    said = status(scan, reconstructed, left_out)
+    line = title(scan, reconstructed, left_out)
 
-    assert f"color: {hex_color(getattr(scene, camera))}" in said
+    assert line.startswith(f'<span style="color: {hex_color(colour)}"><strong>Scan 0')
+    assert line.endswith("</span>")
+
+
+def test_a_row_not_reconstructed_yet_is_in_the_panel_s_colour():
+    from marimapper.ui.scan_list import title
+
+    assert "color" not in title(a_scan(0, found=3))
 
 
 def test_a_row_still_has_its_strip_and_its_delete():
@@ -306,19 +314,32 @@ def test_turning_a_scan_off_changes_its_row_in_place():
     assert shown(gui) == before, "the rows were made again"
     first = rows._rows[0]
     assert first.enabled.value is False
-    assert first.title.content.endswith(DISABLED)
+    assert DISABLED in first.title.content
 
 
 def test_the_status_ends_the_scan_s_name():
-    from marimapper.ui.scan_list import RECONSTRUCTED, UNRECONSTRUCTIBLE
+    from marimapper.ui.scan_list import POOR_OVERLAP, RECONSTRUCTED
 
     rows, _gui = a_list()
     state = a_state(a_scan(0, found=3), a_scan(1, found=3))
 
     rows.render(state, reconstructed={0}, left_out={1})
 
-    assert rows._rows[0].title.content == f"**Scan 0 (3 LEDs, 0-2)** · {RECONSTRUCTED}"
-    assert rows._rows[1].title.content.endswith(UNRECONSTRUCTIBLE)
+    assert "<strong>Scan 0 (3 LEDs, 0-2)</strong> · " + RECONSTRUCTED in (
+        rows._rows[0].title.content
+    )
+    assert POOR_OVERLAP in rows._rows[1].title.content
+
+
+def test_a_scan_left_out_despite_good_overlap_is_red():
+    from marimapper.ui.scan_list import UNRECONSTRUCTIBLE
+
+    rows, _gui = a_list()
+    state = a_state(a_scan(0, found=10), a_scan(1, found=10))
+
+    rows.render(state, reconstructed={0}, left_out={1})
+
+    assert UNRECONSTRUCTIBLE in rows._rows[1].title.content
 
 
 def test_deleting_a_scan_takes_only_its_own_row():
