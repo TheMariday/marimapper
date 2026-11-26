@@ -18,8 +18,7 @@ class Controls:
         self._commands = commands
         self._app = app
 
-        sidebar.scan_start_button.on_click(self.start_scan)
-        sidebar.scan_stop_button.on_click(self.stop_scan)
+        sidebar.scan_button.on_click(self.toggle_scan)
         sidebar.reset_transform_button.on_click(self.reset_transform)
         sidebar.file_project_load_button.on_click(self.open_a_project)
         sidebar.file_project_new_button.on_click(self.new_project)
@@ -72,15 +71,18 @@ class Controls:
         return lambda event: self._commands.later(self._app.export, kind, event.client)
 
     @from_a_person
-    def start_scan(self, event):
-        self._commands.later(self._app.scanning.begin)
+    def toggle_scan(self, event):
+        """Start Scan starts; Stop Scan asks first."""
+        if self._state.scanning:
+            self.stop_scan(event)
+        else:
+            self._commands.later(self._app.scanning.begin)
 
-    @from_a_person
     def stop_scan(self, event):
         viser_custom.get_confirmation(
             client=event.client,
             message="Are you sure you want to stop the current scan?",
-            yes_lambda=lambda: self._commands.later(self._app.pipeline.abort_scan),
+            yes_lambda=lambda: self._commands.later(self._app.scanning.stop),
         )
 
     @from_a_person

@@ -91,6 +91,7 @@ class LedBackend:
         if error is not None:
             raise error
 
+        state.backend_leds = led_count
         state.backend_connected = True
         # a custom driver may only say what it offers once built
         if not state.upload_to and self._pipeline.can_upload_map():
@@ -140,6 +141,7 @@ class LedBackend:
         self._app.hardware_lost()
         self._state.uploading_map = False
         self._state.backend_connected = False
+        self._state.backend_leds = 0
         self._test_led_lit = None
 
     def set_test_led(self, on: bool) -> None:

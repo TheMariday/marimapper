@@ -4,6 +4,7 @@ from dataclasses import dataclass, field, fields, asdict, replace
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL
 
+from marimapper.ui import ranges
 from marimapper.ui.transform import Transform
 
 
@@ -125,7 +126,7 @@ class Project:
     backend: str = ""  # none chosen yet
     # driver name -> {setting: value}, so switching drivers keeps what was typed
     backend_settings: dict = field(default_factory=dict)
-    scan_range: str = "0-10"  # "0-600", "0,45,100-200"
+    scan_range: str = "0-9"  # "0-600", "0,45,100-200"
     camera: CameraConfig = field(default_factory=CameraConfig)
     map_transform: Transform = field(default_factory=Transform)
     test_led: int = 0
@@ -133,7 +134,7 @@ class Project:
     camera_model: str = DEFAULT_CAMERA_MODEL
     check_movement: bool = True
     auto_reconstruct: bool = True
-    reconstruct_delay: float = 0.0  # seconds between live reconstructions
+    reconstruct_delay: float = 1.0  # seconds between live reconstructions
     interpolation_max_error: float = 0.2  # of the LED spacing; -1 is no limit
     scans: list[Scan] = field(default_factory=list)
 
@@ -146,16 +147,17 @@ class Session:
     """What the app is doing right now. Never saved."""
 
     backend_connected: bool = False
+    backend_leds: int = 0  # how many the connected backend reports
     scanning: bool = False
-    # the last scan's results, for the strip once it has finished
-    last_sweep: dict = field(default_factory=dict)
     export_note: str = ""
     # the chosen driver's name if it takes a map upload, else empty
     upload_to: str = ""
     uploading_map: bool = False
     scan_undecided: bool = False  # stopped or moved, waiting on Save or Discard
+    scan_stopping: bool = False  # Stop pressed; ends after the LED in hand
     connecting: bool = False
-    camera_opening: bool = False
+    camera_opening: bool = False  # from Connect until its first picture
+    camera_closing: bool = False
     # ((index, name), ...) of the cameras plugged in
     available_cameras: tuple = ()
     camera_controls_exposure: bool = True
@@ -172,7 +174,6 @@ class Session:
 
     def forget_project(self) -> None:
         """Drop what the session held about the project that was open."""
-        self.last_sweep = {}
         self.export_note = ""
 
 
@@ -225,6 +226,13 @@ class MMState(Project, Session):
         return ""
 
     def why_not_scan(self) -> str:
+        return self.why_not_ready_to_scan() or ranges.problem(
+            self.scan_range, self.backend_leds if self.backend_connected else None
+        )
+
+    def why_not_ready_to_scan(self) -> str:
+        """Every reason but the LEDs asked for: while there is one, the LEDs box
+        is greyed out too."""
         if self.scan_undecided:
             return "Save or discard the last scan first"
         if self.scanning:

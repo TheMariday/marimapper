@@ -348,7 +348,7 @@ def test_an_export_goes_back_to_the_browser_that_asked(app):
     assert filename == "proj_led_maps_2d.zip", "it did not say which project"
     assert immediately is True, "it left the file behind a link"
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
-        assert archive.read("led_map_2d_0.csv").decode().splitlines() == [
+        assert archive.read("led_map_2d_0_3-3.csv").decode().splitlines() == [
             "index,u,v",
             "3,0.250000,0.500000",
         ]
@@ -543,6 +543,7 @@ def configurable(app, leds=600):
     app.cameras.live = lambda: True
     app.state.name = "proj"
     app.state.backend_connected = True
+    app.state.backend_leds = 600
     app.state.camera_connected = True
     return hardware
 
@@ -705,6 +706,7 @@ def test_a_pipeline_that_falls_over_closes_the_dialogue(app):
     assert app.configure.is_open() is False
     app.sidebar.render(app.state, app.configure.is_open())
     app.state.backend_connected = True
+    app.state.backend_leds = 600
     app.sidebar.render(app.state, app.configure.is_open())
     assert app.sidebar.configure_button.disabled is False
 
@@ -782,7 +784,8 @@ def gates(app):
     app.sidebar.render(app.state, app.configure.is_open())
     return (
         not app.sidebar.configure_button.disabled,
-        not app.sidebar.scan_start_button.disabled,
+        app.sidebar.scan_button.label == "Start Scan"
+        and not app.sidebar.scan_button.disabled,
     )
 
 
@@ -842,7 +845,29 @@ def test_a_scan_in_flight_closes_everything_down(app):
     app.state.scanning = True
 
     assert gates(app) == (False, False)
-    assert app.sidebar.scan_stop_button.disabled is False
+    assert app.sidebar.scan_button.label == "Stop Scan"
+    assert app.sidebar.scan_button.disabled is False
+
+
+def test_one_button_starts_and_stops_a_scan(app):
+    """The same shape as Connect: Start Scan, Starting..., Stop Scan, Stopping..."""
+    configurable(app)
+    app.configure.start(a_browser())
+    app.configure.done()
+    button = app.sidebar.scan_button
+
+    def drawn():
+        app.sidebar.render(app.state, False, app.capture)
+        return button.label, button.disabled
+
+    assert drawn() == ("Start Scan", False)
+    app.state.scanning = True
+    capturing(app, leds="0-2")
+    assert drawn() == ("Starting...", True), "before the first LED is looked at"
+    app.capture.detected(0, None)
+    assert drawn() == ("Stop Scan", False)
+    app.state.scan_stopping = True
+    assert drawn() == ("Stopping...", True)
 
 
 # ------------------------------------- every panel the app owns gets drawn
@@ -873,6 +898,7 @@ def test_the_loop_draws_every_panel(app):
     notice that the app never does.
     """
     app.state.backend_connected = True
+    app.state.backend_leds = 600
     app.render()
 
     empty = [name for name, panel in panels(app).items() if not panel._handles]
@@ -1172,9 +1198,13 @@ def test_resetting_puts_the_map_back(app):
     app.projects.started("turned")
     app.mapping.map_moved(Transform(position=(1.0, 2.0, 3.0)))
 
+    said = []
+    app.notify_all = lambda message, error=False: said.append(message)
+
     app.mapping.reset_transform()
 
     assert app.state.map_transform.is_identity()
+    assert said == [], "the map moving back says it already"
 
 
 def test_a_3d_export_comes_out_where_the_map_is_shown(app):
@@ -1305,9 +1335,9 @@ def test_the_next_scan_uses_the_movement_check_as_it_is_now(app):
         checked=check_movement
     )
     app.pipeline.connected = lambda: True
-    app.pipeline.led_count = lambda: 10
     app.cameras.live = lambda: True
     app.state.backend_connected = True
+    app.state.backend_leds = 10
     app.state.camera_connected = True
     app.cameras.change(prepared=True)
 
@@ -1325,9 +1355,9 @@ def test_a_scan_keeps_the_size_and_format_it_was_taken_at(app):
     )
     app.pipeline.start_scan = lambda *args, **kwargs: None
     app.pipeline.connected = lambda: True
-    app.pipeline.led_count = lambda: 10
     app.cameras.live = lambda: True
     app.state.backend_connected = True
+    app.state.backend_leds = 10
     app.state.camera_connected = True
     app.cameras.change(prepared=True)
 
@@ -1461,6 +1491,7 @@ def scanning_live(app, view_id=2) -> list:
         sorted({led.view_id for led in request.leds_2d})
     )
     app.state.scanning = True
+    app.state.reconstruct_delay = 0  # each test that wants one sets it
     capturing(app, view_id=view_id)
     return sent
 
@@ -1595,6 +1626,92 @@ def test_a_scan_lost_to_the_hardware_is_taken_back_out(app):
     assert sent[-1] == [0, 1]
 
 
+# ------------------------------------------------- a camera the map left out
+
+
+def a_map_placing(*view_ids) -> list:
+    from marimapper.led import LED3D, View
+
+    led = LED3D(0)
+    led.views = [View(view_id, None, None) for view_id in view_ids]
+    return [led]
+
+
+def kept_and_rebuilding(app) -> list:
+    """View 2 kept on top of 0 and 1; what waited for OK."""
+    told = []
+    app.tell_all = told.append
+    scanning_live(app)
+    found(app, 0)
+    app.handle(ScanFinished(view_id=2, kept=True))
+    return told
+
+
+def test_a_kept_scan_whose_camera_the_map_left_out_waits_for_ok(app):
+    told = kept_and_rebuilding(app)
+
+    app.handle(Reconstructed(a_map_placing(0, 1)))
+
+    assert len(told) == 1
+    assert told[0].startswith("The camera for 06 Nov 14:03:22 couldn't be placed")
+
+
+def test_a_kept_scan_the_map_placed_says_nothing(app):
+    told = kept_and_rebuilding(app)
+
+    app.handle(Reconstructed(a_map_placing(0, 1, 2)))
+
+    assert told == []
+
+
+def test_a_camera_left_out_is_said_once_not_every_map(app):
+    told = kept_and_rebuilding(app)
+
+    app.handle(Reconstructed(a_map_placing(0, 1)))
+    app.handle(Reconstructed(a_map_placing(0, 1)))
+
+    assert len(told) == 1
+
+
+def test_a_map_landing_mid_scan_is_not_judged(app):
+    """Early in a scan, a camera is often not placed yet."""
+    told = []
+    app.tell_all = told.append
+    scanning_live(app)
+    app.mapping.check_placed(1)  # kept before this scan started
+    found(app, 0)
+
+    app.handle(Reconstructed(a_map_placing(0)))
+
+    assert told == []
+
+
+def test_only_the_last_map_asked_for_is_judged(app):
+    """One sent before the scan was kept doesn't have it in."""
+    told = kept_and_rebuilding(app)
+    app.pipeline.reconstructing = lambda: True  # the one with it in is next
+
+    app.handle(Reconstructed(a_map_placing(0, 1)))
+
+    assert told == []
+
+
+def test_another_project_forgets_the_scans_left_to_check(app):
+    """Its scans share view ids with the last one's."""
+    told = kept_and_rebuilding(app)
+
+    app.projects.started("fresh")
+    app.state.scans = [Scan(view_id=2, detections=[Detection(0, 0.1, 0.2)])]
+    app.handle(Reconstructed(a_map_placing(0)))
+
+    assert told == []
+
+
+def test_live_rebuilds_wait_a_second_by_default():
+    """Every LED a rebuild kept the camera flickering in and out of the map."""
+    assert MMState().reconstruct_delay == 1.0
+
+
 def test_the_delay_is_saved_with_the_project():
     state = MMState()
     state.reconstruct_delay = 2.5
@@ -1612,38 +1729,6 @@ def test_the_delay_box_only_shows_with_auto_on(app):
     app.state.auto_reconstruct = False
     app.render()
     assert app.sidebar.reconstruct_delay_text.visible is False
-
-
-# ---------------------------------------------- the scan strip, across projects
-
-
-def a_strip_left_coloured(app):
-    app.state.scan_range = "0-10"
-    app.state.last_sweep = {0: True, 1: False}
-    app.render()
-    assert app.sidebar.scan_progress.data == {0: True, 1: False}
-
-
-def test_a_new_project_starts_with_a_blank_strip(app):
-    """Same default range, so nothing else would clear the last one's."""
-    a_strip_left_coloured(app)
-
-    app.projects.started("fresh")
-    app.render()
-
-    assert app.sidebar.scan_progress.data == {}
-
-
-def test_an_opened_project_starts_with_a_blank_strip(app, monkeypatch):
-    from marimapper.ui import project as projects
-
-    monkeypatch.setattr(projects, "load", lambda name: {"scan_range": "0-10"})
-    a_strip_left_coloured(app)
-
-    app.projects.opened("elsewhere")
-    app.render()
-
-    assert app.sidebar.scan_progress.data == {}
 
 
 # ----------------------------------------------- the camera, across projects
@@ -1786,7 +1871,8 @@ def test_a_scan_in_flight_is_drawn_from_its_capture(app):
     assert app.sidebar.scan_progress.data == {0: True, 1: False}
 
 
-def test_a_finished_scan_leaves_what_it_found_on_the_strip(app):
+def test_a_finished_scan_puts_the_strip_back_to_grey(app):
+    """Ready for the next; the Scans tab and the toast say what it found."""
     capturing(app, leds="0-3")
     app.handle(Detected(0, found=True, view_id=0, point=(0.1, 0.2)))
     app.handle(Detected(1, found=False))
@@ -1795,7 +1881,7 @@ def test_a_finished_scan_leaves_what_it_found_on_the_strip(app):
     app.render()
 
     assert app.capture is None
-    assert app.sidebar.scan_progress.data == {0: True, 1: False}
+    assert app.sidebar.scan_progress.data == {}
 
 
 def test_a_detection_asks_for_a_redraw(app):
@@ -2048,7 +2134,26 @@ def test_connect_opens_the_chosen_camera(app):
     settled(app)
 
     assert pipeline.open == 1
+    assert app.state.camera_opening, "Disconnect is offered before any picture"
+
+    app.cameras.saw_a_picture()
+
     assert app.state.camera_up()
+
+
+def test_a_frame_after_disconnect_leaves_the_preview_grey(app):
+    import cv2
+
+    from marimapper.ui.camera_panel import placeholder
+    from marimapper.ui.pipeline_events import Frame
+
+    app.tick()
+    app.state.camera_connected = False  # Disconnect pressed; the close under way
+    jpeg = cv2.imencode(".jpg", np.full((48, 64, 3), 255, np.uint8))[1].tobytes()
+
+    app.handle(Frame(jpeg))
+
+    assert (app.camera_panel._preview.image == placeholder()).all()
 
 
 def test_disconnect_puts_it_down_and_keeps_the_choice(app):
@@ -2171,7 +2276,8 @@ def test_losing_the_camera_stops_the_scan_and_asks_for_one(app):
     assert app.state.scanning is False
     assert app.capture is None, "the scan was not stopped"
     assert app.state.camera_connected is False
-    assert app.state.camera.source == WEBCAM, "Connect tries it again"
+    # the numbers shift as a webcam goes: its old one may be another camera now
+    assert app.state.camera.source == NO_CAMERA
     assert said and said[0][1] is True and "Failed to read image" in said[0][0]
 
 
@@ -2273,12 +2379,10 @@ def test_saving_now_includes_what_was_waiting(app, monkeypatch):
 def test_a_new_project_forgets_the_last_one_s_export_note(app):
     """It said what was sent from the project before; this one sent nothing."""
     app.state.export_note = "_Sent old_map.csv_"
-    app.state.last_sweep = {0: True}
 
     app.projects.started("fresh")
 
     assert app.state.export_note == ""
-    assert app.state.last_sweep == {}
 
 
 def test_an_opened_project_forgets_the_last_one_s_export_note(app, monkeypatch):
@@ -2338,7 +2442,7 @@ def test_configure_will_not_open_with_nothing_connected(app):
 @pytest.mark.parametrize(
     "why_not, button",
     [
-        ("why_not_scan", "scan_start_button"),
+        ("why_not_scan", "scan_button"),
         ("why_not_upload", "upload_map_button"),
     ],
 )
@@ -2627,6 +2731,7 @@ def test_a_frame_from_the_camera_reaches_the_preview_as_rgb(app):
     from marimapper.ui.pipeline_events import Frame
 
     app.tick()  # the panel is built on the first draw
+    app.state.camera_connected = True
     picture = np.zeros((48, 64, 3), dtype=np.uint8)
     picture[:, :] = (255, 0, 0)  # blue, as OpenCV orders it
     jpeg = cv2.imencode(".jpg", picture)[1].tobytes()
@@ -2753,3 +2858,21 @@ def test_opening_a_project_does_not_write_it_straight_back(app, monkeypatch):
 
     assert app.projects._save_due_at is None
     assert saved == []
+
+
+def test_a_scan_stopped_before_any_led_lit_says_so(app):
+    """Not "found nothing": it never looked."""
+    from marimapper.ui.pipeline_events import ScanFinished
+
+    said = said_by(app)
+    app.pipeline.abort_scan = lambda: None
+    capturing(app, view_id=4)
+    app.state.scanning = True
+
+    app.scanning.stop()
+    assert app.state.scan_stopping is True
+    app.scanning.finished(ScanFinished(4, kept=False))
+
+    assert said == [("06 Nov 14:03:22 was stopped before any LED lit.", False)]
+    assert (app.state.scanning, app.state.scan_stopping) == (False, False)
+    assert app.state.scans == []

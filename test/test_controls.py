@@ -97,6 +97,8 @@ class FakeLedBackend:
 class FakeScanning:
     def begin(self): ...
 
+    def stop(self): ...
+
     def decide(self, view_id, save): ...
 
 
@@ -221,6 +223,7 @@ def test_connecting_asks_to_connect(wired):
 def test_connecting_again_asks_to_disconnect(wired):
     controls, state, commands = wired
     state.backend_connected = True
+    state.backend_leds = 600
 
     controls.toggle_connected(Event())
 
@@ -293,8 +296,7 @@ def test_changing_the_gap_fill_only_asks_to_rebuild(wired):
         "toggle_connected",
         "change_backend",
         "reconstruct",
-        "start_scan",
-        "stop_scan",
+        "toggle_scan",
     ],
 )
 def test_our_own_writes_are_not_mistaken_for_a_press(wired, action):
@@ -309,21 +311,22 @@ def test_scanning_starts_without_asking(wired):
     controls, _state, commands = wired
     event = Event()
 
-    controls.start_scan(event)
+    controls.toggle_scan(event)
 
     assert asked(commands) == [("begin", ())]
     assert event.client.gui.asked == [], "it asked before scanning"
 
 
 def test_stopping_asks_first_then_stops(wired):
-    controls, _state, commands = wired
+    controls, state, commands = wired
+    state.scanning = True
     event = Event()
 
-    controls.stop_scan(event)
+    controls.toggle_scan(event)
     assert asked(commands) == []
 
     event.client.gui.buttons["Yes"].pressed(None)
-    assert asked(commands) == [("abort_scan", ())]
+    assert asked(commands) == [("stop", ())]
 
 
 def test_the_splash_only_appears_without_a_project(wired):
@@ -403,17 +406,21 @@ def test_a_running_scan_keeps_its_own_strip(wired, sidebar):
     assert progress.data == {1: True}
 
 
-def test_results_survive_the_strip_widening_after_a_scan(wired, sidebar):
+def test_the_strip_is_grey_again_once_a_scan_ends(wired, sidebar):
+    from marimapper.ui.capture import Capture
+
     controls, state, _commands = wired
     progress = sidebar.scan_progress
-    state.scan_range = "0-600"
-    state.last_sweep = {1: True}  # what the scan that just ended found
-
-    state.scanning = False
-    sidebar.render(state)
-
-    assert progress.leds == list(range(0, 601))
+    state.scan_range = "0-2"
+    capture = Capture(view_id=0, name="now", led_ids=[0, 1, 2])
+    capture.detected(1, (0.5, 0.5))
+    sidebar.render(state, capture=capture)
     assert progress.data == {1: True}
+
+    sidebar.render(state)  # the scan has gone
+
+    assert progress.leds == [0, 1, 2]
+    assert progress.data == {}
 
 
 def test_retyping_the_range_drops_results_outside_it(wired, sidebar):
@@ -480,12 +487,34 @@ def test_the_camera_model_is_a_project_setting(wired, sidebar):
     controls, state, _commands = wired
 
     assert state.camera_model in CAMERA_MODELS
-    assert tuple(sidebar.camera_model_dropdown.options) == tuple(CAMERA_MODELS)
+    assert len(sidebar.camera_model_dropdown.options) == len(CAMERA_MODELS)
 
     state.camera_model = "OPENCV"
     sidebar.render(state, configuring=False)
 
     assert sidebar.camera_model_dropdown.value == "OPENCV"
+
+
+def test_the_default_camera_model_says_so(wired, sidebar):
+    from marimapper.database_populator import DEFAULT_CAMERA_MODEL
+
+    controls, state, _commands = wired
+    state.camera_model = DEFAULT_CAMERA_MODEL
+    sidebar.render(state, configuring=False)
+
+    assert DEFAULT_CAMERA_MODEL == "SIMPLE_RADIAL"
+    assert sidebar.camera_model_dropdown.options[0] == "SIMPLE_RADIAL (default)"
+    assert sidebar.camera_model_dropdown.value == "SIMPLE_RADIAL (default)"
+
+
+def test_picking_the_default_keeps_the_model_s_own_name(wired, sidebar):
+    """The project file and colmap want SIMPLE_RADIAL, not the label."""
+    controls, state, _commands = wired
+    state.camera_model = "OPENCV"
+
+    typed_into(sidebar.camera_model_dropdown, "SIMPLE_RADIAL (default)")
+
+    assert state.camera_model == "SIMPLE_RADIAL"
 
 
 def typed_into(handle, value, by_a_client=True):

@@ -1,6 +1,7 @@
 """The project's scans, one row each, with the strip it was watched through.
 
-Deleting asks first: there is no other copy of a scan.
+Deleting asks first: there is no other copy of a scan. A scan whose camera
+the map couldn't place says so on its row.
 """
 
 import viser
@@ -9,6 +10,8 @@ from marimapper.ui import ranges, scans
 from marimapper.ui.commands import CommandQueue, from_a_person
 from marimapper.ui.custom_ui_elements import get_confirmation, progress_image, stretched
 from marimapper.ui.state import MMState, Scan
+
+NOT_PLACED = "_Its camera couldn't be placed, so it adds nothing to the map._"
 
 
 def describe(scan: Scan) -> str:
@@ -48,7 +51,7 @@ class ScanList:
         self._signature = None
 
     @staticmethod
-    def signature(state: MMState):
+    def signature(state: MMState, left_out=frozenset()):
         # every strip is drawn across the span, so it is part of what changed
         return scans.span(state), tuple(
             (
@@ -57,19 +60,21 @@ class ScanList:
                 scan.label,
                 scan.scan_range,
                 len(scan.detections),
+                scan.view_id in left_out,
             )
             for scan in state.scans
         )
 
-    def render(self, state: MMState):
-        signature = self.signature(state)
+    def render(self, state: MMState, left_out=frozenset()):
+        """left_out: the view ids whose camera the map couldn't place."""
+        signature = self.signature(state, left_out)
         if signature == self._signature:
             return
 
         self._signature = signature
-        self.rebuild(state)
+        self.rebuild(state, left_out)
 
-    def rebuild(self, state: MMState):
+    def rebuild(self, state: MMState, left_out=frozenset()):
         # children before the folder they live in
         for handle in reversed(self._handles):
             handle.remove()
@@ -82,14 +87,16 @@ class ScanList:
                 self._add(self._gui.add_markdown("_No scans yet_"))
 
             for scan in state.scans:
-                self.add_row(scan, span)
+                self.add_row(scan, span, placed=scan.view_id not in left_out)
 
     def _add(self, handle):
         self._handles.append(handle)
         return handle
 
-    def add_row(self, scan: Scan, span=None):
+    def add_row(self, scan: Scan, span=None, placed=True):
         self._add(self._gui.add_markdown(f"**{describe(scan)}**"))
+        if not placed:
+            self._add(self._gui.add_markdown(NOT_PLACED))
 
         # bound as a default, or every row's callback sees the last scan
         enabled = self._add(self._gui.add_checkbox("Enable", scan.enabled))
@@ -111,7 +118,7 @@ class ScanList:
         def _(event, view_id=scan.view_id, name=name):
             get_confirmation(
                 client=event.client,
-                message=f"Delete {name}? There is no copy of it anywhere else.",
+                message=f"Delete {name}?",
                 yes_lambda=lambda: self._commands.later(
                     self._app.scanning.delete, view_id
                 ),

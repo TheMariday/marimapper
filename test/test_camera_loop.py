@@ -561,3 +561,17 @@ def test_a_preview_is_shrunk_to_fit_and_keeps_its_shape(size, expected):
     frame = np.zeros((*size, 3), np.uint8)
 
     assert shrunk(frame, PREVIEW_MAX_SIZE).shape[:2] == expected
+
+
+def test_a_stop_pressed_before_the_first_led_lights_nothing():
+    """Bench step S8: Stop pressed straight after Start still lit the first LED."""
+    from marimapper.processes.queues import DetectionControlEnum as Control
+
+    loop, said = a_loop()
+    backend = Backend()
+    loop.stop_scan()
+
+    loop.run_scan(loop._camera, None, None, [4, 5], 7, False, backend)
+
+    assert not [step for step in backend.asked if step != "dark"], "an LED was lit"
+    assert said.said == [(Control.DELETE, 7)]

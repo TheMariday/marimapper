@@ -8,6 +8,12 @@ from marimapper.led import Point2D
 
 logger = logging.getLogger(__name__)
 
+# The marks are sized for a frame this wide, the preview's. A bigger frame is
+# shrunk to it, so its marks are drawn bigger to arrive the same: a one-pixel
+# line on a 1080p frame all but vanished.
+MARK_WIDTH = 640
+MARKER_SIZE = 100
+
 
 def contour_brightness(image: np.ndarray, contour: np.ndarray) -> int:
     """The sum of all pixels within a contour, masked within its bounding box."""
@@ -64,9 +70,11 @@ def draw_led_detections(image: cv2.Mat, led_detection: Optional[Point2D]) -> np.
 
     img_height = render_image.shape[0]
     img_width = render_image.shape[1]
+    scale = max(1.0, img_width / MARK_WIDTH)
+    thickness = max(1, round(scale))
 
     cv2.drawContours(
-        render_image, led_detection.contours, -1, (255, 0, 0), 1
+        render_image, led_detection.contours, -1, (255, 0, 0), thickness
     )  # TODO, de-normalise contours once normalised
 
     u_abs = int(led_detection.u() * img_width)
@@ -79,7 +87,8 @@ def draw_led_detections(image: cv2.Mat, led_detection: Optional[Point2D]) -> np.
         render_image,
         (u_abs, v_abs),
         (0, 255, 0),
-        markerSize=100,
+        markerSize=round(MARKER_SIZE * scale),
+        thickness=thickness,
     )
 
     return render_image

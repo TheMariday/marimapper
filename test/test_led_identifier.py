@@ -61,6 +61,21 @@ def test_detection_coordinates_preserve_geometry_at_capture_resolution(width, he
     assert tuple(rendered[center[1], center[0]]) == (0, 255, 0)
 
 
+@pytest.mark.parametrize("width,height", [(1920, 1080), (3840, 2160)])
+def test_the_crosshair_survives_being_shrunk_to_the_preview(width, height):
+    """Drawn one pixel wide on the full frame, it all but vanished once shrunk."""
+    from marimapper.camera import shrunk
+
+    image = np.zeros((height, width, 3), dtype=np.uint8)
+    cv2.circle(image, (width // 2, height // 2), 8, (255, 255, 255), -1)
+    point = find_led_in_image(image)
+
+    preview = shrunk(draw_led_detections(image, point), (640, 480))
+
+    # pure green, as strong as drawn at the preview's own size
+    assert preview[:, :, 1].max() >= 200
+
+
 # ------------------------------------------- an LED beside its own reflection
 
 

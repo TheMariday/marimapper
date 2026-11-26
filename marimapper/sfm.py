@@ -10,6 +10,9 @@ from multiprocessing import get_logger
 
 logger = get_logger()
 
+# any fixed number: what matters is that every rebuild uses the same one
+RANDOM_SEED = 0
+
 
 def sfm(
     leds_2d: list[LED2D],
@@ -41,6 +44,10 @@ def sfm(
         # every view, not taken from the stated fov
         options.ba_refine_focal_length = True
         options.ba_refine_extra_params = True
+
+        # colmap samples at random: unseeded, the same scans gave visibly
+        # different maps from one rebuild to the next, worst with OPENCV
+        pycolmap.set_random_seed(RANDOM_SEED)
 
         with SupressLogging():
             pycolmap.incremental_mapping(

@@ -29,6 +29,9 @@ class ProgressWrapper:
             set_prop(thing, "disabled", False)
 
 
+# long enough to read after looking up from the LEDs
+TOAST_SECONDS = 60
+
 STRIP_HEIGHT = 32
 STRIP_WIDTH = 640
 
@@ -95,20 +98,15 @@ class CustomProgress:
         self.data = {}
         self.update()
 
-    def show(self, led_ids, results=None):
-        """Draw a selection as it is typed, keeping results it still covers.
-
-        results replaces what it keeps: the last scan's, between scans.
-        """
+    def show(self, led_ids):
+        """Draw a selection as it is typed: between scans, all still to look at."""
         led_ids = list(led_ids)
-        kept = self.data if results is None else results
-        data = {led: found for led, found in kept.items() if led in set(led_ids)}
-        if led_ids == self.leds and data == self.data:
+        if led_ids == self.leds and not self.data:
             return  # an image re-encoded for nothing, every render
 
         self.leds = led_ids
         self.selected = set(led_ids)
-        self.data = data
+        self.data = {}
         self.update()
 
     def sweep(self, led_ids, results: dict):
@@ -192,9 +190,11 @@ def notify(
 
     for client in clients:
         if notification:
-            client.add_notification(message, body="", auto_close_seconds=5, color=color)
+            client.add_notification(
+                message, body="", auto_close_seconds=TOAST_SECONDS, color=color
+            )
         if modal:
             with client.gui.add_modal(message) as modal_handle:
-                client.gui.add_button("Ok", color=Color.CONFIRM).on_click(
+                client.gui.add_button("OK", color=Color.CONFIRM).on_click(
                     lambda _, handle=modal_handle: handle.close()
                 )

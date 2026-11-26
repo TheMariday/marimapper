@@ -74,23 +74,8 @@ class Scanning:
         if reason:
             raise PipelineError(reason)
 
-        try:
-            asked_for = ranges.parse(state.scan_range)
-        except ranges.BadRange as wrong:
-            raise PipelineError(str(wrong))
-
-        led_count = app.pipeline.led_count()
-        led_ids = ranges.clamp(asked_for, led_count)
-        if not led_ids:
-            raise PipelineError(
-                f"Nothing to scan: the backend reports {led_count} LEDs"
-            )
-
-        if len(led_ids) < len(asked_for):
-            app.notify_all(
-                f"Only {len(led_ids)} of the {len(asked_for)} LEDs asked for "
-                f"exist; the backend reports {led_count}."
-            )
+        # why_not_scan checked it parses and stays on the strip
+        led_ids = ranges.parse(state.scan_range)
 
         self.capture = Capture(
             view_id=scans.next_view_id(state),
@@ -110,8 +95,17 @@ class Scanning:
             # the capture is not the state, so nothing else says so
             self._state.ask_for_redraw()
 
+    def stop(self) -> None:
+        """Stop the scan once the LED in hand is done; before the first, at once."""
+        if not self._state.scanning:
+            return
+        self._state.scan_stopping = True
+        self._app.pipeline.abort_scan()
+
     def finished(self, event: ScanFinished) -> None:
+        stopped = self._state.scan_stopping
         self._state.scanning = False
+        self._state.scan_stopping = False
         if event.needs_asking():
             self.ask_about(event)
         elif event.kept:
@@ -119,8 +113,15 @@ class Scanning:
         else:
             # named before it is forgotten
             name = self.name(event.view_id)
+            lit_none = self.capture is not None and not self.capture.reached
             self.abandon()
-            self._app.notify_all(f"{name} found nothing, so was discarded.")
+            if stopped and lit_none:
+                self._app.notify_all(f"{name} was stopped before any LED lit.")
+            else:
+                self._app.tell_all(
+                    f"{name} found nothing, so was discarded. Check that the "
+                    "LEDs are in view and that Configure picks them out."
+                )
 
     def keep(self, view_id: int, stopped: bool = False) -> None:
         """Record the finished scan. Stopped part way, it records only what it reached."""
@@ -128,31 +129,40 @@ class Scanning:
             # already given up on
             return
 
+        name, found = self.name(view_id), self.capture.found()
+        asked = len(self.capture.led_ids)
         scan = self.capture.as_scan(stopped)
         self.let_go()
 
         self._state.scans = self._state.scans + [scan]
         # at once: a scan is the one thing in the file that cannot be redone
         self._app.projects.save()
+        self._app.mapping.check_placed(view_id)
         self._app.mapping.request_reconstruction()
+
+        if stopped:
+            self._app.notify_all(f"Saved {name}, with {found} LEDs.")
+        else:
+            self._app.notify_all(
+                f"Scan complete: {name} found {found} of {asked} LEDs."
+            )
 
     def abandon(self) -> None:
         self.let_go()
         self.stop_asking()
 
     def let_go(self) -> None:
-        """Drop the scan in flight, leaving what it found on the strip."""
-        if self.capture is not None:
-            self._state.last_sweep = self.capture.results()
+        """Drop the scan in flight; the strip goes back to grey."""
         self.capture = None
 
     def failed(self, event: ScanFailed) -> None:
         self.halt()
-        self._app.notify_all(event.message, error=True)
+        self._app.tell_all(event.message)
 
     def halt(self) -> None:
         """Stop here, whatever stopped it: the one place a scan is stopped from outside."""
         self._state.scanning = False
+        self._state.scan_stopping = False
         self.abandon_running()
 
     def abandon_running(self) -> None:

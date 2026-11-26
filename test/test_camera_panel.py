@@ -203,9 +203,33 @@ def test_opening_says_so_and_holds_the_dropdown(gui):
     state = a_project(device=0, camera_connected=True, camera_opening=True)
     panel, _ = build(gui, state)
 
-    assert panel._connect.label == "Connecting, please wait..."
+    assert panel._connect.label == "Connecting..."
     assert panel._connect.disabled
     assert panel._device.disabled
+
+
+def test_closing_says_so_and_holds_the_dropdown(gui):
+    """Not green straight away while the camera is still letting go."""
+    state = a_project(device=0, camera_closing=True)
+    panel, _ = build(gui, state)
+
+    assert panel._connect.label == "Disconnecting..."
+    assert panel._connect.disabled
+    assert panel._device.disabled
+
+
+def test_letting_go_of_the_camera_greys_the_preview(gui):
+    """The last picture left up looks like a frozen feed."""
+    import numpy as np
+
+    state = a_project(device=0, camera_connected=True)
+    panel, _ = build(gui, state)
+    panel.show_frame(np.full((240, 320, 3), 200, np.uint8))
+
+    state.camera_connected = False
+    panel.render(state)
+
+    assert (panel._preview.image == camera_panel.placeholder()).all()
 
 
 # ------------------------------------------------- a webcam's size and format
@@ -352,7 +376,7 @@ def taken(*sizes):
     return [Scan(view_id=i, taken_at=size) for i, size in enumerate(sizes)]
 
 
-def test_scans_at_another_size_or_format_are_warned_about(gui):
+def test_scans_at_another_size_are_warned_about(gui):
     state = a_project(device=0, scans=taken("640x480 MJPG", "1920x1080 Auto"))
     state.camera = replace(state.camera, width=1920, height=1080)
 
@@ -360,8 +384,17 @@ def test_scans_at_another_size_or_format_are_warned_about(gui):
 
     assert panel._warning.visible
     assert panel._warning.content == camera_panel.OTHER_SIZE_WARNING.format(
-        taken="640x480 MJPG", now="1920x1080 Auto"
+        taken="640x480", now="1920x1080"
     )
+
+
+def test_the_same_size_in_another_format_is_not_warned_about(gui):
+    """Only the size moves the picture; MJPG or YUYV, the LEDs land alike."""
+    state = a_project(device=0, scans=taken("640x480 MJPG", "640x480 YUYV"))
+
+    panel, _ = build(gui, state)
+
+    assert panel._warning.content == camera_panel.SAME_CAMERA_WARNING
 
 
 @pytest.mark.parametrize(

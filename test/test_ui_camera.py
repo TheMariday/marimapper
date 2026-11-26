@@ -25,6 +25,7 @@ class FakePipeline:
     """Opens whatever it is asked for, unless told the device is missing."""
 
     def __init__(self, missing=(), controls_exposure=True):
+        self.gate = None  # an open waits on this, when set: a webcam slow to open
         self.missing = set(missing)
         self.opened = []
         self.specs = []
@@ -32,6 +33,8 @@ class FakePipeline:
         self.controls_exposure = controls_exposure
 
     def open_camera(self, spec):
+        if spec is not None and self.gate is not None:
+            self.gate.wait(5)
         self.opened.append(spec.device if spec else None)
         self.specs.append(spec)
         self._device = None
@@ -274,6 +277,7 @@ def test_a_connected_backend_does_not_stop_the_camera_opening():
     """Connecting brings up the LED driver and leaves the camera alone."""
     cameras, state, pipeline, _recorder, context = build(device=0)
     state.backend_connected = True
+    state.backend_leds = 600
 
     cameras.connect()
     settle(context)
@@ -362,6 +366,58 @@ def test_a_size_is_an_ordinary_saved_setting():
 
 
 # ----------------------------------------------------------- a project loading
+
+
+# ------------------------------------------------- the first picture, or not
+
+
+def test_it_is_connecting_until_the_first_picture():
+    """The open returning isn't enough: Disconnect appeared before the feed."""
+    cameras, state, _pipeline, _recorder, context = build(device=0)
+
+    cameras.connect()
+    settle(context)
+    assert state.camera_opening is True
+
+    cameras.saw_a_picture()
+
+    assert state.camera_opening is False
+    assert state.camera_up()
+
+
+def test_no_picture_in_time_gives_up_says_so_and_closes_it():
+    from marimapper.ui.cameras import OPEN_TIMEOUT_SECONDS
+
+    cameras, state, pipeline, recorder, context = build(device=0)
+    cameras.connect()
+    settle(context)
+
+    cameras.check_opening(time.time() + OPEN_TIMEOUT_SECONDS + 1)
+    settle(context)
+
+    assert (state.camera_connected, state.camera_opening) == (False, False)
+    assert "didn't send a picture within 15 seconds" in recorder.notices[0][0]
+    assert pipeline.live_device() is None
+
+
+def test_an_open_that_returns_after_giving_up_is_closed_again():
+    """A webcam's open can't be interrupted, only let go of when it returns."""
+    import threading
+
+    from marimapper.ui.cameras import OPEN_TIMEOUT_SECONDS
+
+    cameras, state, pipeline, _recorder, context = build(device=0)
+    pipeline.gate = threading.Event()
+    cameras.connect()  # stuck opening
+
+    cameras.check_opening(time.time() + OPEN_TIMEOUT_SECONDS + 1)
+    assert state.camera_connected is False
+
+    pipeline.gate.set()
+    settle(context)  # the open returns, unwanted now
+    settle(context)  # and is closed
+
+    assert pipeline.live_device() is None
 
 
 def test_a_loaded_project_s_camera_waits_for_connect():

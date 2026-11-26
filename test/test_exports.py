@@ -50,13 +50,38 @@ def test_the_scans_arrive_as_one_archive():
     download = exports.scans_2d(state)
 
     assert download.filename == "led_maps_2d.zip"
-    assert sorted(unzipped(download)) == ["led_map_2d_0.csv", "led_map_2d_1.csv"]
+    assert sorted(unzipped(download)) == [
+        "led_map_2d_0_0-0.csv",
+        "led_map_2d_1_1-1.csv",
+    ]
+
+
+def test_a_scan_s_file_says_when_it_was_taken_and_what_it_swept():
+    scan = Scan(view_id=3, label="26 Nov 10:49:56", scan_range="0-127")
+
+    assert exports.scan_filename(scan) == "led_map_2d_26-Nov-10-49-56_0-127.csv"
+
+
+def test_a_scan_with_no_name_or_range_falls_back_to_its_number():
+    assert exports.scan_filename(Scan(view_id=3)) == "led_map_2d_3.csv"
+
+
+def test_two_scans_named_alike_both_arrive():
+    """Zipped under one name, the second would hide the first."""
+    state = a_state([Detection(0, 0.1, 0.2)], [Detection(0, 0.3, 0.4)])
+    for scan in state.scans:
+        scan.label, scan.scan_range = "26 Nov 10:49:56", "0-9"
+
+    assert sorted(unzipped(exports.scans_2d(state))) == [
+        "led_map_2d_26-Nov-10-49-56_0-9.csv",
+        "led_map_2d_26-Nov-10-49-56_0-9_1.csv",
+    ]
 
 
 def test_a_scan_is_written_as_index_u_v():
     state = a_state([Detection(4, 0.25, 0.5)])
 
-    contents = unzipped(exports.scans_2d(state))["led_map_2d_0.csv"]
+    contents = unzipped(exports.scans_2d(state))["led_map_2d_0_4-4.csv"]
 
     assert contents.splitlines() == ["index,u,v", "4,0.250000,0.500000"]
 
@@ -65,7 +90,13 @@ def test_a_switched_off_scan_is_not_written():
     state = a_state([Detection(0, 0.1, 0.2)], [Detection(1, 0.3, 0.4)])
     state.scans[0].enabled = False
 
-    assert list(unzipped(exports.scans_2d(state))) == ["led_map_2d_1.csv"]
+    assert list(unzipped(exports.scans_2d(state))) == ["led_map_2d_1_1-1.csv"]
+
+
+def test_each_export_says_what_kind_of_file_it_is():
+    assert exports.SCANS_2D == "2D Scans (csv)"
+    assert exports.MAP_3D_KIND == "3D Map (csv)"
+    assert exports.MAP_3D_KIND_PLY == "3D Map (ply)"
 
 
 def test_exporting_scans_with_none_to_export_says_so():

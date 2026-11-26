@@ -1,7 +1,7 @@
 import viser
 
 from marimapper.backends import backend_utils
-from marimapper.database_populator import CAMERA_MODELS
+from marimapper.database_populator import CAMERA_MODELS, DEFAULT_CAMERA_MODEL
 from marimapper.ui.commands import from_a_person
 from marimapper.ui import custom_ui_elements as viser_custom
 
@@ -9,7 +9,12 @@ from marimapper.ui import ranges
 from marimapper.ui import exports
 from marimapper.ui import backends
 from marimapper.ui.state import MMState
-from marimapper.ui.ui_style import BELOW_EVERYTHING, CONNECT, draw_connect
+from marimapper.ui.ui_style import (
+    BELOW_EVERYTHING,
+    CONNECT,
+    SCAN_LABELS,
+    draw_toggle,
+)
 
 
 def set_value(handle, value):
@@ -19,6 +24,18 @@ def set_value(handle, value):
 
 
 NO_LIMIT = -1
+
+
+DEFAULT_MARK = " (default)"
+
+
+def model_label(model: str) -> str:
+    """The camera model as the dropdown offers it: the default says so."""
+    return model + DEFAULT_MARK if model == DEFAULT_CAMERA_MODEL else model
+
+
+def model_from(label: str) -> str:
+    return label.removesuffix(DEFAULT_MARK)
 
 
 def parse_delay(text: str):
@@ -94,14 +111,17 @@ class MarimapperSidebar:
 
             with gui.add_folder("Scan Control"):
 
-                self.scan_start_button = gui.add_button("Start Scan")
-                self.scan_stop_button = gui.add_button("Stop Scan", disabled=True)
+                # Start Scan, then Stop Scan: the same shape as Connect
+                self.scan_button = gui.add_button(
+                    "Start Scan", color=CONNECT, disabled=True
+                )
 
                 self.scan_range_text = gui.add_text(
                     "LEDs",
                     state.scan_range,
-                    hint="Which LEDs to scan. A range like 0-600, a list like "
-                    "0,45,100-200, or any mixture. Both ends are included.",
+                    hint="Which LEDs to scan: a range like 0-99, a list like "
+                    "0,5,10, or a mixture like 0-49,100-149. Both ends are "
+                    "included.",
                 )
                 self.scan_range_summary = gui.add_markdown(
                     ranges.describe(state.scan_range)
@@ -172,8 +192,8 @@ class MarimapperSidebar:
 
                 self.camera_model_dropdown = gui.add_dropdown(
                     "Camera model",
-                    tuple(CAMERA_MODELS),
-                    initial_value=state.camera_model,
+                    tuple(model_label(model) for model in CAMERA_MODELS),
+                    initial_value=model_label(state.camera_model),
                     hint="How colmap models the lens. SIMPLE_RADIAL suits most "
                     "webcams; a wider lens may want OPENCV.",
                 )
@@ -233,17 +253,19 @@ class MarimapperSidebar:
             self.reconstruction_processing_spacing_error_number,
             "interpolation_max_error",
         )
-        self.bind(self.camera_model_dropdown, "camera_model")
+        self.bind(self.camera_model_dropdown, "camera_model", model_from)
         self.bind(self.check_movement_checkbox, "check_movement")
 
         self.bind(self.scan_range_text, "scan_range")
 
-    def bind(self, handle, field_name: str):
+    def bind(self, handle, field_name: str, read=lambda value: value):
+        """Somebody changing the widget writes the state; read turns what it
+        shows into what is kept."""
 
         @handle.on_update
         @from_a_person
         def _(event):
-            setattr(self.state, field_name, handle.value)
+            setattr(self.state, field_name, read(handle.value))
 
     def set_led_driver_ui(self, led_driver_ui):
         self.led_driver_ui = led_driver_ui
@@ -274,24 +296,23 @@ class MarimapperSidebar:
 
         set_value(self.backend_dropdown, backends.chosen(state.backend))
         set_value(self.scan_range_text, state.scan_range)
-        self.scan_range_summary.content = ranges.describe(state.scan_range)
+        self.scan_range_summary.content = ranges.describe(
+            state.scan_range, state.backend_leds if state.backend_connected else None
+        )
 
-        # a scan in flight owns the strip; after, it is the selection
+        # a scan in flight owns the strip; after, it is grey again
         if capture is not None:
             self.scan_progress.sweep(capture.led_ids, capture.results())
         else:
-            self.scan_progress.show(
-                ranges.selection(state.scan_range), state.last_sweep
-            )
+            self.scan_progress.show(ranges.selection(state.scan_range))
         set_value(self.reconstruction_processing_gap_fill_number, state.led_fill)
         set_value(
             self.reconstruction_processing_spacing_error_number,
             state.interpolation_max_error,
         )
-        set_value(self.camera_model_dropdown, state.camera_model)
+        set_value(self.camera_model_dropdown, model_label(state.camera_model))
         set_value(self.check_movement_checkbox, state.check_movement)
 
-        self.scan_stop_button.disabled = not state.scanning
         self.scan_speed.visible = state.scanning
         if capture is not None:
             self.scan_speed.content = scan_speed(*capture.progress())
@@ -302,12 +323,21 @@ class MarimapperSidebar:
             "Reconfigure" if state.camera.prepared else "Configure"
         )
         self.configure_button.disabled = bool(state.why_not_configure()) or configuring
-        self.scan_start_button.disabled = bool(state.why_not_scan())
+        # starting until the first LED has been looked at
+        starting = state.scanning and capture is not None and not capture.reached
+        draw_toggle(
+            self.scan_button,
+            on=state.scanning and not starting,
+            busy=starting or state.scan_stopping,
+            ready=not state.why_not_scan(),
+            labels=SCAN_LABELS,
+        )
 
         self.file_project_load_button.disabled = state.mid_scan()
         self.file_project_new_button.disabled = state.mid_scan()
 
-        self.scan_range_text.disabled = state.scanning
+        # greyed out with Start Scan, unless the range itself is what's wrong
+        self.scan_range_text.disabled = bool(state.why_not_ready_to_scan())
 
         self.export_2d_button.disabled = not state.active_scans()
         self.export_3d_button.disabled = state.reconstructed_count == 0
@@ -328,10 +358,10 @@ class MarimapperSidebar:
             self.led_driver_ui.disabled(state.backend_connected)
 
         self.backend_dropdown.disabled = state.backend_connected
-        draw_connect(
+        draw_toggle(
             self.led_driver_connect,
-            connected=state.backend_connected,
+            on=state.backend_connected,
             busy=state.connecting,
             ready=bool(state.backend),
-            scanning=state.scanning,
+            blocked=state.scanning,
         )

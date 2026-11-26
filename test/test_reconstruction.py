@@ -358,3 +358,17 @@ def test_every_normal_on_a_cylinder_is_square_to_its_surface():
     add_normals(leds)
 
     assert max(angles_from_the_surface(leds)) < 10
+
+
+def test_the_same_scans_give_the_same_map_every_time():
+    """Bench steps R1 and T2: unseeded, colmap's random sampling moved LEDs by
+    up to half a unit between rebuilds of the same scans with OPENCV."""
+    leds_2d = get_all_2d_led_maps(HIGHBEAM)
+
+    first, second = (
+        {led.led_id: led.point.position for led in sfm(leds_2d, camera_model="OPENCV")}
+        for _ in range(2)
+    )
+
+    assert first.keys() == second.keys()
+    assert all(np.array_equal(first[i], second[i]) for i in first)

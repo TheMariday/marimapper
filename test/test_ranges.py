@@ -7,9 +7,10 @@ import pytest
 from marimapper.led import MAX_LED_ID
 from marimapper.ui.ranges import (
     BadRange,
+    EXAMPLES,
     bounds,
-    clamp,
     describe,
+    problem,
     parse,
     selection,
 )
@@ -100,26 +101,40 @@ def test_one_led_is_named_not_counted():
 
 
 def test_nothing_selected_says_so():
-    assert describe("") == "_No LEDs selected_"
+    assert describe("") == f"**No LEDs selected.** {EXAMPLES}"
 
 
 def test_a_mistake_is_explained_rather_than_counted():
     assert "not a number" in describe("banana")
 
 
-# --------------------------------------------------------------- clamping
+def test_a_mistake_comes_with_examples_of_what_works():
+    """Bench step S2: say what can be typed, not just what's wrong."""
+    assert describe("0-12a") == (
+        f"**'0-12a' is not a number or a range of them.** {EXAMPLES}"
+    )
 
 
-def test_leds_the_backend_does_not_have_are_dropped():
-    assert clamp([0, 5, 10], available=6) == [0, 5]
+# --------------------------------------------- past the end of the strip
 
 
-def test_everything_fits_when_there_is_room():
-    assert clamp([0, 5], available=100) == [0, 5]
+def test_leds_the_backend_does_not_have_make_the_range_wrong():
+    """Bench step S12: refused, rather than quietly scanning less."""
+    assert (
+        problem("0-9999", available=9600) == "LEDs only go up to 9599 on this backend"
+    )
+    assert describe("0-9999", available=9600) == (
+        "**LEDs only go up to 9599 on this backend.**"
+    )
 
 
-def test_nothing_fits_a_backend_with_no_leds():
-    assert clamp([0, 1], available=0) == []
+def test_a_range_that_fits_has_no_problem():
+    assert problem("0-127", available=128) == ""
+    assert problem("0-127") == "", "no backend: only how it is written counts"
+
+
+def test_a_backend_with_no_leds_says_so():
+    assert problem("0-9", available=0) == "This backend reports no LEDs"
 
 
 # ----------------------------------------------- half-typed, not yet wrong
@@ -171,13 +186,6 @@ def test_what_comes_out_asks_for_what_went_in():
 
     for leds in ([0], [0, 1], [5, 3, 1], list(range(600)), [0, 2, 4, 100, 101, 102]):
         assert parse(to_text(leds)) == sorted(set(leds))
-
-
-def test_a_clamped_range_records_what_was_swept_not_what_was_asked_for():
-    """The point of the whole thing: a strip that is shorter than the range."""
-    from marimapper.ui.ranges import clamp, to_text
-
-    assert to_text(clamp(parse("0-999"), available=100)) == "0-99"
 
 
 # ------------------------------------------------- how far a range may reach

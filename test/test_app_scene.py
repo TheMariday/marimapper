@@ -132,6 +132,58 @@ def test_a_scan_is_not_blamed_before_anything_has_been_reconstructed(app):
     assert app.scene_feed.unplaced_views()[0].failed is False
 
 
+def test_a_camera_left_out_stays_red_while_the_next_map_is_built(app):
+    """Red, grey, red with every rebuild was the flicker."""
+    app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
+    app.mapping.leds_3d = [placed(0)]
+    assert app.scene_feed.unplaced_views()[0].failed is True
+
+    app.state.reconstructing = True
+
+    assert app.scene_feed.unplaced_views()[0].failed is True
+
+
+def test_nothing_turns_red_while_a_scan_runs(app):
+    """Live maps place and lose cameras as LEDs arrive."""
+    app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
+    capturing(app, view_id=2)
+    app.state.scanning = True
+    app.mapping.leds_3d = [placed(0)]
+
+    assert [view.failed for view in app.scene_feed.unplaced_views()] == [
+        False,
+        False,
+    ]
+
+
+def test_a_scan_in_flight_shows_its_dots_once_a_live_map_places_it(app):
+    """Its camera used to stay empty until the scan was kept."""
+    capturing(app, view_id=0)
+    app.handle(Detected(4, found=True, view_id=0, point=(0.2, 0.3)))
+    app.mapping.leds_3d = [placed(0)]
+
+    seen = app.scene_feed.scan_views()
+
+    assert seen[0].detections == [(0.2, 0.3)]
+    assert seen[0].label == "06 Nov 14:03:22"
+
+
+def test_the_scans_tab_says_which_camera_was_not_placed(app):
+    from marimapper.ui.scan_list import NOT_PLACED
+
+    app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
+    app.mapping.leds_3d = [placed(0)]
+
+    app.render()
+
+    notes = [
+        handle
+        for handle in app.scan_list._handles
+        if getattr(handle, "content", None) == NOT_PLACED
+    ]
+    assert len(notes) == 1
+
+
 def sent(app) -> list:
     """Every node the scene sends from here on, by path."""
     names = []
@@ -174,7 +226,7 @@ def test_a_new_detection_resends_only_the_camera_in_flight(app):
     app.handle(Detected(4, found=True, view_id=1, point=(0.2, 0.3)))
     drawn_again(app)
 
-    assert names == ["/map/0/unplaced/1"]
+    assert names == ["/map/0/unplaced/1/dots"], "only its dots"
 
 
 def test_a_reconstruction_resends_the_map(app):
@@ -257,6 +309,7 @@ def test_scanning_with_no_camera_says_so_rather_than_saying_disconnected(app):
     app.state.name = "proj"
     app.pipeline.connected = lambda: True
     app.state.backend_connected = True
+    app.state.backend_leds = 600
 
     with pytest.raises(PipelineError, match="No camera"):
         app.scanning.begin()
@@ -276,14 +329,65 @@ def test_the_scan_button_waits_for_prepare(app):
     from dataclasses import replace
 
     app.state.backend_connected = True
+    app.state.backend_leds = 600
     app.state.camera_connected = True
     app.sidebar.render(app.state)
-    assert app.sidebar.scan_start_button.disabled is True
+    assert app.sidebar.scan_button.disabled is True
 
     app.state.camera = replace(app.state.camera, prepared=True)
     app.sidebar.render(app.state)
 
-    assert app.sidebar.scan_start_button.disabled is False
+    assert app.sidebar.scan_button.disabled is False
+
+
+def ready_to_scan(app):
+    from dataclasses import replace
+
+    app.state.backend_connected = True
+    app.state.backend_leds = 10
+    app.state.camera_connected = True
+    app.state.camera = replace(app.state.camera, prepared=True)
+
+
+def test_a_new_project_scans_the_first_ten_leds():
+    from marimapper.ui.state import MMState
+
+    assert MMState().scan_range == "0-9"
+
+
+def test_the_leds_box_is_greyed_while_start_scan_is_for_other_reasons(app):
+    """Nothing to scan with yet: nothing to type for either."""
+    app.sidebar.render(app.state)
+
+    assert app.sidebar.scan_button.disabled is True
+    assert app.sidebar.scan_range_text.disabled is True
+
+    ready_to_scan(app)
+    app.sidebar.render(app.state)
+
+    assert app.sidebar.scan_range_text.disabled is False
+
+
+def test_a_range_past_the_strip_greys_start_scan_but_not_the_leds_box(app):
+    """So the range that is wrong can still be put right."""
+    ready_to_scan(app)
+    app.state.scan_range = "0-20"
+    app.sidebar.render(app.state)
+
+    assert app.sidebar.scan_button.disabled is True
+    assert app.sidebar.scan_range_text.disabled is False
+    assert "LEDs only go up to 9 on this backend" in (
+        app.sidebar.scan_range_summary.content
+    )
+
+
+def test_a_range_written_wrong_offers_examples(app):
+    from marimapper.ui.ranges import EXAMPLES
+
+    app.state.scan_range = "0-banana"
+    app.sidebar.render(app.state)
+
+    assert EXAMPLES in app.sidebar.scan_range_summary.content
 
 
 def test_the_backend_button_sits_under_its_settings(app):
@@ -305,6 +409,7 @@ def test_the_backend_button_changes_colour_when_it_is_up(app):
     free = app.sidebar.led_driver_connect.color
 
     app.state.backend_connected = True
+    app.state.backend_leds = 600
     app.sidebar.render(app.state)
 
     assert app.sidebar.led_driver_connect.color != free

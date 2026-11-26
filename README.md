@@ -25,7 +25,9 @@ Above example data folder can be found under [docs/highbeam_example/](docs/highb
 
 If you're on Windows, first install UV with
 
-`powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`
+`powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+
+(The `-ExecutionPolicy ByPass` lets this one command run without changing any of Windows' settings.)
 
 Or if you're using Linux or Mac
 

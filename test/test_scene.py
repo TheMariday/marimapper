@@ -67,61 +67,67 @@ def test_no_leds_means_no_views():
 # ---------------------------------------------- scans with nowhere to be yet
 
 
-def test_a_detection_is_drawn_where_it_was_seen():
-    from marimapper.scene import DOT_COLOR, PLANE_PIXELS, detection_image
+def test_a_detection_lands_on_the_camera_s_image_plane():
+    from marimapper.scene import dot_positions, image_plane
 
-    image = detection_image([(0.0, 0.0), (1.0, 1.0)])
+    half_width, half_height, distance = image_plane()
+    (dot,) = dot_positions([(1.0, 1.0)])
 
-    assert image.shape == (PLANE_PIXELS, PLANE_PIXELS, 3)
-    assert tuple(image[0, 0]) == DOT_COLOR
-    assert tuple(image[-1, -1]) == DOT_COLOR
-
-
-def test_the_plane_is_drawn_the_way_the_frame_stored_it():
-    """Neither the plane nor colmap turns a detection over.
-
-    Both take the frame's own coordinates, so the picture is the frame as the
-    camera saw it: top right stays top right.
-    """
-    from marimapper.scene import DOT_COLOR, PLANE_PIXELS, detection_image
-
-    image = detection_image([(1.0, 0.0)])  # the frame's top right
-
-    assert tuple(image[0, PLANE_PIXELS - 1]) == DOT_COLOR
-    assert tuple(image[PLANE_PIXELS - 1, 0]) != DOT_COLOR
+    assert dot == pytest.approx([half_width, half_height, distance])
 
 
-def test_the_plane_and_the_reconstruction_agree():
-    """The one that matters: the picture says what the model was told."""
-    import numpy as np
+def test_the_top_left_of_the_picture_is_the_top_left_of_the_plane():
+    """A camera's +y is down the picture, the easy one to get upside down."""
+    from marimapper.scene import dot_positions, image_plane
+
+    half_width, half_height, _ = image_plane()
+    (dot,) = dot_positions([(0.0, 0.0)])
+
+    assert dot[:2] == pytest.approx([-half_width, -half_height])
+
+
+def test_the_dots_and_the_reconstruction_agree():
+    """The one that matters: the dots say what the model was told."""
     from marimapper.database_populator import ARBITRARY_SCALE, keypoints_by_view
     from marimapper.led import LED2D, Point2D
-    from marimapper.scene import DOT_COLOR, PLANE_PIXELS, detection_image
+    from marimapper.scene import dot_positions, image_plane
 
     seen = (0.8, 0.3)
     led = LED2D(0, 0, Point2D(*seen))
 
     keypoint = keypoints_by_view([led], {0})[0][0] / ARBITRARY_SCALE
-    image = detection_image([seen])
-    drawn = np.argwhere(np.all(image == DOT_COLOR, axis=-1))
-    centre = drawn.mean(axis=0) / (PLANE_PIXELS - 1)
+    half_width, half_height, _ = image_plane()
+    (dot,) = dot_positions([seen])
+    across = (dot[:2] / [half_width, half_height] + 1) / 2
 
-    # the plane is (row, column) and the keypoint is (x, y)
-    assert np.allclose(centre[::-1], keypoint, atol=0.02)
-
-
-def test_an_empty_scan_draws_an_empty_plane():
-    from marimapper.scene import PLANE_BACKGROUND, detection_image
-
-    image = detection_image([])
-
-    assert (image == np.array(PLANE_BACKGROUND)).all()
+    assert across == pytest.approx(keypoint, abs=1e-6)
 
 
-def test_a_detection_outside_the_image_does_not_fall_off_it():
-    from marimapper.scene import detection_image
+def test_the_plane_is_where_viser_draws_it():
+    """viser scales every frustum to one volume before its scale; a plane
+    worked out as scale * tan(fov / 2) put the dots in front of the frustum."""
+    from marimapper.scene import FRUSTUM_SCALE, image_plane
 
-    detection_image([(-0.5, 2.0), (99.0, -99.0)])  # no IndexError
+    half_width, half_height, distance = image_plane(60)
+
+    assert half_width / distance == pytest.approx(np.tan(np.deg2rad(30)))
+    assert half_width * half_height * distance / 3 == pytest.approx(FRUSTUM_SCALE**3)
+
+
+def test_an_empty_scan_has_no_dots():
+    from marimapper.scene import dot_positions
+
+    assert dot_positions([]).shape == (0, 3)
+
+
+def test_a_detection_outside_the_image_stays_on_the_plane():
+    from marimapper.scene import dot_positions, image_plane
+
+    half_width, half_height, _ = image_plane()
+    dots = dot_positions([(-0.5, 2.0), (99.0, -99.0)])
+
+    assert np.all(np.abs(dots[:, 0]) <= half_width + 1e-9)
+    assert np.all(np.abs(dots[:, 1]) <= half_height + 1e-9)
 
 
 def test_each_parked_camera_stands_beside_the_last():
@@ -130,14 +136,30 @@ def test_each_parked_camera_stands_beside_the_last():
     spacing = row_spacing()
     first, second = row_position(0, spacing), row_position(1, spacing)
 
-    assert second[0] - first[0] == spacing
+    assert second[0] - first[0] == pytest.approx(spacing)
     assert first[1:] == second[1:]  # abreast, not nearer or higher
 
 
-def test_the_row_stands_clear_of_where_the_model_goes():
-    from marimapper.scene import ROW_DISTANCE, row_position, row_spacing
+def test_the_row_stands_on_the_grid_s_edge_out_of_the_model_s_way():
+    from marimapper.scene import GRID_SIZE, row_position, row_spacing
 
-    assert row_position(0, row_spacing()) == (0.0, 0.0, ROW_DISTANCE)
+    spacing = row_spacing()
+    x, y, z = row_position(0, spacing)
+
+    assert z == GRID_SIZE / 2
+    assert -GRID_SIZE / 2 < x - spacing / 2 + 1e-9, "off the grid's left"
+
+
+def test_a_full_row_starts_another_behind_it():
+    """Not further and further off to the side."""
+    from marimapper.scene import GRID_SIZE, row_position, row_spacing
+
+    spacing = row_spacing()
+    per_row = int(GRID_SIZE // spacing)
+    first, next_row = row_position(0, spacing), row_position(per_row, spacing)
+
+    assert next_row[0] == first[0]
+    assert next_row[2] == pytest.approx(first[2] + spacing)
 
 
 def rotation_of(wxyz) -> np.ndarray:
@@ -182,119 +204,42 @@ def test_a_parked_camera_is_a_real_rotation():
     assert np.isclose(np.linalg.det(rotation), 1.0)  # not a mirror
 
 
-def test_a_cameras_name_is_written_on_its_own_image_plane():
-    from marimapper.scene import PLANE_BACKGROUND, detection_image
+def drawn_with(seen, leds=None):
+    """Every node a render of one placed camera sends: {path: what it was given}."""
+    from marimapper.scene import SceneRenderer
 
-    named = detection_image([], "Scan 3")
-    blank = detection_image([], "")
-
-    assert (blank == np.array(PLANE_BACKGROUND)).all()
-    assert not (named == np.array(PLANE_BACKGROUND)).all()
-
-
-def test_the_name_goes_in_the_corner_and_leaves_the_rest_for_detections():
-    from marimapper.scene import PLANE_BACKGROUND, PLANE_PIXELS, detection_image
-
-    image = detection_image([], "Scan 3")
-    below = image[PLANE_PIXELS // 2 :]
-
-    assert (below == np.array(PLANE_BACKGROUND)).all()
+    scene = Scene()
+    SceneRenderer(scene).render(a_map() if leds is None else leds, seen=seen)
+    return scene.made
 
 
-def test_a_placed_camera_is_drawn_with_its_picture():
-    from marimapper.led import LED3D, Point3D, View
-    from marimapper.scene import SceneRenderer, UnplacedView
+def test_a_placed_camera_is_drawn_with_its_dots_and_name():
+    made = drawn_with({3: UnplacedView(3, [(0.25, 0.5)], label="from the left")})
 
-    class Spy:
-        def __init__(self):
-            self.frustums = []
-            self.gizmos = []
+    assert "/map/0/views/3" in made, "the placed camera was not drawn"
+    assert made["/map/0/views/3"].get("image") is None, "a picture hides the map"
+    assert len(made["/map/0/views/3/dots"]["points"]) == 1, "it lost its detections"
+    assert made["/map/0/views/3/name"]["text"] == "from the left"
 
-        def set_up_direction(self, _):
-            pass
 
-        def add_frame(self, *a, **k):
-            pass
+def test_a_camera_s_name_is_given_no_position():
+    """viser's labels break the client given one; on the camera, it needs none."""
+    made = drawn_with({3: UnplacedView(3, [], label="from the left")})
 
-        def add_grid(self, *a, **k):
-            pass
+    assert "position" not in made["/map/0/views/3/name"]
 
-        def add_transform_controls(self, name, **k):
-            self.gizmos.append(name)
-            return type("Gizmo", (), {"remove": lambda self: None})()
 
-        def add_camera_frustum(self, path, **kwargs):
-            self.frustums.append((path, kwargs))
+def test_a_scan_turned_off_takes_its_camera_with_it():
+    """The map still has it until it is rebuilt; the outline alone was left."""
+    made = drawn_with({})
 
-        def add_point_cloud(self, *a, **k):
-            pass
-
-        def add_line_segments(self, *a, **k):
-            pass
-
-        def remove_by_name(self, *a, **k):
-            pass
-
-    led = LED3D(0)
-    led.point = Point3D()
-    led.point.set_position(0.0, 0.0, 0.0)
-    led.views = [View(3, np.zeros(3), (1.0, 0.0, 0.0, 0.0))]
-
-    spy = Spy()
-    SceneRenderer(spy).render(
-        [led], seen={3: UnplacedView(3, [(0.25, 0.5)], label="from the left")}
-    )
-
-    placed = [k for path, k in spy.frustums if path.endswith("/views/3")]
-    assert placed, "the placed camera was not drawn"
-    assert placed[0]["image"] is not None, "it lost its detections"
+    assert not [path for path in made if "/views/" in path]
 
 
 def test_the_floor_is_laid_in_the_plane_the_scene_stands_on():
     from marimapper.scene import GRID_PLANE
 
     assert GRID_PLANE == "xz", "the scene is y-up, so the floor is xz"
-
-
-# ------------------------------------------------- one pixel per detection
-
-
-def a_strip(count, spacing):
-    """`count` detections in a line, `spacing` apart across the frame."""
-    return [(0.1 + i * spacing, 0.5) for i in range(count)]
-
-
-def test_a_detection_is_one_pixel():
-    import numpy as np
-    from marimapper.scene import DOT_COLOR, detection_image
-
-    image = detection_image([(0.5, 0.5)])
-
-    assert int(np.all(image == DOT_COLOR, axis=-1).sum()) == 1
-
-
-def test_a_crowded_strip_lights_no_more_than_it_has_detections():
-    """Dots wider than the gap between them came out as one orange shape.
-
-    Five across is twenty-five pixels each; a strip puts its LEDs a few
-    apart, so they swallowed one another.
-    """
-    import numpy as np
-    from marimapper.scene import DOT_COLOR, detection_image
-
-    strip = a_strip(560, spacing=0.0014)
-    lit = np.all(detection_image(strip) == DOT_COLOR, axis=-1)
-
-    assert lit.sum() <= len(strip)
-
-
-def test_two_detections_at_the_same_place_are_one_pixel():
-    import numpy as np
-    from marimapper.scene import DOT_COLOR, detection_image
-
-    image = detection_image([(0.5, 0.5)] * 20)
-
-    assert int(np.all(image == DOT_COLOR, axis=-1).sum()) == 1
 
 
 def test_there_is_one_camera_of_space_between_each():
@@ -336,6 +281,7 @@ class Scene:
 
     def __init__(self):
         self.paths = []
+        self.made = {}  # path -> what it was given
         self.gizmos = []
         self.removed = []
 
@@ -355,12 +301,18 @@ class Scene:
 
     def add_camera_frustum(self, name, **k):
         self.paths.append(name)
+        self.made[name] = k
 
     def add_point_cloud(self, name, **k):
         self.paths.append(name)
+        self.made[name] = k
 
     def add_line_segments(self, name, **k):
         self.paths.append(name)
+
+    def add_label(self, name, text, **k):
+        self.paths.append(name)
+        self.made[name] = {"text": text, **k}
 
     def remove_by_name(self, name):
         self.removed.append(name)
@@ -504,7 +456,23 @@ def test_a_scan_in_flight_resends_only_its_own_camera():
         leds, [UnplacedView(8, [(0.1, 0.1)]), UnplacedView(9, [(0.5, 0.5)])]
     )
 
-    assert scene.sent == [f"{map_path(0)}/unplaced/9"]
+    assert scene.sent == [f"{map_path(0)}/unplaced/9/dots"], "only its dots"
+
+
+def test_a_camera_s_dots_and_name_go_before_it_does():
+    """Children first: the camera's going takes them anyway, and then they
+    would be removed twice."""
+    from marimapper.scene import SceneRenderer, map_path
+
+    scene = Scene()
+    renderer = SceneRenderer(scene)
+    renderer.render([], [UnplacedView(9, [(0.5, 0.5)], label="a")])
+
+    renderer.render([], [])
+
+    camera = f"{map_path(0)}/unplaced/9"
+    assert scene.removed[-1] == camera
+    assert set(scene.removed[:-1]) == {f"{camera}/dots", f"{camera}/name"}
 
 
 def test_a_new_reconstruction_resends_the_map():
@@ -532,7 +500,8 @@ def test_a_node_taken_away_and_brought_back_is_sent_again():
 
     renderer.render([], parked)
 
-    assert scene.sent == [f"{map_path(0)}/unplaced/9"]
+    camera = f"{map_path(0)}/unplaced/9"
+    assert scene.sent == [camera, f"{camera}/dots"]
 
 
 def test_strip_lines_are_worked_out_once_per_map(monkeypatch):

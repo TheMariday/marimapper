@@ -1,13 +1,13 @@
 """Draws an LED map into a viser scene, reconstructed or not.
 
-Scans with no camera pose park in a row to one side, detections on their
-image planes. A map and its cameras hang under one node with a gizmo, so
-dragging moves them together.
+Scans with no camera pose park in a row along the grid's far edge. Each
+camera shows what it saw as dots on its image plane, see-through so the map
+shows behind, with its name on the camera. A map and its cameras hang under
+one node with a gizmo, so dragging moves them together.
 """
 
 from dataclasses import dataclass, field
 
-import cv2
 import numpy as np
 import viser
 
@@ -19,7 +19,6 @@ POINT_SIZE = 0.05
 # units: neighbouring LEDs sit 1.0 apart after rescaling
 FRUSTUM_SCALE = 1.8
 
-ROW_DISTANCE = 4.0
 # in camera widths: two leaves one camera of space between each
 ROW_CAMERAS_APART = 2.0
 # a half turn about the RIGHT axis: about up would hang the image upside down
@@ -27,16 +26,9 @@ ROW_ROTATION = (0.0, 1.0, 0.0, 0.0)
 
 UNPLACEABLE_COLOR = (255, 80, 80)
 
-PLANE_PIXELS = 512
-PLANE_BACKGROUND = (16, 16, 16)
-# one pixel each: LEDs a few pixels apart would merge if wider
 DOT_COLOR = (255, 165, 0)  # orange, as a detected-but-unreconstructed LED
-
-# names are drawn on the image plane: viser's add_label breaks the client
-# once given a position
-NAME_COLOR = (204, 204, 204)
-NAME_CORNER = (8, 22)
-NAME_SCALE = 0.55
+# small: a strip's LEDs sit close together on the plane, and wider dots merge
+DOT_SIZE = 0.03
 
 MAP_ROOT = "/map"
 GIZMO_SCALE = 2.0
@@ -51,6 +43,8 @@ GRID_SECTION = 10.0
 GRID_CELL_COLOR = (60, 60, 60)
 GRID_SECTION_COLOR = (90, 90, 90)
 GRID_PLANE = "xz"
+# the row of unplaced cameras stands on the grid's edge, out of the map's way
+ROW_DISTANCE = GRID_SIZE / 2
 
 
 @dataclass
@@ -63,33 +57,38 @@ class UnplacedView:
     label: str = ""
 
 
-def detection_image(detections, label: str = "") -> np.ndarray:
-    """The detections where they were seen, and the scan's name, for an image plane."""
-    image = np.full((PLANE_PIXELS, PLANE_PIXELS, 3), PLANE_BACKGROUND, dtype=np.uint8)
+def image_plane(camera_fov: int = 60) -> tuple:
+    """(half width, half height, distance) of a square frustum's image plane.
 
-    if label:
-        cv2.putText(
-            image,
-            label,
-            NAME_CORNER,
-            cv2.FONT_HERSHEY_SIMPLEX,
-            NAME_SCALE,
-            NAME_COLOR,
-            1,
-            cv2.LINE_AA,
-        )
-
-    for x, y in plane_pixels(detections):
-        image[y, x] = DOT_COLOR
-
-    return image
+    viser scales every frustum to the same volume before applying its scale,
+    so this is not simply scale * tan(fov / 2).
+    """
+    half = np.tan(np.deg2rad(camera_fov) / 2)
+    volume = np.cbrt(half * half / 3.0)
+    return (
+        FRUSTUM_SCALE * half / volume,
+        FRUSTUM_SCALE * half / volume,
+        FRUSTUM_SCALE / volume,
+    )
 
 
-def plane_pixels(detections) -> np.ndarray:
+def dot_positions(detections, camera_fov: int = 60) -> np.ndarray:
+    """Each detection on the frustum's image plane, in the camera's own frame.
+
+    (0, 0) is the picture's top left, as the camera saw it: +y is down.
+    """
     if not len(detections):
-        return np.empty((0, 2), dtype=int)
+        return np.empty((0, 3))
 
-    return (np.clip(detections, 0.0, 1.0) * (PLANE_PIXELS - 1)).astype(int)
+    half_width, half_height, distance = image_plane(camera_fov)
+    uv = np.clip(np.asarray(detections, dtype=float), 0.0, 1.0)
+    return np.column_stack(
+        (
+            (2 * uv[:, 0] - 1) * half_width,
+            (2 * uv[:, 1] - 1) * half_height,
+            np.full(len(uv), distance),
+        )
+    )
 
 
 def map_path(index: int = 0) -> str:
@@ -97,8 +96,7 @@ def map_path(index: int = 0) -> str:
 
 
 def frustum_width(camera_fov: int = 60) -> float:
-    """A square frustum's image-plane width: 2 * scale * tan(fov/2)."""
-    return 2 * FRUSTUM_SCALE * np.tan(np.deg2rad(camera_fov) / 2)
+    return 2 * image_plane(camera_fov)[0]
 
 
 def row_spacing(camera_fov: int = 60) -> float:
@@ -106,7 +104,14 @@ def row_spacing(camera_fov: int = 60) -> float:
 
 
 def row_position(index: int, spacing: float) -> tuple:
-    return (index * spacing, 0.0, ROW_DISTANCE)
+    """Along the grid's far edge from its left corner, further back once full."""
+    per_row = max(1, int(GRID_SIZE // spacing))
+    column, row = index % per_row, index // per_row
+    return (
+        -GRID_SIZE / 2 + (column + 0.5) * spacing,
+        0.0,
+        ROW_DISTANCE + row * spacing,
+    )
 
 
 def strip_segments(leds: list[LED3D]) -> np.ndarray:
@@ -205,9 +210,10 @@ class SceneRenderer:
             self._drawn[path] = key
 
     def render(self, leds: list[LED3D], unplaced=(), seen=None, map_index: int = 0):
-        """Draw the map. `seen` is what each scan saw, by view id."""
+        """Draw the map. `seen` is what each scan saw, by view id: a placed
+        camera missing from it belongs to a scan turned off, and is not drawn.
+        """
         wanted: set = set()
-        seen = seen or {}
         root = map_path(map_index)
         self.show_handle(bool(leds), map_index)
 
@@ -215,51 +221,49 @@ class SceneRenderer:
             self._views_for, self._views = leds, get_all_views(leds)
 
         for view in self._views:
+            scan = seen.get(view.view_id) if seen is not None else None
+            if seen is not None and scan is None:
+                continue  # turned off since this map was built
             path = f"{root}/views/{view.view_id}"
-            scan = seen.get(view.view_id)
-            key = (
-                "placed",
+            pose = (
                 tuple(map(float, view.position)),
                 tuple(map(float, view.rotation)),
-                (len(scan.detections), scan.label) if scan else None,
             )
             self._put(
                 path,
-                key,
-                lambda path=path, view=view, scan=scan: self._scene.add_camera_frustum(
+                ("placed", pose),
+                lambda path=path, view=view: self._scene.add_camera_frustum(
                     path,
                     fov=np.deg2rad(self._camera_fov),
                     aspect=1.0,  # the reconstruction camera model is square
                     scale=FRUSTUM_SCALE,
                     color=LED_COLOR_GREY,
-                    image=(
-                        detection_image(scan.detections, scan.label) if scan else None
-                    ),
                     wxyz=view.rotation,
                     position=view.position,
                 ),
             )
             wanted.add(path)
+            if scan is not None:
+                wanted.update(self.put_what_it_saw(path, scan))
 
         spacing = row_spacing(self._camera_fov)
         for index, view in enumerate(unplaced):
             path = f"{root}/unplaced/{view.view_id}"
-            key = ("unplaced", index, view.failed, len(view.detections), view.label)
             self._put(
                 path,
-                key,
+                ("unplaced", index, view.failed),
                 lambda path=path, index=index, view=view: self._scene.add_camera_frustum(
                     path,
                     fov=np.deg2rad(self._camera_fov),
                     aspect=1.0,
                     scale=FRUSTUM_SCALE,
                     color=UNPLACEABLE_COLOR if view.failed else LED_COLOR_GREY,
-                    image=detection_image(view.detections, view.label),
                     wxyz=ROW_ROTATION,
                     position=row_position(index, spacing),
                 ),
             )
             wanted.add(path)
+            wanted.update(self.put_what_it_saw(path, view))
 
         if leds:
             # a reconstruction is a new list each time, so its id says whether the map
@@ -268,13 +272,46 @@ class SceneRenderer:
             self._put(f"{root}/map", id(leds), lambda: self.draw_map(leds, root))
             wanted.update(self._map_nodes)
 
-        for path in self._paths - wanted:
+        # a camera's dots and name before the camera
+        for path in sorted(self._paths - wanted, key=len, reverse=True):
             self._scene.remove_by_name(path)
             self._drawn.pop(path, None)
         if not leds:
             self._drawn.pop(f"{root}/map", None)
 
         self._paths = wanted
+
+    def put_what_it_saw(self, camera: str, scan: UnplacedView) -> set:
+        """The scan's detections as dots on its camera's image plane, and its
+        name on the camera: children, so they move with it. Returns their paths.
+        """
+        paths = set()
+
+        if len(scan.detections):
+            dots = f"{camera}/dots"
+            self._put(
+                dots,
+                ("dots", len(scan.detections), scan.label),
+                lambda: self._scene.add_point_cloud(
+                    dots,
+                    points=dot_positions(scan.detections, self._camera_fov),
+                    colors=DOT_COLOR,
+                    point_size=DOT_SIZE,
+                ),
+            )
+            paths.add(dots)
+
+        if scan.label:
+            name = f"{camera}/name"
+            # at the camera, its parent: viser's labels break given a position
+            self._put(
+                name,
+                ("name", scan.label),
+                lambda: self._scene.add_label(name, scan.label),
+            )
+            paths.add(name)
+
+        return paths
 
     def draw_map(self, leds: list, root: str) -> None:
         positions = np.array([led.point.position for led in leds])

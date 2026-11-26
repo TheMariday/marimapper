@@ -246,6 +246,10 @@ class CameraLoop(Thread):
                 return
 
             for led_id in led_ids:
+                # before lighting, so a stop pressed early lights nothing
+                if self._stop_scan.is_set():
+                    break
+
                 point = self.light_and_look(
                     cam, display, timeout_controller, backend, led_id
                 )
@@ -255,9 +259,6 @@ class CameraLoop(Thread):
                     self.emit(DetectionControlEnum.DETECT, led)
                 else:
                     self.emit(DetectionControlEnum.SKIP, led_id)
-
-                if self._stop_scan.is_set():
-                    break
 
             # the first LED found, not the first asked for: that one may be
             # out of sight, and then there would be nothing to compare

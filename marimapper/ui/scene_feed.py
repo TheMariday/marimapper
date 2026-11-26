@@ -28,24 +28,22 @@ class SceneFeed:
         """The scans the reconstruction has no pose for, in view-id order."""
         mapping, scanning = self._app.mapping, self._app.scanning
         placed = mapping.placed_view_ids()
-
-        # left out by a finished reconstruction, with none still running
-        judged = bool(mapping.leds_3d) and not self._state.reconstructing
+        left_out = mapping.left_out()
 
         return [
             UnplacedView(
                 view_id,
                 scanning.points(view_id),
-                failed=judged,
+                failed=view_id in left_out,
                 label=scanning.name(view_id),
             )
             for view_id in scans.unplaced(self._state, placed, scanning.capturing())
         ]
 
     def scan_views(self) -> dict:
-        """What every enabled scan saw, by view id, placed or not."""
+        """What every enabled scan saw, and the scan in flight, by view id."""
         scanning = self._app.scanning
-        return {
+        views = {
             scan.view_id: UnplacedView(
                 scan.view_id,
                 scanning.kept_points(scan),
@@ -53,3 +51,11 @@ class SceneFeed:
             )
             for scan in self._state.active_scans()
         }
+
+        # a live map can place it before it is kept
+        capturing = scanning.capturing()
+        if capturing is not None:
+            views[capturing] = UnplacedView(
+                capturing, scanning.points(capturing), label=scanning.name(capturing)
+            )
+        return views

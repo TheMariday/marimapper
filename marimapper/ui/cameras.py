@@ -5,10 +5,15 @@ Connect opens it. open() is the slow part, run as a job; everything else runs
 on the loop.
 """
 
+import time
 from dataclasses import replace
 
+from marimapper.ui import jobs
 from marimapper.ui.pipeline_events import CameraLost, CameraSpec, PipelineError
-from marimapper.ui.state import CameraConfig
+from marimapper.ui.state import NO_CAMERA, CameraConfig
+
+# from Connect to the first picture; a webcam's open can block with no end
+OPEN_TIMEOUT_SECONDS = 15.0
 
 
 class Cameras:
@@ -16,6 +21,8 @@ class Cameras:
     def __init__(self, app):
         self._app = app
         self._state = app.state
+        # when Connect was pressed, while waiting for the first picture
+        self._opening_since = None
 
     @property
     def _pipeline(self):
@@ -60,7 +67,10 @@ class Cameras:
 
         camera = self._state.camera if self.wanted() is not None else None
         spec = self.spec(camera, self._state.camera_dark) if camera else None
-        self._state.camera_opening = camera is not None
+        opening = camera is not None
+        self._state.camera_opening = opening
+        self._state.camera_closing = not opening
+        self._opening_since = time.time() if opening else None
 
         self._app.jobs.start(
             "Opening the camera" if camera else "Closing the camera",
@@ -69,15 +79,52 @@ class Cameras:
         )
 
     def _refreshed(self, error) -> None:
-        self._state.camera_opening = False
+        """Opened (still waiting for a picture) or closed, or why it couldn't."""
+        self._state.camera_closing = False
         self._state.camera_controls_exposure = self._pipeline.camera_controls_exposure()
         # whether it opened is not in the state, so nothing else asks for a redraw
         self._app.redraw()
 
         if error is not None:
             # still chosen, with its settings: Connect tries again
+            self.stop_waiting()
             self._state.camera_connected = False
             raise error
+
+        if not self.live():
+            self.stop_waiting()
+        # given up on, or chosen again, while it was opening
+        self.refresh()
+
+    def stop_waiting(self) -> None:
+        self._state.camera_opening = False
+        self._opening_since = None
+
+    def saw_a_picture(self) -> None:
+        """The first picture is what makes it connected, not the open returning."""
+        if self._state.camera_opening and self.live():
+            self.stop_waiting()
+
+    def check_opening(self, now: float) -> None:
+        """Give up on a camera that hasn't sent a picture in time."""
+        if (
+            self._opening_since is None
+            or now - self._opening_since < OPEN_TIMEOUT_SECONDS
+        ):
+            return
+
+        device = self._state.camera.opens()
+        self.stop_waiting()
+        self._state.camera_connected = False
+        self._app.notify_all(
+            f"Camera {device} didn't send a picture within "
+            f"{OPEN_TIMEOUT_SECONDS:g} seconds. Check that it is plugged in and "
+            "that nothing else is using it.",
+            error=True,
+        )
+        # an open still under way closes itself when it returns
+        if not self._app.jobs.busy(jobs.CAMERA):
+            self.refresh()
 
     def choose(self, source: str, value=None) -> None:
         """Pick a camera and show its settings; Connect opens it."""
@@ -95,10 +142,14 @@ class Cameras:
         self.refresh()
 
     def lost(self, event: CameraLost) -> None:
+        """Back to Choose your camera: webcam numbers shift as one goes, so the
+        number it had may now be a different camera."""
         self._app.hardware_lost()
+        self.stop_waiting()
+        self._state.camera = self._state.camera.chose(NO_CAMERA)
         self._state.camera_connected = False
         self._app.notify_all(
-            f"The camera stopped answering ({event.message}). Connect it "
+            f"The camera stopped answering ({event.message}). Choose it "
             "again once it is back.",
             error=True,
         )
@@ -130,5 +181,6 @@ class Cameras:
     def take_saved(self) -> None:
         """The project's camera, chosen but not open: webcam numbers shift, so
         Connect is pressed by someone who can see which one it is."""
+        self.stop_waiting()
         self._state.camera_connected = False
         self._state.camera_dark = False

@@ -19,24 +19,34 @@ def connect_colour(connected: bool, busy: bool):
     return CONNECTING if busy else (DISCONNECT if connected else CONNECT)
 
 
-def connect_label(connected: bool, busy: bool) -> str:
+# (off, turning on, on, turning off)
+CONNECT_LABELS = ("Connect", "Connecting...", "Disconnect", "Disconnecting...")
+SCAN_LABELS = ("Start Scan", "Starting...", "Stop Scan", "Stopping...")
+
+
+def toggle_label(on: bool, busy: bool, labels: tuple = CONNECT_LABELS) -> str:
+    off, turning_on, on_label, turning_off = labels
     if busy:
-        return (
-            "Disconnecting, please wait..."
-            if connected
-            else "Connecting, please wait..."
-        )
-    return "Disconnect" if connected else "Connect"
+        return turning_off if on else turning_on
+    return on_label if on else off
 
 
-def draw_connect(button, connected: bool, busy: bool, ready: bool, scanning: bool):
-    """The camera's and the backend's Connect: one shape, so they stay alike.
+def draw_toggle(
+    button,
+    on: bool,
+    busy: bool,
+    ready: bool,
+    blocked: bool = False,
+    labels: tuple = CONNECT_LABELS,
+):
+    """Connect for the camera and the backend, and Start Scan: one shape, so
+    they stay alike. Green to turn on, red to turn off, grey while it does.
 
-    ready: something is chosen to connect to.
+    ready: it can be turned on. blocked: not now, whatever it is.
     """
-    button.label = connect_label(connected, busy)
-    button.color = connect_colour(connected, busy)
-    button.disabled = scanning or busy or not (ready or connected)
+    button.label = toggle_label(on, busy, labels)
+    button.color = connect_colour(on, busy)
+    button.disabled = blocked or busy or not (ready or on)
 
 
 # viser orders by this: below whatever settings are added above it

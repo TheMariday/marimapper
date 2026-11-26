@@ -24,7 +24,7 @@ from marimapper.ui.state import (
     CameraConfig,
     MMState,
 )
-from marimapper.ui.ui_style import CONNECT, draw_connect
+from marimapper.ui.ui_style import CONNECT, draw_toggle
 
 PREVIEW_SIZE = (240, 320, 3)
 
@@ -36,7 +36,7 @@ SAME_CAMERA_WARNING = (
 )
 OTHER_SIZE_WARNING = (
     "**This project has scans taken at {taken}, not {now}.** Scans at "
-    "different sizes or formats won't line up with each other."
+    "different sizes won't line up with each other."
 )
 
 _DEFAULT = CameraConfig()
@@ -107,12 +107,18 @@ def choice_for(label: str) -> tuple:
         return NO_CAMERA, None
 
 
+def size_of(taken_at: str) -> str:
+    """ "1920x1080 MJPG" -> "1920x1080": the same size in another format lines up."""
+    return taken_at.split(" ", 1)[0]
+
+
 def warning(state: MMState) -> str:
     """What to say about the project's scans and this camera; "" for nothing."""
     if not state.scans:
         return ""
-    now = state.camera.taken_at()
-    taken = sorted({scan.taken_at for scan in state.scans if scan.taken_at} - {now})
+    now = size_of(state.camera.taken_at())
+    taken = {size_of(scan.taken_at) for scan in state.scans if scan.taken_at}
+    taken = sorted(taken - {now})
     if now and taken:
         return OTHER_SIZE_WARNING.format(taken=" and ".join(taken), now=now)
     return SAME_CAMERA_WARNING
@@ -138,6 +144,7 @@ class CameraPanel:
         self._settings: dict = {}
         self._connect = None
         self._preview = None
+        self._live = False  # showing a camera's picture, not the grey
 
     def render(self, state: MMState):
         if self._device is None:
@@ -165,13 +172,18 @@ class CameraPanel:
 
         self.lock(state)
 
-        draw_connect(
+        draw_toggle(
             self._connect,
-            connected=state.camera_up(),
-            busy=state.camera_opening,
+            on=state.camera_up() or state.camera_closing,
+            busy=state.camera_opening or state.camera_closing,
             ready=camera.opens() is not None,
-            scanning=state.scanning,
+            blocked=state.scanning,
         )
+
+        # let go of: the last picture would look like a frozen feed
+        if self._live and not state.camera_connected:
+            self._preview.image = placeholder()
+            self._live = False
 
     def fill(self, state: MMState) -> None:
         """A project arriving: its webcam settings into their boxes."""
@@ -181,7 +193,12 @@ class CameraPanel:
     @staticmethod
     def locked(state: MMState) -> bool:
         """Settings are fixed while it is open, as the backend's are."""
-        return state.scanning or state.camera_opening or state.camera_connected
+        return (
+            state.scanning
+            or state.camera_opening
+            or state.camera_closing
+            or state.camera_connected
+        )
 
     def lock(self, state: MMState) -> None:
         locked = self.locked(state)
@@ -287,3 +304,4 @@ class CameraPanel:
         """An RGB frame, shrunk to this panel's size before viser encodes it."""
         if self._preview is not None:
             self._preview.image = shrunk(image, (PREVIEW_SIZE[1], PREVIEW_SIZE[0]))
+            self._live = True

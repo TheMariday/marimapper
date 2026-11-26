@@ -155,6 +155,7 @@ class MarimapperUI:
             self.handle(event)
 
         self.cameras.watch(self.camera_watcher)
+        self.cameras.check_opening(time.time())
 
         self.mapping.reconstruct_live()
         self.scene_feed.draw()
@@ -175,6 +176,9 @@ class MarimapperUI:
 
     def show_frame(self, jpeg: bytes):
         """Decode once, for every panel showing it."""
+        if not self.state.camera_connected:
+            return  # still on its way out: the preview has already gone grey
+        self.cameras.saw_a_picture()
         image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
         if image is not None:
             rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
@@ -197,7 +201,7 @@ class MarimapperUI:
 
         self.sidebar.render(self.state, self.configure.is_open(), self.capture)
         self.scene.set_transform(self.state.map_transform)
-        self.scan_list.render(self.state)
+        self.scan_list.render(self.state, self.mapping.left_out())
         self.camera_panel.render(self.state)
 
     def hardware_lost(self):
@@ -209,6 +213,13 @@ class MarimapperUI:
         clients = list(self.server.get_clients().values())
         if clients:
             notify(clients, message, color=Color.ERROR if error else Color.DEFAULT)
+        logging.info("Marimapper UI: %s", message)
+
+    def tell_all(self, message: str) -> None:
+        """Like notify_all, but it stays up until OK: for what went wrong with a scan."""
+        clients = list(self.server.get_clients().values())
+        if clients:
+            notify(clients, message, notification=False, modal=True)
         logging.info("Marimapper UI: %s", message)
 
     @property

@@ -67,14 +67,38 @@ def _parse_led(value: str, part: str) -> int:
     return led
 
 
-def describe(text: str) -> str:
+EXAMPLES = "Try `0-99`, `0,5,10` or `0-49,100-149`."
+
+
+def problem(text: str, available: int = None) -> str:
+    """Why these LEDs can't be scanned, or "" when they can.
+
+    available: how many LEDs the backend reports, when one is connected.
+    """
     try:
         leds = parse(text)
     except BadRange as wrong:
-        return f"**{wrong}**"
+        return str(wrong)
 
     if not leds:
-        return "_No LEDs selected_"
+        return "No LEDs selected"
+    if available is not None and leds[-1] >= available:
+        if available == 0:
+            return "This backend reports no LEDs"
+        return f"LEDs only go up to {available - 1} on this backend"
+    return ""
+
+
+def describe(text: str, available: int = None) -> str:
+    """The line under the LEDs box: what is selected, or what is wrong with it."""
+    written_wrong = problem(text)
+    if written_wrong:
+        return f"**{written_wrong}.** {EXAMPLES}"
+    too_far = problem(text, available)
+    if too_far:
+        return f"**{too_far}.**"
+
+    leds = parse(text)
     if len(leds) == 1:
         return f"_LED {leds[0]}_"
 
@@ -126,7 +150,3 @@ def to_text(leds: list) -> str:
         start = previous = led
 
     return SEPARATOR.join(parts)
-
-
-def clamp(leds: list, available: int) -> list:
-    return [led for led in leds if led < available]

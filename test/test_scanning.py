@@ -18,9 +18,11 @@ class App:
         self.state.name = "proj"
         # everything up and configured, as the Start Scan button needs
         self.state.backend_connected = True
+        self.state.backend_leds = 10  # as the stand-in strip reports
         self.state.camera_connected = True
         self.state.camera.prepared = True
-        self.said, self.saved, self.rebuilt = [], 0, 0
+        self.said, self.told, self.saved, self.rebuilt = [], [], 0, 0
+        self.checked = []
         self.pipeline = SimpleNamespace(
             scanning=lambda: False,
             connected=lambda: True,
@@ -32,10 +34,15 @@ class App:
         self.commands = None
 
         self.projects = SimpleNamespace(save=self._saved)
-        self.mapping = SimpleNamespace(request_reconstruction=self._rebuilt)
+        self.mapping = SimpleNamespace(
+            request_reconstruction=self._rebuilt, check_placed=self.checked.append
+        )
 
     def notify_all(self, message, error=False):
         self.said.append(message)
+
+    def tell_all(self, message):
+        self.told.append(message)
 
     def _saved(self):
         self.saved += 1
@@ -86,17 +93,52 @@ def test_kept_it_joins_the_project_saved_and_rebuilt(scanning):
     assert scanning._app.saved == 1, "kept, but not written out at once"
     assert scanning._app.rebuilt == 1
     assert scanning.capture is None
-    assert scanning._state.last_sweep == {0: True}, "the strip lost what it found"
+    assert scanning._app.checked == [0], "nobody will say if its camera isn't placed"
 
 
-def test_finding_nothing_is_let_go_and_said(scanning):
+def test_a_complete_scan_says_how_many_it_found(scanning):
+    scanning.capture = Capture(view_id=0, name="x", led_ids=[0, 1, 2])
+    scanning.detected(0, (0.1, 0.1))
+    scanning.detected(2, (0.2, 0.2))
+
+    scanning.finished(ScanFinished(view_id=0, kept=True))
+
+    assert scanning._app.said == ["Scan complete: x found 2 of 3 LEDs."]
+
+
+def test_a_stopped_scan_kept_says_what_it_saved(scanning):
+    a_scan_waiting_on_an_answer(scanning)
+
+    scanning.decide(0, save=True)
+
+    assert scanning._app.said == ["Saved x, with 1 LEDs."]
+
+
+def test_finding_nothing_is_let_go_and_waits_for_ok(scanning):
+    """A toast is easy to miss while looking at the LEDs."""
     scanning.capture = Capture(view_id=0, name="x", led_ids=[0])
 
     scanning.finished(ScanFinished(view_id=0, kept=False))
 
     assert scanning.capture is None
     assert scanning._state.scans == []
-    assert scanning._app.said == ["x found nothing, so was discarded."]
+    assert scanning._app.said == []
+    assert scanning._app.told == [
+        "x found nothing, so was discarded. Check that the LEDs are in view "
+        "and that Configure picks them out."
+    ]
+
+
+def test_a_scan_that_fails_waits_for_ok(scanning):
+    from marimapper.ui.pipeline_events import ScanFailed
+
+    scanning.capture = Capture(view_id=0, name="x", led_ids=[0])
+    scanning._state.scanning = True
+
+    scanning.failed(ScanFailed("An LED was visible before the scan started."))
+
+    assert scanning._state.scanning is False
+    assert scanning._app.told == ["An LED was visible before the scan started."]
 
 
 def test_the_hardware_going_leaves_an_undecided_scan_alone(scanning):
@@ -126,22 +168,31 @@ def test_a_range_that_is_not_one_says_so(scanning):
     assert scanning.capture is None
 
 
-def test_a_range_past_the_end_of_the_strip_has_nothing_to_scan(scanning):
+def test_a_range_past_the_end_of_the_strip_is_refused(scanning):
     scanning._state.scan_range = "20-30"  # the stand-in strip has 10
 
-    with pytest.raises(PipelineError, match="Nothing to scan.*10 LEDs"):
+    with pytest.raises(PipelineError, match="LEDs only go up to 9 on this backend"):
         scanning.begin()
 
+    assert scanning.capture is None
 
-def test_a_range_running_off_the_end_scans_what_exists_and_says_so(scanning):
+
+def test_a_range_running_off_the_end_is_refused_not_cut_short(scanning):
+    """Scanning less than was asked, quietly, would leave LEDs out of the map."""
     scanning._state.scan_range = "5-14"
+
+    with pytest.raises(PipelineError, match="LEDs only go up to 9"):
+        scanning.begin()
+
+    assert scanning._app.said == []
+
+
+def test_a_range_on_the_strip_scans_exactly_those_leds(scanning):
+    scanning._state.scan_range = "5-9"
 
     scanning.begin()
 
     assert scanning.capture.led_ids == [5, 6, 7, 8, 9]
-    assert scanning._app.said == [
-        "Only 5 of the 10 LEDs asked for exist; the backend reports 10."
-    ]
 
 
 # --------------------------- the session's flag follows the capture, always

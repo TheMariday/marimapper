@@ -31,6 +31,9 @@ class Mapping:
         self._reconstructed_at = 0.0
         self._placed_for = None
         self._placed: set = set()
+        # kept since the last map was looked at: is each one's camera in it?
+        self._unchecked: set = set()
+        self._left_out: frozenset = frozenset()
 
     @property
     def _pipeline(self):
@@ -101,6 +104,56 @@ class Mapping:
         self.show_map(event.leds_3d)
         # the pipeline may already have sent the next one
         self._state.reconstructing = self._pipeline.reconstructing()
+        self.say_what_was_not_placed()
+
+    def check_placed(self, view_id: int) -> None:
+        """Once the map has this scan in it, say if its camera couldn't be placed."""
+        self._unchecked.add(view_id)
+
+    def say_what_was_not_placed(self) -> None:
+        """Only from a map built with every kept scan, and none still to come.
+
+        Mid-scan maps are skipped: early on, a camera is often not placed yet.
+        """
+        state = self._state
+        if not self._unchecked or state.reconstructing or state.mid_scan():
+            return
+
+        enabled = {scan.view_id for scan in state.active_scans()}
+        unplaced = sorted((self._unchecked & enabled) - self.placed_view_ids())
+        self._unchecked = set()
+        if not unplaced:
+            return
+
+        names = " and ".join(scans.name_for(state, view_id) for view_id in unplaced)
+        cameras = "camera" if len(unplaced) == 1 else "cameras"
+        self._app.tell_all(
+            f"The {cameras} for {names} couldn't be placed, so LEDs only seen "
+            "from there aren't in the map. A scan from part way between there "
+            "and the others usually helps."
+        )
+
+    def left_out(self) -> frozenset:
+        """Enabled scans whose camera the map couldn't place.
+
+        Judged only from a finished map, with none still coming and no scan
+        running, and held in between: live rebuilds place and lose a camera,
+        and it would flicker red.
+        """
+        state = self._state
+        if not state.reconstructing and not state.mid_scan():
+            # before any map, nothing has been left out yet
+            unplaced = scans.unplaced(state, self.placed_view_ids())
+            self._left_out = frozenset(unplaced if self.leds_3d else ())
+
+        enabled = {scan.view_id for scan in state.active_scans()}
+        return self._left_out & enabled
+
+    def forget_project(self) -> None:
+        """Another project: its scans share view ids with the last one's."""
+        self._unchecked = set()
+        self._left_out = frozenset()
+        self.clear_map()
 
     def failed(self, event: ReconstructFailed) -> None:
         """The last map stands; the next change tries again."""
@@ -128,7 +181,6 @@ class Mapping:
     def reset_transform(self) -> None:
         self._state.map_transform = transform.identity()
         self._app.scene.set_transform(self._state.map_transform)
-        self._app.notify_all("Map transform reset")
 
     def placed_view_ids(self) -> set:
         """The views the map placed, worked out once a map."""
