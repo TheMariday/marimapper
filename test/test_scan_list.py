@@ -157,20 +157,31 @@ def test_leds_outside_the_span_are_not_drawn():
 
 
 class Recorded:
-    def __init__(self, kind, label=None, value=None, image=None):
+    def __init__(self, kind, label=None, value=None, image=None, options=()):
         self.kind = kind
         self.label = label
         self.content = label  # a markdown's text
         self.value = value
         self.image = image
+        self.options = tuple(options)
         self.visible = True
         self.removed = False
+        self.clicked = []  # what on_click was given
 
     def on_update(self, handler):
         return handler
 
     def on_click(self, handler):
+        self.clicked.append(handler)
         return handler
+
+    def press(self, option):
+        """Somebody pressing one of a button group's buttons."""
+        from types import SimpleNamespace
+
+        self.value = option
+        for handler in self.clicked:
+            handler(SimpleNamespace(client=object(), target=self))
 
     def remove(self):
         self.removed = True
@@ -197,6 +208,9 @@ class RecordingGui:
 
     def add_button(self, label, **kwargs):
         return self._made(Recorded("button", label))
+
+    def add_button_group(self, label, options, **kwargs):
+        return self._made(Recorded("buttons", label, options=options))
 
 
 class Container:
@@ -227,12 +241,14 @@ def test_the_name_is_not_squeezed_into_the_checkbox():
     assert names, "the scan's name is not on a line of its own"
 
 
-def test_the_checkbox_is_just_the_switch():
+def test_a_row_s_buttons_share_one_small_line():
+    """viser's buttons are always full width; a group's are compact."""
     made = a_row(replace(a_scan(0, found=813), label="led_map_2d_1"))
 
-    (box,) = [w for w in made if w.kind == "checkbox"]
-    assert box.label == "Enable"
-    assert box.value is True
+    (buttons,) = [w for w in made if w.kind == "buttons"]
+    assert buttons.label == "Scan"
+    assert buttons.options == ("Disable", "Delete")
+    assert not [w for w in made if w.kind in ("button", "checkbox")]
 
 
 @pytest.mark.parametrize(
@@ -289,7 +305,7 @@ def test_a_row_still_has_its_strip_and_its_delete():
     made = a_row(a_scan(0, found=3))
 
     assert [w for w in made if w.kind == "image"], "no strip"
-    assert [w for w in made if w.kind == "button" and w.label == "Delete"], "no delete"
+    assert [w for w in made if w.kind == "buttons" and "Delete" in w.options]
 
 
 # ------------------------------------------ rows are changed, not rebuilt
@@ -313,7 +329,7 @@ def test_turning_a_scan_off_changes_its_row_in_place():
 
     assert shown(gui) == before, "the rows were made again"
     first = rows._rows[0]
-    assert first.enabled.value is False
+    assert first.actions.options == ("Enable", "Delete")
     assert DISABLED in first.title.content
 
 
@@ -353,7 +369,7 @@ def test_deleting_a_scan_takes_only_its_own_row():
 
     assert list(rows._rows) == [1]
     assert all(not handle.removed for handle in second)
-    assert len([w for w in gui.made if w.removed]) == 4, "one row's four widgets"
+    assert len([w for w in gui.made if w.removed]) == 3, "one row's three widgets"
 
 
 def test_a_new_scan_joins_the_end_and_rescales_the_others():
@@ -393,7 +409,7 @@ def test_nothing_changed_sends_nothing():
     rows.render(state)
 
     assert rows._rows[0].strip.image is strip
-    assert len(gui.made) == 1 + 4, "the 'no scans' line and one row"
+    assert len(gui.made) == 1 + 3, "the 'no scans' line and one row"
 
 
 def test_another_project_s_scans_in_another_order_are_drawn_in_theirs():
@@ -414,3 +430,70 @@ def test_no_scans_says_so_and_stops_saying_it():
 
     rows.render(a_state(a_scan(0)))
     assert rows._none.visible is False
+
+
+# ------------------------------------------------- what a row's buttons do
+
+
+def a_wired_row(scan, monkeypatch):
+    """A row whose buttons reach a command queue; what Delete would ask."""
+    from types import SimpleNamespace
+
+    from marimapper.ui import scan_list
+    from marimapper.ui.commands import CommandQueue
+
+    asked = []
+    monkeypatch.setattr(
+        scan_list,
+        "get_confirmation",
+        lambda client, message, yes_lambda: asked.append((message, yes_lambda)),
+    )
+    commands = CommandQueue()
+
+    def nothing(*args, **kwargs):
+        pass
+
+    app = SimpleNamespace(scanning=SimpleNamespace(update=nothing, delete=nothing))
+    gui = RecordingGui()
+    rows = ScanList(gui, Container(), commands=commands, app=app)
+    rows.render(a_state(scan))
+    return rows._rows[scan.view_id].actions, commands, asked
+
+
+def queued(commands) -> list:
+    return [(call.args, call.keywords) for call in commands.drain()]
+
+
+@pytest.mark.parametrize(
+    "enabled, pressed, turns_it", [(True, "Disable", False), (False, "Enable", True)]
+)
+def test_turning_a_scan_off_and_on(monkeypatch, enabled, pressed, turns_it):
+    buttons, commands, _asked = a_wired_row(
+        replace(a_scan(4, found=3), enabled=enabled), monkeypatch
+    )
+
+    buttons.press(pressed)
+
+    assert queued(commands) == [((4,), {"enabled": turns_it})]
+
+
+def test_the_button_does_what_it_said_when_pressed_twice(monkeypatch):
+    """A second press before the row redraws must not turn it back on."""
+    buttons, commands, _asked = a_wired_row(a_scan(4, found=3), monkeypatch)
+
+    buttons.press("Disable")
+    buttons.press("Disable")
+
+    assert queued(commands) == [((4,), {"enabled": False})] * 2
+
+
+def test_delete_asks_first_and_deletes_only_on_yes(monkeypatch):
+    buttons, commands, asked = a_wired_row(a_scan(4, found=3), monkeypatch)
+
+    buttons.press("Delete")
+
+    assert queued(commands) == [], "deleted without asking"
+    ((message, yes),) = asked
+    assert message == "Delete Scan 4?"
+    yes()
+    assert queued(commands) == [((4,), {})]

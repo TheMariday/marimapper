@@ -1,7 +1,10 @@
 """The project's scans, one row each, with the strip it was watched through.
 
 Deleting asks first: there is no other copy of a scan. Each row's name ends
-with whether its camera made it into the map.
+with whether its camera made it into the map. Its buttons sit on one compact
+line, Disable or Enable and Delete: viser's buttons are always the panel's
+full width, and a full-width Delete under every scan was the loudest thing in
+the tab.
 
 Rows are kept and changed in place: one is added for a new scan and removed
 with its scan, and nothing else rebuilds them. Rebuilding every row on each
@@ -23,7 +26,6 @@ from marimapper.scene import (
 from marimapper.ui import ranges, scans
 from marimapper.ui.commands import CommandQueue, from_a_person
 from marimapper.ui.custom_ui_elements import get_confirmation, progress_image, stretched
-from marimapper.ui.sidebar import set_value
 from marimapper.ui.state import MMState, Scan
 from marimapper.ui.ui_style import hex_color
 
@@ -34,6 +36,16 @@ POOR_OVERLAP = "<strong>Unreconstructible, too little overlap</strong>"
 DISABLED = "<em>Disabled</em>"
 NOT_YET = "<em>Not reconstructed yet</em>"
 NO_SCANS = "_No scans yet_"
+
+DISABLE = "Disable"
+ENABLE = "Enable"
+DELETE = "Delete"
+
+
+def actions_for(scan: Scan) -> tuple:
+    """The row's buttons: what pressing each would do."""
+    return (DISABLE if scan.enabled else ENABLE, DELETE)
+
 
 # the whole line in its camera's colour in the 3D view; not yet, the panel's
 LINE_COLORS = {
@@ -109,9 +121,8 @@ class Row:
 
     name: str
     title: object
-    enabled: object
     strip: object
-    delete: object
+    actions: object
     strip_from: tuple
     handles: list = field(default_factory=list)
 
@@ -168,7 +179,9 @@ class ScanList:
         said = title(scan, reconstructed, left_out, overlap)
         if row.title.content != said:
             row.title.content = said
-        set_value(row.enabled, scan.enabled)
+        actions = actions_for(scan)
+        if tuple(row.actions.options) != actions:
+            row.actions.options = actions
 
         strip_from = drawn_from(scan, span)
         if row.strip_from != strip_from:
@@ -186,29 +199,28 @@ class ScanList:
             row = Row(
                 name=scans.name_of(scan),
                 title=self._gui.add_markdown(title(scan)),
-                enabled=self._gui.add_checkbox("Enable", scan.enabled),
                 strip=self._gui.add_image(strip_for(scan, span)),
-                delete=self._gui.add_button("Delete", icon=viser.Icon.TRASH),
+                actions=self._gui.add_button_group("Scan", actions_for(scan)),
                 strip_from=drawn_from(scan, span),
             )
-        row.handles = [row.title, row.enabled, row.strip, row.delete]
+        row.handles = [row.title, row.strip, row.actions]
 
-        @row.enabled.on_update
+        @row.actions.on_click
         @from_a_person
         def _(event):
+            pressed = event.target.value
+            if pressed == DELETE:
+                get_confirmation(
+                    client=event.client,
+                    message=f"Delete {row.name}?",
+                    yes_lambda=lambda: self._commands.later(
+                        self._app.scanning.delete, view_id
+                    ),
+                )
+                return
+            # as the button said when pressed: pressed twice, it doesn't flip back
             self._commands.later(
-                self._app.scanning.update, view_id, enabled=event.target.value
-            )
-
-        @row.delete.on_click
-        @from_a_person
-        def _(event):
-            get_confirmation(
-                client=event.client,
-                message=f"Delete {row.name}?",
-                yes_lambda=lambda: self._commands.later(
-                    self._app.scanning.delete, view_id
-                ),
+                self._app.scanning.update, view_id, enabled=pressed == ENABLE
             )
 
         return row
