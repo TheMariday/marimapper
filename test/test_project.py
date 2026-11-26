@@ -235,3 +235,17 @@ def test_an_ordinary_name_with_spaces_in_it_is_still_fine(tmp_path):
     project.save("the ceiling", {"name": "the ceiling"}, tmp_path)
 
     assert project.list_projects(tmp_path) == ["the ceiling"]
+
+
+def test_a_projects_folder_given_relatively_is_kept_absolute(tmp_path, monkeypatch):
+    """The welcome screen says where projects live: a relative path says nothing."""
+    from marimapper.ui import project as project_module
+
+    before = project_module.projects_directory()
+    monkeypatch.chdir(tmp_path)
+    try:
+        used = project_module.use_directory("mm-test")
+        assert used.is_absolute()
+        assert used == (tmp_path / "mm-test").resolve()
+    finally:
+        project_module.use_directory(before)

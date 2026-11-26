@@ -140,6 +140,8 @@ class Pipeline:
                     dark=spec.dark,
                     resolution=spec.resolution,
                     fourcc=spec.fourcc,
+                    focus=spec.focus,
+                    gain=spec.gain,
                 )
             except Exception as failure:
                 logger.warning("could not open camera %s: %s", spec.device, failure)
@@ -288,6 +290,14 @@ class Pipeline:
     def set_exposure(self, exposure: int) -> None:
         if self._camera is not None:
             self._camera.set_exposure(exposure)
+
+    def set_focus(self, focus) -> None:
+        if self._camera is not None:
+            self._camera.set_focus(focus)
+
+    def set_gain(self, gain: int) -> None:
+        if self._camera is not None:
+            self._camera.set_gain(gain)
 
     def set_dark(self, on: bool) -> None:
         """Hold the camera at scanning exposure while idle, so the preview matches."""

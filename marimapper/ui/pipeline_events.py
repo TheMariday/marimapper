@@ -19,6 +19,9 @@ class CameraSpec:
     # a webcam's (width, height) and format; None leaves it to the camera
     resolution: tuple | None = None
     fourcc: str | None = None
+    # the scanning picture's focus (None: autofocus) and gain
+    focus: int | None = 0
+    gain: int = 0
 
 
 @dataclass

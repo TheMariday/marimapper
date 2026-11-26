@@ -1,3 +1,6 @@
+import base64
+from pathlib import Path
+
 import viser
 from viser.theme import TitlebarButton, TitlebarImage, TitlebarConfig
 
@@ -138,6 +141,15 @@ class Color:
     FOUND = palette.STRIP_FOUND
 
 
+# shipped with the package and sent inline, so it shows offline and can't go
+# missing with an image host (the last one did)
+LOGO_FILE = Path(__file__).with_name("logo.png")
+
+
+def logo_url() -> str:
+    return "data:image/png;base64," + base64.b64encode(LOGO_FILE.read_bytes()).decode()
+
+
 def populate_theme(gui):
     buttons = (
         TitlebarButton(
@@ -152,8 +164,8 @@ def populate_theme(gui):
         ),
     )
     image = TitlebarImage(
-        image_url_light="https://gcdnb.pbrd.co/images/egyusIRKgbWg.png?o=1",
-        image_url_dark="https://gcdnb.pbrd.co/images/egyusIRKgbWg.png?o=1",
+        image_url_light=logo_url(),
+        image_url_dark=logo_url(),
         image_alt="marimapper Logo",
         href=REPOSITORY,
     )

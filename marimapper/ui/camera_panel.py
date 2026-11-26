@@ -34,9 +34,14 @@ SAME_CAMERA_WARNING = (
     "**This project already has scans.** Use the camera they were taken "
     "with, at the same size: a different one won't line up with them."
 )
+# the same, once the scans say what size they were taken at
+SAME_SIZE_WARNING = (
+    "**This project already has scans, taken at {taken}.** Use the camera "
+    "they were taken with, at {taken}: a different one won't line up with them."
+)
 OTHER_SIZE_WARNING = (
-    "**This project has scans taken at {taken}, not {now}.** Scans at "
-    "different sizes won't line up with each other."
+    "**This project has scans taken at {taken}, not {now}.** Scans with "
+    "different resolutions may not reconstruct."
 )
 
 _DEFAULT = CameraConfig()
@@ -117,10 +122,13 @@ def warning(state: MMState) -> str:
     if not state.scans:
         return ""
     now = size_of(state.camera.taken_at())
-    taken = {size_of(scan.taken_at) for scan in state.scans if scan.taken_at}
-    taken = sorted(taken - {now})
-    if now and taken:
-        return OTHER_SIZE_WARNING.format(taken=" and ".join(taken), now=now)
+    sizes = {size_of(scan.taken_at) for scan in state.scans if scan.taken_at}
+    other = sorted(sizes - {now})
+    if now and other:
+        return OTHER_SIZE_WARNING.format(taken=" and ".join(other), now=now)
+    if sizes:
+        return SAME_SIZE_WARNING.format(taken=" and ".join(sorted(sizes)))
+    # taken before sizes were kept, or imported: nothing to say it in
     return SAME_CAMERA_WARNING
 
 

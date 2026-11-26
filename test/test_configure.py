@@ -62,8 +62,18 @@ class FakeGui:
     def add_number(self, label, value, **_kwargs):
         return self._handle(label, value)
 
-    def add_slider(self, label, low, high, step, value, **_kwargs):
+    def add_slider(self, label, low, high, step, value, disabled=False, **_kwargs):
+        handle = self._handle(label, value)
+        handle.disabled = disabled
+        handle.range = (low, high)
+        return handle
+
+    def add_checkbox(self, label, value, **_kwargs):
         return self._handle(label, value)
+
+    def add_folder(self, title, **_kwargs):
+        self.folders = getattr(self, "folders", []) + [title]
+        return FakeModal(title)
 
     def add_text(self, label, value, **_kwargs):
         return self._handle(label, value)
@@ -265,3 +275,41 @@ def test_a_camera_that_ignores_exposure_gets_a_note_not_a_box():
     (note,) = client.gui.notes
     assert "doesn't let its exposure be set" in note
     assert "Threshold" in client.gui.handles, "threshold still works"
+
+
+# ------------------------------------------------------- focus and gain
+
+
+def test_focus_and_gain_are_folded_away_starting_from_the_project(opened):
+    _dialogue, client, _app, state = opened
+
+    assert "Focus and gain" in client.gui.folders
+    assert client.gui.handles["Autofocus"].value is False
+    assert client.gui.handles["Focus"].value == state.camera.focus == 0
+    assert client.gui.handles["Gain"].value == state.camera.gain == 0
+    assert client.gui.handles["Focus"].disabled is False
+
+
+def test_focus_and_gain_only_queue(opened):
+    _dialogue, client, app, _state = opened
+
+    change(client, "Autofocus", True)
+    change(client, "Focus", 40)
+    change(client, "Gain", 12)
+
+    assert asked(app) == [
+        ("set_autofocus", (True,)),
+        ("set_focus", (40,)),
+        ("set_gain", (12,)),
+    ]
+
+
+def test_a_stream_gets_no_focus_or_gain():
+    app = FakeApp()
+    client = FakeClient()
+    state = MMState()
+    state.camera_controls_exposure = False
+    Configure(app).open(client, state)
+
+    assert "Focus" not in client.gui.handles
+    assert "Gain" not in client.gui.handles

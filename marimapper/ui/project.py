@@ -37,7 +37,8 @@ def projects_directory() -> Path:
 def use_directory(path) -> Path:
     """Keep projects somewhere else, as --projects asks."""
     global _directory
-    _directory = Path(path).expanduser()
+    # absolute, so the welcome screen says where it really is
+    _directory = Path(path).expanduser().resolve()
     return _directory
 
 

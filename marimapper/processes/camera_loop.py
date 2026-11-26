@@ -73,6 +73,8 @@ class CameraLoop(Thread):
         dark: bool = False,
         resolution: tuple | None = None,
         fourcc: str | None = None,
+        focus: int | None = 0,
+        gain: int = 0,
     ) -> "CameraLoop":
         """Open the camera here, so a missing one raises where it was asked for."""
         camera = Camera(device, resolution, fourcc)
@@ -80,14 +82,14 @@ class CameraLoop(Thread):
         # dark and back: fails now rather than mid-scan, and finds out whether
         # exposure can be set at all. A network stream never can.
         try:
-            controls_exposure = set_cam_dark(camera, dark_exposure)
+            controls_exposure = set_cam_dark(camera, dark_exposure, focus, gain)
             controls_exposure = controls_exposure and not is_network_stream(device)
             set_cam_default(camera)
         except Exception:
             let_go(camera)
             raise
 
-        loop = cls(camera, dark_exposure, threshold, frame_queue, dark)
+        loop = cls(camera, dark_exposure, threshold, frame_queue, dark, focus, gain)
         loop.controls_exposure = controls_exposure
         return loop
 
@@ -98,6 +100,8 @@ class CameraLoop(Thread):
         threshold: int,
         frame_queue: FrameQueue,
         dark: bool = False,
+        focus: int | None = 0,
+        gain: int = 0,
     ):
         super().__init__()
         self._camera = camera
@@ -105,6 +109,8 @@ class CameraLoop(Thread):
         self._threshold = threshold
         self._frame_queue = frame_queue
         self._dark = dark
+        self._focus = focus  # None: autofocus
+        self._gain = gain
         self.controls_exposure = True
 
         self._output_queues: list[Queue2D] = []
@@ -140,6 +146,13 @@ class CameraLoop(Thread):
 
     def set_exposure(self, exposure: int) -> None:
         self._settings.put(("exposure", exposure))
+
+    def set_focus(self, focus: int | None) -> None:
+        """The scanning picture's focus; None for autofocus."""
+        self._settings.put(("focus", focus))
+
+    def set_gain(self, gain: int) -> None:
+        self._settings.put(("gain", gain))
 
     def set_dark(self, on: bool) -> None:
         """Hold the camera at scanning exposure while idle, so the preview matches a scan."""
@@ -181,10 +194,18 @@ class CameraLoop(Thread):
                 self._dark_exposure = value
             elif setting == "dark":
                 self._dark = value
+            elif setting == "focus":
+                self._focus = value
+            elif setting == "gain":
+                self._gain = value
+
+    def dark_settings(self) -> tuple:
+        """(exposure, focus, gain): what set_cam_dark is given."""
+        return self._dark_exposure, self._focus, self._gain
 
     def wanted_exposure(self):
-        """The exposure to hold while idle; None for the camera's default."""
-        return self._dark_exposure if self._dark else None
+        """The dark settings to hold while idle; None for the camera's default."""
+        return self.dark_settings() if self._dark else None
 
     def run(self):
         display = self.make_display()
@@ -218,7 +239,7 @@ class CameraLoop(Thread):
                         if wanted is None:
                             set_cam_default(cam)
                         else:
-                            set_cam_dark(cam, wanted)
+                            set_cam_dark(cam, *wanted)
                         applied = wanted
 
                     if wanted is None:
@@ -248,7 +269,7 @@ class CameraLoop(Thread):
         movement_tolerance=MOVEMENT_TOLERANCE,
     ):
         """One sweep, start to finish, then how it ended."""
-        set_cam_dark(cam, self._dark_exposure)  # and eats the frames before it
+        set_cam_dark(cam, *self.dark_settings())  # and eats the frames before it
 
         leds: list = []
         moved_by = None  # how far the first LED found had moved, once checked

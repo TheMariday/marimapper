@@ -83,6 +83,11 @@ class CameraConfig:
     width: int = 640
     height: int = 480
     fourcc: str = AUTO
+    # the scanning picture: focus fixed (0 is far on most webcams) unless
+    # autofocus is on, and no gain, so only LEDs pass the threshold
+    autofocus: bool = False
+    focus: int = 0
+    gain: int = 0
 
     def capture(self) -> tuple:
         """(resolution, fourcc) to ask a webcam for: (None, None) for a stream."""
@@ -96,6 +101,10 @@ class CameraConfig:
         if self.source != WEBCAM:
             return ""
         return f"{int(self.width)}x{int(self.height)} {self.fourcc}"
+
+    def dark_focus(self) -> int | None:
+        """The focus a scan holds: None leaves it to autofocus."""
+        return None if self.autofocus else int(self.focus)
 
     def opens(self) -> int | str | None:
         """The webcam's index, the stream's address, or None: nothing to open."""
@@ -131,7 +140,7 @@ class Project:
     camera: CameraConfig = field(default_factory=CameraConfig)
     map_transform: Transform = field(default_factory=Transform)
     test_led: int = 0
-    led_fill: int = 3  # -1 is no limit
+    led_fill: int = 5  # as V3's; -1 is no limit
     camera_model: str = DEFAULT_CAMERA_MODEL
     check_movement: bool = True
     # how far the first LED may move during a scan, of the picture's width

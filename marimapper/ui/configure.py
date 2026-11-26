@@ -15,6 +15,10 @@ from marimapper.ui.state import MMState
 
 PREVIEW_SIZE = (480, 640, 3)
 
+# OpenCV can't ask a camera its ranges: these suit most UVC webcams
+FOCUS_RANGE = (0, 255)
+GAIN_RANGE = (0, 255)
+
 
 EXPOSURE_NOTE = (
     "Exposure is in whatever units your camera takes, so the right value "
@@ -55,8 +59,9 @@ class Configure:
         self._app = app
         self._shown = PerBrowser(limit=1)  # one browser at a time
         self._preview = None
-        # what Cancel puts back: (exposure, threshold, test LED)
+        # what Cancel puts back: the camera's settings, and the test LED
         self._before = None
+        self._focus = None  # the slider, greyed out while autofocus is on
 
     def start(self, client) -> bool:
         """Open it dark, with an LED blinking. True if it went up."""
@@ -67,7 +72,15 @@ class Configure:
         if not self.open(client, state):
             return False
 
-        self._before = (state.camera.exposure, state.camera.threshold, state.test_led)
+        camera = state.camera
+        self._before = (
+            camera.exposure,
+            camera.threshold,
+            camera.autofocus,
+            camera.focus,
+            camera.gain,
+            state.test_led,
+        )
 
         self._app.cameras.set_dark(True)
         self._app.led_backend.set_test_led(True)
@@ -95,10 +108,13 @@ class Configure:
         if not self.stop():
             return
 
-        exposure, threshold, test_led = self._before
-        # after closing, so the exposure does not take the camera dark again
-        self._app.cameras.set_exposure(exposure)
-        self._app.cameras.set_threshold(threshold)
+        exposure, threshold, autofocus, focus, gain, test_led = self._before
+        # after closing, so these do not take the camera dark again
+        cameras = self._app.cameras
+        cameras.set_exposure(exposure)
+        cameras.set_threshold(threshold)
+        cameras.set_focus(autofocus, focus)
+        cameras.set_gain(gain)
         self._app.state.test_led = test_led
 
     def set_led(self, led_id: int) -> None:
@@ -115,6 +131,25 @@ class Configure:
     def set_threshold(self, threshold: int) -> None:
         self._app.cameras.set_threshold(threshold)
 
+    def set_autofocus(self, on: bool) -> None:
+        self._app.cameras.set_focus(on, self._app.state.camera.focus)
+        if self._focus is not None:
+            self._focus.disabled = on
+        self.show_dark()
+
+    def set_focus(self, focus: int) -> None:
+        self._app.cameras.set_focus(self._app.state.camera.autofocus, focus)
+        self.show_dark()
+
+    def set_gain(self, gain: int) -> None:
+        self._app.cameras.set_gain(gain)
+        self.show_dark()
+
+    def show_dark(self) -> None:
+        """Seen at once while the dialogue is open."""
+        if self.is_open():
+            self._app.cameras.set_dark(True)
+
     def open(self, client, state: MMState) -> bool:
         """Build it in the browser that asked. True if it went up."""
         return self._shown.show(client, lambda client: self.build(client, state))
@@ -126,6 +161,7 @@ class Configure:
             self.add_led(client, state)
             self.add_exposure(client, state)
             self.add_threshold(client, state)
+            self.add_focus_and_gain(client, state)
 
             done = client.gui.add_button("Done", icon=viser.Icon.CHECK)
             done.on_click(lambda _: self._app.commands.later(self.done))
@@ -186,12 +222,61 @@ class Configure:
         def _(event):
             self._app.commands.later(self.set_threshold, int(event.target.value))
 
+    def add_focus_and_gain(self, client, state: MMState) -> None:
+        """Folded away: the defaults suit most webcams. Not for a stream."""
+        if not state.camera_controls_exposure:
+            self._focus = None
+            return
+
+        camera = state.camera
+        with client.gui.add_folder("Focus and gain", expand_by_default=False):
+            autofocus = client.gui.add_checkbox(
+                "Autofocus",
+                camera.autofocus,
+                hint="Off, focus stays where Focus puts it for the whole scan. "
+                "On, the camera may hunt between LEDs in the dark.",
+            )
+            focus = client.gui.add_slider(
+                "Focus",
+                *FOCUS_RANGE,
+                1,
+                int(camera.focus),
+                disabled=camera.autofocus,
+                hint="Where focus is held. 0 is far on most webcams; raise it "
+                "for LEDs close to the camera. Some cameras ignore it.",
+            )
+            gain = client.gui.add_slider(
+                "Gain",
+                *GAIN_RANGE,
+                1,
+                int(camera.gain),
+                hint="Brightens the picture, and its noise with it. Leave it at "
+                "0 unless the LEDs are too dim to pick out at any exposure.",
+            )
+        self._focus = focus
+
+        @autofocus.on_update
+        @from_a_person
+        def _(event):
+            self._app.commands.later(self.set_autofocus, bool(event.target.value))
+
+        @focus.on_update
+        @from_a_person
+        def _(event):
+            self._app.commands.later(self.set_focus, int(event.target.value))
+
+        @gain.on_update
+        @from_a_person
+        def _(event):
+            self._app.commands.later(self.set_gain, int(event.target.value))
+
     def belongs_to(self, client) -> bool:
         return self._shown.shown_in(client)
 
     def close(self) -> None:
         self._shown.close_all()
         self._preview = None
+        self._focus = None
 
     def is_open(self) -> bool:
         return self._shown.any()

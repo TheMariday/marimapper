@@ -402,19 +402,29 @@ def test_the_same_size_in_another_format_is_not_warned_about(gui):
 
     panel, _ = build(gui, state)
 
-    assert panel._warning.content == camera_panel.SAME_CAMERA_WARNING
+    assert panel._warning.content == camera_panel.SAME_SIZE_WARNING.format(
+        taken="640x480"
+    )
 
 
 @pytest.mark.parametrize(
     "sizes, device",
     [
         (("640x480 Auto",), 0),  # the same
-        (("",), 0),  # taken before sizes were kept: unknown
         (("640x480 Auto",), "rtsp://camera.local/stream"),  # a stream has none
     ],
 )
-def test_otherwise_it_only_says_to_keep_the_camera(gui, sizes, device):
+def test_otherwise_it_says_which_size_to_keep(gui, sizes, device):
     panel, _ = build(gui, a_project(device=device, scans=taken(*sizes)))
+
+    said = panel._warning.content
+    assert said == camera_panel.SAME_SIZE_WARNING.format(taken="640x480")
+    assert "640x480" in said
+
+
+def test_scans_of_unknown_size_only_say_to_keep_the_camera(gui):
+    """Taken before sizes were kept, or imported: there's no size to name."""
+    panel, _ = build(gui, a_project(device=0, scans=taken("")))
 
     assert panel._warning.content == camera_panel.SAME_CAMERA_WARNING
 

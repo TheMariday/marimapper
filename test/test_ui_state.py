@@ -61,7 +61,7 @@ def test_detections_are_saved_as_one_line_per_scan():
     written = json.dumps(state.to_json(), indent=4)
 
     assert isinstance(state.to_json()["scans"][0]["detections"], str)
-    assert len(written.splitlines()) < 50
+    assert len(written.splitlines()) < 60  # not 100 more for the detections
 
 
 def test_a_detection_saved_with_more_precision_than_it_needs_still_loads():

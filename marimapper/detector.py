@@ -103,18 +103,40 @@ def set_cam_default(cam: Camera) -> None:
     cam.eat()
 
 
-def set_cam_dark(cam: Camera, exposure: int) -> bool:
+# CAP_PROP_AUTO_EXPOSURE's "manual": DirectShow (Windows) takes 0. V4L2
+# (Linux) takes 1, its V4L2_EXPOSURE_MANUAL, where 0 is refused and leaves the
+# camera on auto; OpenCV before 4.2 wanted 0.25 there instead.
+MANUAL_EXPOSURE = (0,)
+V4L2_MANUAL_EXPOSURE = (1, 0.25)
+
+
+def manual_exposure_modes(cam) -> tuple:
+    """What to try, in turn, to turn auto exposure off on this camera."""
+    try:
+        backend = cam.device.getBackendName()
+    except Exception:  # not a cv2 capture: a fake, or a file
+        return MANUAL_EXPOSURE
+    return V4L2_MANUAL_EXPOSURE if backend == "V4L2" else MANUAL_EXPOSURE
+
+
+def set_cam_dark(cam: Camera, exposure: int, focus: int = 0, gain: int = 0) -> bool:
+    """Scanning's picture. focus None leaves autofocus on."""
     logger.info("setting cam to dark mode")
-    cam.set_autofocus(0, 0)
-    cam.set_exposure_mode(0)
-    cam.set_gain(0)
-    if not cam.set_exposure(exposure):
+    if focus is None:
+        cam.set_autofocus(1, None)
+    else:
+        cam.set_autofocus(0, focus)
+    for mode in manual_exposure_modes(cam):
+        if cam.set_exposure_mode(mode) is not False:
+            break
+    cam.set_gain(gain)
+    exposure_success = cam.set_exposure(exposure)
+    if not exposure_success:
         logger.warning(
             f"failed to set exposure to {exposure}, your camera might not support exposure control, "
             f"try darkening the scene and adjusting the threshold in Configure"
         )
 
-    exposure_success = cam.set_exposure(exposure)
     cam.eat()
 
     return exposure_success

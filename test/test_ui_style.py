@@ -62,3 +62,10 @@ def test_a_colored_number_is_bold_and_coloured():
     assert colored_number(7, "#123456") == (
         '<span style="color: #123456"><strong>7</strong></span>'
     )
+
+
+def test_the_logo_is_shipped_and_sent_inline():
+    from marimapper.ui.ui_style import LOGO_FILE, logo_url
+
+    assert LOGO_FILE.is_file()
+    assert logo_url().startswith("data:image/png;base64,")

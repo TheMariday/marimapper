@@ -182,7 +182,8 @@ class Camera:
         if not self.device.set(cv2.CAP_PROP_AUTOFOCUS, mode):
             logger.info(f"Failed to set autofocus to {mode}")
 
-        if not self.device.set(cv2.CAP_PROP_FOCUS, focus):
+        # None leaves focus to the camera, for autofocus
+        if focus is not None and not self.device.set(cv2.CAP_PROP_FOCUS, focus):
             logger.info(f"Failed to set focus to {focus}")
 
     def set_exposure_mode(self, mode):
@@ -191,6 +192,8 @@ class Camera:
 
         if not self.device.set(cv2.CAP_PROP_AUTO_EXPOSURE, mode):
             logger.info(f"Failed to put camera into manual exposure mode {mode}")
+            return False
+        return True
 
     def set_gain(self, gain):
 

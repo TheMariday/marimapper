@@ -193,10 +193,10 @@ def test_what_comes_out_asks_for_what_went_in():
 
 def test_a_range_past_the_highest_led_there_is_is_refused():
     """A range is held as every id in it, so a mistyped zero is gigabytes."""
-    with pytest.raises(BadRange, match="highest"):
+    with pytest.raises(BadRange, match="the most Marimapper will scan"):
         parse(f"0-{MAX_LED_ID + 1}")
 
-    with pytest.raises(BadRange, match="highest"):
+    with pytest.raises(BadRange, match="the most Marimapper will scan"):
         parse(str(MAX_LED_ID + 1))
 
 
@@ -249,3 +249,15 @@ def test_bounds_do_not_build_the_range():
     assert bounds(f"0-{MAX_LED_ID}") == (0, MAX_LED_ID)
 
     assert time.time() - started < 0.05, "it built the range to measure it"
+
+
+def test_a_range_past_the_backend_s_last_led_selects_nothing():
+    """No strip is drawn for LEDs the backend doesn't have."""
+    assert selection("0-9999", available=9600) == []
+    assert selection("0-9", available=10) == list(range(10))
+    assert selection("0-9999") == list(range(10000)), "nothing connected"
+
+
+def test_the_ceiling_says_it_is_marimapper_s_not_the_hardware_s():
+    said = problem("0-2000000")
+    assert "1,000,000" in said and "Marimapper" in said

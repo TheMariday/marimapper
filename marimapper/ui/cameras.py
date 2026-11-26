@@ -42,6 +42,8 @@ class Cameras:
             dark=dark,
             resolution=resolution,
             fourcc=fourcc,
+            focus=camera.dark_focus(),
+            gain=int(camera.gain),
         )
 
     def wanted(self):
@@ -167,6 +169,16 @@ class Cameras:
         """Saved, and handed to the open camera without reopening it."""
         self.change(threshold=threshold)
         self._pipeline.set_threshold(threshold)
+
+    def set_focus(self, autofocus: bool, focus: int) -> None:
+        """Saved, and handed to the open camera without reopening it."""
+        self.change(autofocus=autofocus, focus=focus)
+        self._pipeline.set_focus(self._state.camera.dark_focus())
+
+    def set_gain(self, gain: int) -> None:
+        """Saved, and handed to the open camera without reopening it."""
+        self.change(gain=gain)
+        self._pipeline.set_gain(gain)
 
     def set_dark(self, on: bool) -> None:
         self._state.camera_dark = on

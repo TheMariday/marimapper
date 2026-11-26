@@ -606,3 +606,21 @@ def test_a_stop_pressed_before_the_first_led_lights_nothing():
 
     assert not [step for step in backend.asked if step != "dark"], "an LED was lit"
     assert said.said == [(Control.DELETE, 7)]
+
+
+def test_focus_and_gain_change_what_the_dark_picture_is_held_at():
+    loop = CameraLoop(
+        FakeCamera(), dark_exposure=-8, threshold=128, frame_queue=FrameQueue()
+    )
+    assert loop.dark_settings() == (-8, 0, 0), "as before: focus far, no gain"
+
+    loop.set_focus(40)
+    loop.set_gain(12)
+    loop.read_settings()
+    assert loop.dark_settings() == (-8, 40, 12)
+    assert loop.wanted_exposure() is None, "not dark: the camera's own settings"
+
+    loop.set_focus(None)
+    loop.set_dark(True)
+    loop.read_settings()
+    assert loop.wanted_exposure() == (-8, None, 12)

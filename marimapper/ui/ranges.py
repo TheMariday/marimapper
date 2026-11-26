@@ -62,7 +62,9 @@ def _parse_led(value: str, part: str) -> int:
 
     # a range is held id by id, so a stray zero would be gigabytes
     if led > MAX_LED_ID:
-        raise BadRange(f"'{part}' goes past LED {MAX_LED_ID}, the highest there is")
+        raise BadRange(
+            f"'{part}' goes past LED {MAX_LED_ID:,}, the most Marimapper will scan"
+        )
 
     return led
 
@@ -105,12 +107,12 @@ def describe(text: str, available: int = None) -> str:
     return f"_{len(leds)} LEDs, {leds[0]} to {leds[-1]}_"
 
 
-def selection(text: str) -> list:
-    """The LEDs this text asks for, or none while it is half typed."""
-    try:
-        return parse(text)
-    except BadRange:
+def selection(text: str, available: int = None) -> list:
+    """The LEDs this text asks for, or none while it is half typed or reaches
+    past the backend's last LED."""
+    if problem(text, available):
         return []
+    return parse(text)
 
 
 def bounds(text: str):

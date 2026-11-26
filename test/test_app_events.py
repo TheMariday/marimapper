@@ -537,6 +537,12 @@ class Hardware:
     def set_exposure(self, value):
         self.exposure = value
 
+    def set_focus(self, value):
+        self.focus = value
+
+    def set_gain(self, value):
+        self.gain = value
+
     # enough of a pipeline for a tick to pass through
     def poll(self):
         return []
@@ -617,6 +623,44 @@ def test_cancel_puts_back_what_it_was_opened_with(app):
     assert (hardware.exposure, hardware.threshold) == (-10, 128)
     assert hardware.dark[-1] is False, "putting the exposure back took it dark"
     assert hardware.lit[-1] == (9, False), "the LED was left blinking"
+
+
+def test_focus_and_gain_are_kept_and_reach_the_camera(app):
+    hardware = configurable(app)
+    app.configure.start(a_browser())
+
+    app.configure.set_focus(40)
+    app.configure.set_gain(12)
+    assert (app.state.camera.focus, app.state.camera.gain) == (40, 12)
+    assert (hardware.focus, hardware.gain) == (40, 12)
+    assert hardware.dark[-1] is True, "still showing what a scan sees"
+
+    app.configure.set_autofocus(True)
+    assert app.state.camera.autofocus is True
+    assert hardware.focus is None, "None hands focus to the camera"
+
+
+def test_cancel_puts_focus_and_gain_back_too(app):
+    hardware = configurable(app)
+    app.configure.start(a_browser())
+    app.configure.set_autofocus(True)
+    app.configure.set_focus(40)
+    app.configure.set_gain(12)
+
+    app.configure.cancel()
+
+    camera = app.state.camera
+    assert (camera.autofocus, camera.focus, camera.gain) == (False, 0, 0)
+    assert (hardware.focus, hardware.gain) == (0, 0)
+
+
+def test_a_camera_opens_with_the_project_s_focus_and_gain(app):
+    app.cameras.change(autofocus=False, focus=40, gain=12)
+    spec = app.cameras.spec(app.state.camera)
+    assert (spec.focus, spec.gain) == (40, 12)
+
+    app.cameras.change(autofocus=True)
+    assert app.cameras.spec(app.state.camera).focus is None
 
 
 def test_cancel_does_not_say_anyone_looked(app):
@@ -1158,14 +1202,14 @@ def test_a_project_that_cannot_be_read_reaches_the_user(app):
 
 def test_a_broken_project_leaves_the_open_one_alone(app):
     app.projects.started("working")
-    app.state.led_fill = 5
+    app.state.led_fill = 6
     project.save("broken", {"name": "broken", "scans": 7})
 
     with pytest.raises(PipelineError):
         app.projects.opened("broken")
 
     assert app.state.name == "working"
-    assert app.state.led_fill == 5
+    assert app.state.led_fill == 6
 
 
 # ------------------------------------------------ where somebody put the map
