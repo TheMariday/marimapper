@@ -1,5 +1,7 @@
 from dataclasses import replace
 
+import pytest
+
 from marimapper.ui.scan_list import ScanList, describe
 from marimapper.ui.state import Detection, MMState, Scan
 
@@ -278,6 +280,25 @@ def test_the_checkbox_is_just_the_switch():
     (box,) = [w for w in made if w.kind == "checkbox"]
     assert box.label == "Enable"
     assert box.value is True
+
+
+@pytest.mark.parametrize(
+    "enabled, reconstructed, left_out, said",
+    [
+        (True, {0}, set(), "_Reconstructed_"),
+        (True, set(), {0}, "**Unreconstructible**"),
+        (True, set(), set(), "_Not reconstructed yet_"),
+        (False, {0}, set(), "_Disabled_"),
+    ],
+)
+def test_a_row_says_whether_its_camera_is_in_the_map(
+    enabled, reconstructed, left_out, said
+):
+    from marimapper.ui.scan_list import status
+
+    scan = replace(a_scan(0, found=3), enabled=enabled)
+
+    assert status(scan, reconstructed, left_out) == said
 
 
 def test_a_row_still_has_its_strip_and_its_delete():

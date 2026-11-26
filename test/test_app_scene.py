@@ -43,6 +43,13 @@ def placed(view_id: int) -> LED3D:
     return led
 
 
+def test_a_browser_starts_on_the_whole_grid(app):
+    from marimapper.scene import START_LOOK_AT, START_POSITION
+
+    assert tuple(app.server.initial_camera.position) == START_POSITION
+    assert tuple(app.server.initial_camera.look_at) == START_LOOK_AT
+
+
 def test_nothing_scanned_shows_nothing(app):
     assert app.scene_feed.unplaced_views() == []
 
@@ -168,20 +175,49 @@ def test_a_scan_in_flight_shows_its_dots_once_a_live_map_places_it(app):
     assert seen[0].label == "06 Nov 14:03:22"
 
 
-def test_the_scans_tab_says_which_camera_was_not_placed(app):
-    from marimapper.ui.scan_list import NOT_PLACED
+def statuses(app) -> dict:
+    return {view_id: line.content for view_id, line in app.scan_list._statuses.items()}
+
+
+def test_each_scan_says_whether_it_was_reconstructed(app):
+    from marimapper.ui.scan_list import RECONSTRUCTED, UNRECONSTRUCTIBLE
 
     app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
     app.mapping.leds_3d = [placed(0)]
 
     app.render()
 
-    notes = [
-        handle
-        for handle in app.scan_list._handles
-        if getattr(handle, "content", None) == NOT_PLACED
-    ]
-    assert len(notes) == 1
+    assert statuses(app) == {0: RECONSTRUCTED, 1: UNRECONSTRUCTIBLE}
+
+
+def test_a_status_changes_in_place_without_moving_the_list(app):
+    """A note appearing under a row pushed every row below it down."""
+    from marimapper.ui.scan_list import NOT_YET, RECONSTRUCTED
+
+    app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
+    app.render()
+    assert statuses(app) == {0: NOT_YET, 1: NOT_YET}
+    built = list(app.scan_list._handles)
+
+    app.mapping.leds_3d = [placed(0), placed(1)]
+    app.render()
+
+    assert statuses(app) == {0: RECONSTRUCTED, 1: RECONSTRUCTED}
+    assert app.scan_list._handles == built, "the list was rebuilt"
+
+
+def test_statuses_hold_while_the_next_map_is_built(app):
+    from marimapper.ui.scan_list import RECONSTRUCTED
+
+    app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
+    app.mapping.leds_3d = [placed(0), placed(1)]
+    app.render()
+
+    app.state.reconstructing = True
+    app.mapping.leds_3d = [placed(0)]  # a live map, mid-rebuild
+    app.render()
+
+    assert statuses(app) == {0: RECONSTRUCTED, 1: RECONSTRUCTED}
 
 
 def sent(app) -> list:

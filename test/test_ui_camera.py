@@ -396,8 +396,20 @@ def test_no_picture_in_time_gives_up_says_so_and_closes_it():
     settle(context)
 
     assert (state.camera_connected, state.camera_opening) == (False, False)
-    assert "didn't send a picture within 15 seconds" in recorder.notices[0][0]
+    assert "didn't send a picture within 30 seconds" in recorder.notices[0][0]
     assert pipeline.live_device() is None
+
+
+def test_a_slow_camera_is_given_half_a_minute():
+    """15 seconds gave up on cameras that were only slow to start."""
+    cameras, state, _pipeline, recorder, context = build(device=0)
+    cameras.connect()
+    settle(context)
+
+    cameras.check_opening(time.time() + 20)
+
+    assert state.camera_opening is True
+    assert recorder.notices == []
 
 
 def test_an_open_that_returns_after_giving_up_is_closed_again():

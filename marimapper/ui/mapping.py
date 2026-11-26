@@ -33,6 +33,8 @@ class Mapping:
         self._placed: set = set()
         # kept since the last map was looked at: is each one's camera in it?
         self._unchecked: set = set()
+        # what the last judged map placed and left out, held between
+        self._reconstructed: frozenset = frozenset()
         self._left_out: frozenset = frozenset()
 
     @property
@@ -133,25 +135,37 @@ class Mapping:
             "and the others usually helps."
         )
 
-    def left_out(self) -> frozenset:
-        """Enabled scans whose camera the map couldn't place.
+    def judge(self) -> None:
+        """Which cameras the map placed and left out.
 
         Judged only from a finished map, with none still coming and no scan
         running, and held in between: live rebuilds place and lose a camera,
-        and it would flicker red.
+        and it would flicker between the two.
         """
         state = self._state
-        if not state.reconstructing and not state.mid_scan():
-            # before any map, nothing has been left out yet
-            unplaced = scans.unplaced(state, self.placed_view_ids())
-            self._left_out = frozenset(unplaced if self.leds_3d else ())
+        if state.reconstructing or state.mid_scan():
+            return
+        placed = self.placed_view_ids()
+        self._reconstructed = frozenset(placed)
+        # before any map, nothing has been left out yet
+        unplaced = scans.unplaced(state, placed)
+        self._left_out = frozenset(unplaced if self.leds_3d else ())
 
-        enabled = {scan.view_id for scan in state.active_scans()}
+    def reconstructed(self) -> frozenset:
+        """Scans whose camera the map placed."""
+        self.judge()
+        return self._reconstructed
+
+    def left_out(self) -> frozenset:
+        """Enabled scans whose camera the map couldn't place."""
+        self.judge()
+        enabled = {scan.view_id for scan in self._state.active_scans()}
         return self._left_out & enabled
 
     def forget_project(self) -> None:
         """Another project: its scans share view ids with the last one's."""
         self._unchecked = set()
+        self._reconstructed = frozenset()
         self._left_out = frozenset()
         self.clear_map()
 

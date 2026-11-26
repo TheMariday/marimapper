@@ -560,6 +560,19 @@ def test_movement_checking_is_a_project_setting(wired, sidebar):
     assert sidebar.check_movement_checkbox.value is False
 
 
+def test_movement_checking_is_fixed_while_a_scan_runs(wired, sidebar):
+    """The scan read it as it started; a change now would do nothing."""
+    controls, state, _commands = wired
+
+    state.scanning = True
+    sidebar.render(state, configuring=False)
+    assert sidebar.check_movement_checkbox.disabled is True
+
+    state.scanning = False
+    sidebar.render(state, configuring=False)
+    assert sidebar.check_movement_checkbox.disabled is False
+
+
 def test_turning_movement_checking_off_writes_it_to_the_state(wired, sidebar):
     controls, state, _commands = wired
 

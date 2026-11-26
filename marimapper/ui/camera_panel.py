@@ -212,8 +212,9 @@ class CameraPanel:
             self.add_device(state)
             self.add_address()
             self.add_advanced(state)
-            self.add_connect()
             self.add_view()
+            # last, as the backend's is: below everything it opens with
+            self.add_connect()
 
     def _add(self, handle):
         self._handles.append(handle)

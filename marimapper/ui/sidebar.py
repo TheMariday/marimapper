@@ -312,6 +312,8 @@ class MarimapperSidebar:
         )
         set_value(self.camera_model_dropdown, model_label(state.camera_model))
         set_value(self.check_movement_checkbox, state.check_movement)
+        # read once, as a scan starts: changing it mid-scan would do nothing
+        self.check_movement_checkbox.disabled = state.scanning
 
         self.scan_speed.visible = state.scanning
         if capture is not None:

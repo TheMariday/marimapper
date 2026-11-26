@@ -46,6 +46,11 @@ GRID_PLANE = "xz"
 # the row of unplaced cameras stands on the grid's edge, out of the map's way
 ROW_DISTANCE = GRID_SIZE / 2
 
+# where a browser's view starts: above and behind the parked row, the whole
+# grid in sight at viser's 75 degree field of view
+START_POSITION = (0.0, 26.0, 44.0)
+START_LOOK_AT = (0.0, 0.0, 0.0)
+
 
 @dataclass
 class UnplacedView:

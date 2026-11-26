@@ -11,7 +11,7 @@ import numpy as np
 import viser
 
 from marimapper.backends import backend_utils
-from marimapper.scene import SceneRenderer
+from marimapper.scene import START_LOOK_AT, START_POSITION, SceneRenderer
 from marimapper.ui import exports
 from marimapper.ui import project
 from marimapper.ui import transform
@@ -91,6 +91,9 @@ class MarimapperUI:
         )
         self.configure = Configure(self)
         self.scene = SceneRenderer(self.server.scene)
+        # for browsers yet to arrive: one already open keeps its own view
+        self.server.initial_camera.position = START_POSITION
+        self.server.initial_camera.look_at = START_LOOK_AT
         self.scene.on_transform(
             lambda handle: self.commands.later(
                 self.mapping.map_moved,
@@ -201,7 +204,9 @@ class MarimapperUI:
 
         self.sidebar.render(self.state, self.configure.is_open(), self.capture)
         self.scene.set_transform(self.state.map_transform)
-        self.scan_list.render(self.state, self.mapping.left_out())
+        self.scan_list.render(
+            self.state, self.mapping.reconstructed(), self.mapping.left_out()
+        )
         self.camera_panel.render(self.state)
 
     def hardware_lost(self):

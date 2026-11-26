@@ -236,6 +236,30 @@ def test_a_scan_turned_off_takes_its_camera_with_it():
     assert not [path for path in made if "/views/" in path]
 
 
+def test_the_starting_view_takes_in_the_whole_grid():
+    """At viser's 75 degree field of view, in a window as narrow as it is tall."""
+    from marimapper.scene import GRID_SIZE, START_LOOK_AT, START_POSITION
+
+    position = np.array(START_POSITION)
+    forward = np.array(START_LOOK_AT) - position
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, [0.0, 1.0, 0.0])
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    reach = np.tan(np.deg2rad(75) / 2)
+
+    edge = GRID_SIZE / 2
+    for x in (-edge, edge):
+        for z in (-edge, edge):
+            seen = np.array([x, 0.0, z]) - position
+            depth = seen @ forward
+            assert depth > 0, "behind the view"
+            assert abs(seen @ right) / depth < reach, f"corner {x, z} off the side"
+            assert (
+                abs(seen @ up) / depth < reach
+            ), f"corner {x, z} off the top or bottom"
+
+
 def test_the_floor_is_laid_in_the_plane_the_scene_stands_on():
     from marimapper.scene import GRID_PLANE
 

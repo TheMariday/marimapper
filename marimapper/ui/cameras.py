@@ -13,7 +13,7 @@ from marimapper.ui.pipeline_events import CameraLost, CameraSpec, PipelineError
 from marimapper.ui.state import NO_CAMERA, CameraConfig
 
 # from Connect to the first picture; a webcam's open can block with no end
-OPEN_TIMEOUT_SECONDS = 15.0
+OPEN_TIMEOUT_SECONDS = 30.0
 
 
 class Cameras:

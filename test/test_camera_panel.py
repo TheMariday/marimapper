@@ -71,6 +71,14 @@ def build(gui, state):
     return panel, commands
 
 
+def test_connect_sits_at_the_bottom_of_the_camera_folder(gui):
+    """Under the preview, as the backend's sits under its settings."""
+    panel, _ = build(gui, a_project(device=0))
+
+    others = [h for h in panel._handles if h is not panel._connect]
+    assert all(h.order < panel._connect.order for h in others)
+
+
 def choose(panel, handle, value):
     """What a browser does: set the widget and fire its update."""
     handle.value = value
