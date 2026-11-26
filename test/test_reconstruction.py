@@ -373,3 +373,42 @@ def test_the_same_scans_give_the_same_map_every_time():
 
     assert first.keys() == second.keys()
     assert all(np.array_equal(first[i], second[i]) for i in first)
+
+
+# ------------------------------------- the map holds still as scans are added
+
+
+def highbeam_scans(count: int) -> list:
+    """The example's first `count` scans, rebuilt as the app does."""
+    from marimapper.processes.sfm_process import reconstruct
+
+    leds = [led for led in get_all_2d_led_maps(HIGHBEAM) if led.view_id < count]
+    return reconstruct(leds, interpolation_max_fill=0)
+
+
+def test_adding_a_scan_does_not_turn_the_map():
+    """colmap orients a map by the scan it starts from. A seventh scan made it
+    start from another, and the whole map turned 137 degrees, taking any turn
+    set with the handle wrong with it."""
+    before, after = highbeam_scans(6), highbeam_scans(7)
+    six = {led.led_id: led.point.position for led in before}
+    seven = {led.led_id: led.point.position for led in after}
+    shared = sorted(set(six) & set(seven))
+
+    rotation, _error = best_fit(
+        np.array([six[i] for i in shared]), np.array([seven[i] for i in shared])
+    )
+    turned = np.degrees(np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1)))
+
+    assert turned < 2, f"the map turned {turned:.0f} degrees"
+
+
+def test_the_first_scan_s_camera_always_faces_the_same_way():
+    """It stands where colmap puts the camera it starts from, whichever it was."""
+    from marimapper.led import get_all_views
+    from marimapper.model import UPRIGHT
+
+    first = min(get_all_views(highbeam_scans(7)), key=lambda view: view.view_id)
+
+    assert first.view_id == 0
+    assert np.allclose(np.abs(first.rotation), np.abs(UPRIGHT.wxyz), atol=1e-9)

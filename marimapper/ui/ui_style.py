@@ -53,9 +53,15 @@ GAP_FILLED_TEXT = hex_color(as_bright_as(Colors.AQUA))
 MERGED_TEXT = hex_color(as_bright_as(Colors.MAGENTA))
 
 
+def colored(text, color: str, tag: str = "strong") -> str:
+    """Text in a colour, bold or (tag "em") italic, for markdown: viser passes
+    the HTML through."""
+    return f'<span style="color: {color}"><{tag}>{text}</{tag}></span>'
+
+
 def colored_number(number: int, color: str) -> str:
-    """A bold number in a colour, for markdown: viser passes the HTML through."""
-    return f'<span style="color: {color}"><strong>{number}</strong></span>'
+    """A bold number in a colour."""
+    return colored(number, color)
 
 
 # a connect button says what pressing it will do; no colour while busy

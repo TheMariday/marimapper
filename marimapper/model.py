@@ -29,8 +29,25 @@ def view_for(image: pycolmap.Image) -> View:
     )
 
 
+def face_as_first_scan(reconstruction: pycolmap.Reconstruction) -> None:
+    """Turn the map as the lowest-numbered placed scan's camera saw it.
+
+    colmap orients a map as the first camera of the pair it starts from, and
+    adding a scan can change that pair: on the example, the whole map turned
+    137 degrees from one rebuild to the next. Turned so the same scan's camera
+    faces the same way every time, the map holds still as scans are added,
+    and a turn set with the handle stays right.
+    """
+    placed = reconstruction.reg_image_ids()
+    if not placed:
+        return
+    pose = reconstruction.images[min(placed)].cam_from_world
+    reconstruction.transform(pycolmap.Sim3d(1.0, pose.rotation, pose.translation))
+
+
 def binary_to_led_map_3d(path: Path) -> list[LED3D]:
     reconstruction = pycolmap.Reconstruction(str(Path(path, "0")))
+    face_as_first_scan(reconstruction)
     views = {
         image.image_id: view_for(image) for image in reconstruction.images.values()
     }

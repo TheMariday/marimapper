@@ -13,16 +13,19 @@ from dataclasses import dataclass, field
 
 import viser
 
+from marimapper.scene import DISABLED_COLOR, PLACED_COLOR, UNPLACEABLE_COLOR
 from marimapper.ui import ranges, scans
 from marimapper.ui.commands import CommandQueue, from_a_person
 from marimapper.ui.custom_ui_elements import get_confirmation, progress_image, stretched
 from marimapper.ui.sidebar import set_value
 from marimapper.ui.state import MMState, Scan
+from marimapper.ui.ui_style import colored, hex_color
 
-RECONSTRUCTED = "_Reconstructed_"
-UNRECONSTRUCTIBLE = "**Unreconstructible**"
+# each in its camera's colour in the 3D view
+RECONSTRUCTED = colored("Reconstructed", hex_color(PLACED_COLOR), "em")
+UNRECONSTRUCTIBLE = colored("Unreconstructible", hex_color(UNPLACEABLE_COLOR))
+DISABLED = colored("Disabled", hex_color(DISABLED_COLOR), "em")
 NOT_YET = "_Not reconstructed yet_"
-DISABLED = "_Disabled_"
 NO_SCANS = "_No scans yet_"
 
 

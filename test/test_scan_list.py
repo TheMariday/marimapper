@@ -238,10 +238,10 @@ def test_the_checkbox_is_just_the_switch():
 @pytest.mark.parametrize(
     "enabled, reconstructed, left_out, said",
     [
-        (True, {0}, set(), "_Reconstructed_"),
-        (True, set(), {0}, "**Unreconstructible**"),
-        (True, set(), set(), "_Not reconstructed yet_"),
-        (False, {0}, set(), "_Disabled_"),
+        (True, {0}, set(), "Reconstructed"),
+        (True, set(), {0}, "Unreconstructible"),
+        (True, set(), set(), "Not reconstructed yet"),
+        (False, {0}, set(), "Disabled"),
     ],
 )
 def test_a_row_says_whether_its_camera_is_in_the_map(
@@ -251,7 +251,30 @@ def test_a_row_says_whether_its_camera_is_in_the_map(
 
     scan = replace(a_scan(0, found=3), enabled=enabled)
 
-    assert status(scan, reconstructed, left_out) == said
+    assert said in status(scan, reconstructed, left_out)
+
+
+@pytest.mark.parametrize(
+    "enabled, reconstructed, left_out, camera",
+    [
+        (True, {0}, set(), "PLACED_COLOR"),
+        (True, set(), {0}, "UNPLACEABLE_COLOR"),
+        (False, {0}, set(), "DISABLED_COLOR"),
+    ],
+)
+def test_a_row_s_status_is_in_its_camera_s_colour(
+    enabled, reconstructed, left_out, camera
+):
+    """So a red camera in the 3D view is the row that says Unreconstructible."""
+    from marimapper import scene
+    from marimapper.ui.scan_list import status
+    from marimapper.ui.ui_style import hex_color
+
+    scan = replace(a_scan(0, found=3), enabled=enabled)
+
+    said = status(scan, reconstructed, left_out)
+
+    assert f"color: {hex_color(getattr(scene, camera))}" in said
 
 
 def test_a_row_still_has_its_strip_and_its_delete():
