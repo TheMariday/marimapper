@@ -202,8 +202,9 @@ class MarimapperUI:
                 "and let the loop draw it; see MMState.__setattr__."
             )
 
-        self.sidebar.render(self.state, self.configure.is_open(), self.capture)
-        self.sidebar.status_strip.render(self.state, self.mapping.leds_3d, self.capture)
+        self.sidebar.render(
+            self.state, self.configure.is_open(), self.capture, self.mapping.leds_3d
+        )
         self.scene.set_transform(self.state.map_transform)
         self.scan_list.render(
             self.state, self.mapping.reconstructed(), self.mapping.left_out()

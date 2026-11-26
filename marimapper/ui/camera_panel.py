@@ -15,7 +15,7 @@ from marimapper.camera import parse_device, shrunk
 
 from marimapper.ui.commands import CommandQueue, from_a_person
 from marimapper.ui.settings import Setting, kind_of, widget_for
-from marimapper.ui.sidebar import set_value
+from marimapper.ui.custom_ui_elements import set_value
 from marimapper.ui.state import (
     FOURCCS,
     NO_CAMERA,

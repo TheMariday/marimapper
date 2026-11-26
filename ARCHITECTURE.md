@@ -164,7 +164,9 @@ is where the waiting is, and the root is the maths and the hardware.
 | `pipeline_events.py` | 88 | What crosses that seam: `CameraSpec`, `PipelineError`, and every event `poll()` returns (`Event`). Imported from here, never through `pipeline.py`. |
 | `reconstructor.py` | 107 | The solver process, one request in flight and the newest waiting. |
 | `state.py` | 286 | `MMState` = `Project` (saved: the project file) + `Session` (what the app is doing now, never saved). Also `why_not_scan` / `why_not_configure` / `why_not_upload`: when an action is allowed. |
-| `sidebar.py` | 347 | Builds the three tabs and writes the state back out to them. |
+| `sidebar.py` | 207 | Builds the tabs and writes the state back out to them: `render()` draws its panels too, so there is one drawing path. |
+| `scan_control.py` | 120 | The Scan Control folder: Start/Stop, the LEDs box, the scan strip and speed, movement tolerance. |
+| `reconstruction_panel.py` | 154 | The Reconstruction tab: auto and delay, statistics and the status strip, post-processing, lens distortion, orientation. |
 | `dialogs.py` | 180 | The splash and the naming dialogue, built per client. |
 | `custom_ui_elements.py` | 200 | Progress strips, confirmations, notifications. |
 | `ranges.py` | 132 | `0-600,45` ↔ a list of LED ids, with a ceiling on how far it reaches. |
@@ -273,7 +275,7 @@ because this has been got wrong before.
 And on the loop, **only `render()` writes to the sidebar.** A verb changes
 the state, or the scan in flight, and the next render draws it. The scan in
 flight is not the state, so it is handed to `MarimapperSidebar.render`
-alongside it: the progress strip and the speed line are drawn from the
+alongside it, which passes it on to `ScanControl` and the reconstruction strip: the progress strip and the speed line are drawn from the
 `Capture` while there is one, and from `state.last_sweep` -- what it found,
 left behind when it ends -- once there isn't. Changing the capture is not an
 assignment to the state, so whatever does it calls `state.ask_for_redraw()`.

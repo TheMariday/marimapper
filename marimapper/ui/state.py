@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field, fields, asdict, replace
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL
-from marimapper.processes.camera_loop import MOVEMENT_TOLERANCE
+from marimapper.ui import movement
 
 from marimapper.ui import ranges
 from marimapper.ui.transform import Transform
@@ -135,7 +135,7 @@ class Project:
     camera_model: str = DEFAULT_CAMERA_MODEL
     check_movement: bool = True
     # how far the first LED may move during a scan, of the picture's width
-    movement_tolerance: float = MOVEMENT_TOLERANCE
+    movement_tolerance: float = movement.NORMAL
     auto_reconstruct: bool = True
     reconstruct_delay: float = 1.0  # seconds between live reconstructions
     interpolation_max_error: float = 0.2  # of the LED spacing; -1 is no limit

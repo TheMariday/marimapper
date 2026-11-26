@@ -36,6 +36,12 @@ GREEN_BUTTON = GREEN
 RED_BUTTON = RED
 BLUE_BUTTON = (40, 100, 190)
 
+# cameras, in the 3D view and on their rows in the Scans tab
+CAMERA_PLACED = WHITE
+CAMERA_UNPLACEABLE = RED  # overlaps the others enough, still not placed
+CAMERA_POOR_OVERLAP = YELLOW  # too little overlap to be placed
+CAMERA_DISABLED = GREY  # turned off in the Scans tab
+
 # LEDs another camera must also have seen before this one counts as overlapping
 GOOD_OVERLAP = 10
 

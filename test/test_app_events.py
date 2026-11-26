@@ -803,8 +803,8 @@ def gates(app):
     app.sidebar.render(app.state, app.configure.is_open())
     return (
         not app.sidebar.configure_button.disabled,
-        app.sidebar.scan_button.label == "Start Scan"
-        and not app.sidebar.scan_button.disabled,
+        app.sidebar.scan_control.scan_button.label == "Start Scan"
+        and not app.sidebar.scan_control.scan_button.disabled,
     )
 
 
@@ -864,8 +864,8 @@ def test_a_scan_in_flight_closes_everything_down(app):
     app.state.scanning = True
 
     assert gates(app) == (False, False)
-    assert app.sidebar.scan_button.label == "Stop Scan"
-    assert app.sidebar.scan_button.disabled is False
+    assert app.sidebar.scan_control.scan_button.label == "Stop Scan"
+    assert app.sidebar.scan_control.scan_button.disabled is False
 
 
 def test_one_button_starts_and_stops_a_scan(app):
@@ -873,7 +873,7 @@ def test_one_button_starts_and_stops_a_scan(app):
     configurable(app)
     app.configure.start(a_browser())
     app.configure.done()
-    button = app.sidebar.scan_button
+    button = app.sidebar.scan_control.scan_button
 
     def drawn():
         app.sidebar.render(app.state, False, app.capture)
@@ -1502,20 +1502,20 @@ def test_the_tab_says_what_it_is_doing(app):
 
     app.state.reconstructing = True
     app.render()
-    assert app.sidebar.reconstruction_status.content == "Reconstructing"
+    assert app.sidebar.reconstruction.reconstruction_status.content == "Reconstructing"
 
     app.state.reconstructing = False
     app.render()
-    assert app.sidebar.reconstruction_status.content == "Done"
+    assert app.sidebar.reconstruction.reconstruction_status.content == "Done"
 
 
 def test_reconstruct_now_only_appears_with_auto_off(app):
     app.render()
-    assert app.sidebar.reconstruct_now_button.visible is False
+    assert app.sidebar.reconstruction.reconstruct_now_button.visible is False
 
     app.state.auto_reconstruct = False
     app.render()
-    assert app.sidebar.reconstruct_now_button.visible is True
+    assert app.sidebar.reconstruction.reconstruct_now_button.visible is True
 
 
 # ------------------------------------------- reconstructing while scanning
@@ -1762,11 +1762,11 @@ def test_the_delay_is_saved_with_the_project():
 
 def test_the_delay_box_only_shows_with_auto_on(app):
     app.render()
-    assert app.sidebar.reconstruct_delay_text.visible is True
+    assert app.sidebar.reconstruction.reconstruct_delay_text.visible is True
 
     app.state.auto_reconstruct = False
     app.render()
-    assert app.sidebar.reconstruct_delay_text.visible is False
+    assert app.sidebar.reconstruction.reconstruct_delay_text.visible is False
 
 
 # ----------------------------------------------- the camera, across projects
@@ -1802,20 +1802,20 @@ def test_changing_project_puts_the_camera_down(app, monkeypatch, change):
     [(0, "0s"), (45, "45s"), (185, "3m 05s"), (3720, "1h 02m")],
 )
 def test_durations_read_as_people_say_them(seconds, said):
-    from marimapper.ui.sidebar import duration
+    from marimapper.ui.scan_control import duration
 
     assert duration(seconds) == said
 
 
 def test_the_speed_and_time_left_come_from_the_scan_so_far():
-    from marimapper.ui.sidebar import scan_speed
+    from marimapper.ui.scan_control import scan_speed
 
     # 20 of 100 in 10 seconds: 2 a second, 80 left, 40 seconds
     assert scan_speed(20, 100, 10.0) == "**2.0** LEDs/s, about **40s** left"
 
 
 def test_there_is_no_speed_before_the_first_led():
-    from marimapper.ui.sidebar import scan_speed
+    from marimapper.ui.scan_control import scan_speed
 
     assert scan_speed(0, 100, 3.0) == "Starting..."
 
@@ -1828,18 +1828,18 @@ def test_the_scan_says_how_fast_it_is_going(app):
     app.handle(Detected(1, found=False))
     app.render()  # the only thing that writes to the sidebar
 
-    assert "LEDs/s" in app.sidebar.scan_speed.content
-    assert "left" in app.sidebar.scan_speed.content
+    assert "LEDs/s" in app.sidebar.scan_control.scan_speed.content
+    assert "left" in app.sidebar.scan_control.scan_speed.content
 
 
 def test_the_speed_only_shows_while_scanning(app):
     app.state.scanning = True
     app.render()
-    assert app.sidebar.scan_speed.visible is True
+    assert app.sidebar.scan_control.scan_speed.visible is True
 
     app.state.scanning = False
     app.render()
-    assert app.sidebar.scan_speed.visible is False
+    assert app.sidebar.scan_control.scan_speed.visible is False
 
 
 # ------------------------------------------------- filling gaps in the strip
@@ -1883,13 +1883,13 @@ def test_the_spacing_error_box_shows_the_project_s_value(app):
 
     app.render()
 
-    assert app.sidebar.reconstruction_processing_spacing_error_number.value == 0.4
+    assert app.sidebar.reconstruction.spacing_error_number.value == 0.4
 
 
 def test_both_boxes_say_minus_one_is_no_limit(app):
     for handle in (
-        app.sidebar.reconstruction_processing_gap_fill_number,
-        app.sidebar.reconstruction_processing_spacing_error_number,
+        app.sidebar.reconstruction.gap_fill_number,
+        app.sidebar.reconstruction.spacing_error_number,
     ):
         assert "-1 is no limit" in handle.hint
 
@@ -1905,8 +1905,8 @@ def test_a_scan_in_flight_is_drawn_from_its_capture(app):
 
     app.render()
 
-    assert app.sidebar.scan_progress.leds == [0, 1, 2, 3]
-    assert app.sidebar.scan_progress.data == {0: True, 1: False}
+    assert app.sidebar.scan_control.scan_progress.leds == [0, 1, 2, 3]
+    assert app.sidebar.scan_control.scan_progress.data == {0: True, 1: False}
 
 
 def test_a_finished_scan_puts_the_strip_back_to_grey(app):
@@ -1919,7 +1919,7 @@ def test_a_finished_scan_puts_the_strip_back_to_grey(app):
     app.render()
 
     assert app.capture is None
-    assert app.sidebar.scan_progress.data == {}
+    assert app.sidebar.scan_control.scan_progress.data == {}
 
 
 def test_a_detection_asks_for_a_redraw(app):
@@ -2449,7 +2449,7 @@ def test_configure_will_not_open_with_nothing_connected(app):
 @pytest.mark.parametrize(
     "why_not, button",
     [
-        ("why_not_scan", "scan_button"),
+        ("why_not_scan", "scan_control.scan_button"),
         ("why_not_upload", "upload_map_button"),
     ],
 )
@@ -2461,7 +2461,10 @@ def test_a_button_is_greyed_out_exactly_when_its_verb_would_refuse(
         app.cameras.change(prepared=prepared)
         app.sidebar.render(app.state, False)
         refuses = bool(getattr(app.state, why_not)())
-        assert getattr(app.sidebar, button).disabled is refuses
+        handle = app.sidebar
+        for name in button.split("."):
+            handle = getattr(handle, name)
+        assert handle.disabled is refuses
 
 
 # --------------------------------------- driver settings live in the project
@@ -2941,7 +2944,7 @@ def test_the_statistics_count_gap_filled_and_merged_leds(app):
     app.mapping.show_map([plain, filled, merged])
     app.render()
 
-    said = app.sidebar.reconstruction_statistics.content
+    said = app.sidebar.reconstruction.statistics.content
     assert f"{colored_number(3, RECONSTRUCTED_TEXT)} LEDs reconstructed" in said
     assert "from **2** scans" in said
     assert f"{colored_number(1, GAP_FILLED_TEXT)} gap filled" in said

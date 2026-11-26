@@ -7,7 +7,7 @@ from marimapper.ui import custom_ui_elements as viser_custom
 from marimapper.ui import dialogs
 from marimapper.ui import exports
 from marimapper.ui.commands import CommandQueue, from_a_person
-from marimapper.ui.sidebar import parse_delay
+from marimapper.ui.reconstruction_panel import parse_delay
 from marimapper.ui.state import MMState
 
 
@@ -18,8 +18,9 @@ class Controls:
         self._commands = commands
         self._app = app
 
-        sidebar.scan_button.on_click(self.toggle_scan)
-        sidebar.reset_transform_button.on_click(self.reset_transform)
+        scan_control, reconstruction = sidebar.scan_control, sidebar.reconstruction
+        scan_control.scan_button.on_click(self.toggle_scan)
+        reconstruction.reset_transform_button.on_click(self.reset_transform)
         sidebar.file_project_load_button.on_click(self.open_a_project)
         sidebar.file_project_new_button.on_click(self.new_project)
         sidebar.export_2d_button.on_click(self.export(exports.SCANS_2D))
@@ -29,14 +30,12 @@ class Controls:
             button.on_click(self.export(label))
         sidebar.upload_map_button.on_click(self.upload_map)
         sidebar.backend_dropdown.on_update(self.change_backend)
-        sidebar.reconstruction_processing_gap_fill_number.on_update(self.reconstruct)
-        sidebar.reconstruction_processing_spacing_error_number.on_update(
-            self.reconstruct
-        )
-        sidebar.camera_model_dropdown.on_update(self.reconstruct)
-        sidebar.auto_reconstruct_checkbox.on_update(self.set_auto_reconstruct)
-        sidebar.reconstruct_now_button.on_click(self.reconstruct_now)
-        sidebar.reconstruct_delay_text.on_update(self.set_reconstruct_delay)
+        reconstruction.gap_fill_number.on_update(self.reconstruct)
+        reconstruction.spacing_error_number.on_update(self.reconstruct)
+        reconstruction.camera_model_dropdown.on_update(self.reconstruct)
+        reconstruction.auto_reconstruct_checkbox.on_update(self.set_auto_reconstruct)
+        reconstruction.reconstruct_now_button.on_click(self.reconstruct_now)
+        reconstruction.reconstruct_delay_text.on_update(self.set_reconstruct_delay)
         sidebar.led_driver_connect.on_click(self.toggle_connected)
         sidebar.configure_button.on_click(self.configure)
 

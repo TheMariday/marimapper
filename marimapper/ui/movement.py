@@ -4,14 +4,16 @@ At the end of a scan the first LED found is lit again. How far it has moved
 is measured as a share of the picture's width, the same across resolutions.
 """
 
-from marimapper.processes.camera_loop import MOVEMENT_TOLERANCE
-
 OFF = "Off"
+
+# a new project's tolerance. The camera loop keeps its own fallback, the same
+# number, for callers that don't say: the UI tells it the project's every scan.
+NORMAL = 0.01
 
 # how far, of the picture's width -> what the dropdown calls it
 LEVELS = {
     0.005: "Strict",
-    MOVEMENT_TOLERANCE: "Normal",
+    NORMAL: "Normal",
     0.02: "Loose",
     0.04: "Very loose",
 }

@@ -16,7 +16,7 @@ import viser
 from marimapper.ui.commands import CommandQueue, describe
 from marimapper.ui.controls import Controls
 from marimapper.ui.sidebar import MarimapperSidebar
-from marimapper.ui.state import MMState
+from marimapper.ui.state import MMState, Scan
 
 
 class FakeButton:
@@ -368,7 +368,7 @@ def test_a_queued_call_still_says_what_it_will_do(wired):
 
 def test_typing_a_range_redraws_the_strip(wired, sidebar):
     controls, state, _commands = wired
-    progress = sidebar.scan_progress
+    progress = sidebar.scan_control.scan_progress
 
     state.scan_range = "0-100,200-300"
     sidebar.render(state)
@@ -379,7 +379,7 @@ def test_typing_a_range_redraws_the_strip(wired, sidebar):
 
 def test_a_half_typed_range_draws_nothing_rather_than_complaining(wired, sidebar):
     controls, state, _commands = wired
-    progress = sidebar.scan_progress
+    progress = sidebar.scan_control.scan_progress
     state.scan_range = "0-10"
     sidebar.render(state)
 
@@ -394,7 +394,7 @@ def test_a_running_scan_keeps_its_own_strip(wired, sidebar):
     from marimapper.ui.capture import Capture
 
     controls, state, _commands = wired
-    progress = sidebar.scan_progress
+    progress = sidebar.scan_control.scan_progress
     state.scan_range = "0-600"
     state.scanning = True
     capture = Capture(view_id=0, name="now", led_ids=[0, 1, 2])  # all it had
@@ -410,7 +410,7 @@ def test_the_strip_is_grey_again_once_a_scan_ends(wired, sidebar):
     from marimapper.ui.capture import Capture
 
     controls, state, _commands = wired
-    progress = sidebar.scan_progress
+    progress = sidebar.scan_control.scan_progress
     state.scan_range = "0-2"
     capture = Capture(view_id=0, name="now", led_ids=[0, 1, 2])
     capture.detected(1, (0.5, 0.5))
@@ -425,7 +425,7 @@ def test_the_strip_is_grey_again_once_a_scan_ends(wired, sidebar):
 
 def test_retyping_the_range_drops_results_outside_it(wired, sidebar):
     controls, state, _commands = wired
-    progress = sidebar.scan_progress
+    progress = sidebar.scan_control.scan_progress
     progress.start([0, 1, 2])
     progress.set(2, True)
 
@@ -453,7 +453,7 @@ def test_the_reset_button_is_connected_to_something(wired, sidebar):
     method behind it. This is the one that fails."""
     controls, _state, _commands = wired
 
-    assert sidebar.reset_transform_button._impl.update_cb
+    assert sidebar.reconstruction.reset_transform_button._impl.update_cb
 
 
 def test_the_server_writing_the_button_is_not_a_click(wired):
@@ -470,11 +470,11 @@ def test_there_is_nothing_to_reset_until_the_map_has_moved(wired, sidebar):
     controls, state, _commands = wired
 
     sidebar.render(state, configuring=False)
-    assert sidebar.reset_transform_button.disabled is True
+    assert sidebar.reconstruction.reset_transform_button.disabled is True
 
     state.map_transform = Transform(position=(1.0, 0.0, 0.0))
     sidebar.render(state, configuring=False)
-    assert sidebar.reset_transform_button.disabled is False
+    assert sidebar.reconstruction.reset_transform_button.disabled is False
 
 
 # ------------------------------------- the reconstruction and scan settings
@@ -487,12 +487,14 @@ def test_the_camera_model_is_a_project_setting(wired, sidebar):
     controls, state, _commands = wired
 
     assert state.camera_model in CAMERA_MODELS
-    assert len(sidebar.camera_model_dropdown.options) == len(CAMERA_MODELS)
+    assert len(sidebar.reconstruction.camera_model_dropdown.options) == len(
+        CAMERA_MODELS
+    )
 
     state.camera_model = "OPENCV"
     sidebar.render(state, configuring=False)
 
-    assert sidebar.camera_model_dropdown.value == "Medium"
+    assert sidebar.reconstruction.camera_model_dropdown.value == "Medium"
 
 
 def test_the_default_camera_model_says_so(wired, sidebar):
@@ -503,13 +505,13 @@ def test_the_default_camera_model_says_so(wired, sidebar):
     sidebar.render(state, configuring=False)
 
     assert DEFAULT_CAMERA_MODEL == "SIMPLE_PINHOLE"
-    assert tuple(sidebar.camera_model_dropdown.options) == (
+    assert tuple(sidebar.reconstruction.camera_model_dropdown.options) == (
         "None (default)",
         "Low",
         "Medium",
         "High",
     )
-    assert sidebar.camera_model_dropdown.value == "None (default)"
+    assert sidebar.reconstruction.camera_model_dropdown.value == "None (default)"
 
 
 def test_picking_the_default_keeps_the_model_s_own_name(wired, sidebar):
@@ -517,7 +519,7 @@ def test_picking_the_default_keeps_the_model_s_own_name(wired, sidebar):
     controls, state, _commands = wired
     state.camera_model = "OPENCV"
 
-    typed_into(sidebar.camera_model_dropdown, "None (default)")
+    typed_into(sidebar.reconstruction.camera_model_dropdown, "None (default)")
 
     assert state.camera_model == "SIMPLE_PINHOLE"
 
@@ -525,7 +527,7 @@ def test_picking_the_default_keeps_the_model_s_own_name(wired, sidebar):
 def test_each_camera_model_is_named_for_how_much_distortion_it_corrects():
     """In colmap's order, simplest first: 0, 1, 4 and 8 distortion values."""
     from marimapper.database_populator import CAMERA_MODELS
-    from marimapper.ui.sidebar import model_from, model_label
+    from marimapper.ui.reconstruction_panel import model_from, model_label
 
     assert [
         model_label(model).removesuffix(" (default)") for model in CAMERA_MODELS
@@ -542,7 +544,7 @@ def test_each_camera_model_is_named_for_how_much_distortion_it_corrects():
 
 def test_a_model_without_a_level_shows_its_own_name():
     """A hand-edited project file can name another of colmap's models."""
-    from marimapper.ui.sidebar import model_from, model_label
+    from marimapper.ui.reconstruction_panel import model_from, model_label
 
     assert model_label("OPENCV_FISHEYE") == "OPENCV_FISHEYE"
     assert model_from("OPENCV_FISHEYE") == "OPENCV_FISHEYE"
@@ -565,7 +567,7 @@ def typed_into(handle, value, by_a_client=True):
 def test_picking_a_camera_model_writes_it_to_the_state(wired, sidebar):
     controls, state, _commands = wired
 
-    typed_into(sidebar.camera_model_dropdown, "High")
+    typed_into(sidebar.reconstruction.camera_model_dropdown, "High")
 
     assert state.camera_model == "FULL_OPENCV"
 
@@ -575,7 +577,7 @@ def test_the_server_writing_the_dropdown_is_not_somebody_picking(wired, sidebar)
     controls, state, _commands = wired
     state.camera_model = "OPENCV"
 
-    typed_into(sidebar.camera_model_dropdown, "High", by_a_client=False)
+    typed_into(sidebar.reconstruction.camera_model_dropdown, "High", by_a_client=False)
 
     assert state.camera_model == "OPENCV"
 
@@ -584,16 +586,16 @@ def test_movement_checking_is_a_project_setting(wired, sidebar):
     controls, state, _commands = wired
 
     assert state.check_movement is True
-    assert sidebar.check_movement_dropdown.value == "Normal (1%)"
+    assert sidebar.scan_control.check_movement_dropdown.value == "Normal (1%)"
 
     state.check_movement = False
     sidebar.render(state, configuring=False)
 
-    assert sidebar.check_movement_dropdown.value == "Off"
+    assert sidebar.scan_control.check_movement_dropdown.value == "Off"
 
 
 def test_the_movement_check_offers_off_and_four_tolerances(wired, sidebar):
-    assert tuple(sidebar.check_movement_dropdown.options) == (
+    assert tuple(sidebar.scan_control.check_movement_dropdown.options) == (
         "Off",
         "Strict (0.5%)",
         "Normal (1%)",
@@ -608,7 +610,7 @@ def test_the_movement_check_shows_the_projects_tolerance(wired, sidebar):
     state.movement_tolerance = 0.02
     sidebar.render(state, configuring=False)
 
-    assert sidebar.check_movement_dropdown.value == "Loose (2%)"
+    assert sidebar.scan_control.check_movement_dropdown.value == "Loose (2%)"
 
 
 def test_a_tolerance_none_of_the_levels_is_offered_too(wired, sidebar):
@@ -618,8 +620,8 @@ def test_a_tolerance_none_of_the_levels_is_offered_too(wired, sidebar):
     state.movement_tolerance = 0.03
     sidebar.render(state, configuring=False)
 
-    assert sidebar.check_movement_dropdown.value == "3%"
-    assert sidebar.check_movement_dropdown.options[-1] == "3%"
+    assert sidebar.scan_control.check_movement_dropdown.value == "3%"
+    assert sidebar.scan_control.check_movement_dropdown.options[-1] == "3%"
 
 
 def test_movement_checking_is_fixed_while_a_scan_runs(wired, sidebar):
@@ -628,11 +630,11 @@ def test_movement_checking_is_fixed_while_a_scan_runs(wired, sidebar):
 
     state.scanning = True
     sidebar.render(state, configuring=False)
-    assert sidebar.check_movement_dropdown.disabled is True
+    assert sidebar.scan_control.check_movement_dropdown.disabled is True
 
     state.scanning = False
     sidebar.render(state, configuring=False)
-    assert sidebar.check_movement_dropdown.disabled is False
+    assert sidebar.scan_control.check_movement_dropdown.disabled is False
 
 
 def test_turning_movement_checking_off_writes_it_to_the_state(wired, sidebar):
@@ -640,7 +642,7 @@ def test_turning_movement_checking_off_writes_it_to_the_state(wired, sidebar):
     controls, state, _commands = wired
     state.movement_tolerance = 0.02
 
-    typed_into(sidebar.check_movement_dropdown, "Off")
+    typed_into(sidebar.scan_control.check_movement_dropdown, "Off")
 
     assert state.check_movement is False
     assert state.movement_tolerance == 0.02
@@ -650,7 +652,7 @@ def test_picking_a_tolerance_turns_movement_checking_on(wired, sidebar):
     controls, state, _commands = wired
     state.check_movement = False
 
-    typed_into(sidebar.check_movement_dropdown, "Very loose (4%)")
+    typed_into(sidebar.scan_control.check_movement_dropdown, "Very loose (4%)")
 
     assert state.check_movement is True
     assert state.movement_tolerance == 0.04
@@ -659,7 +661,7 @@ def test_picking_a_tolerance_turns_movement_checking_on(wired, sidebar):
 def test_writing_the_movement_check_back_out_changes_nothing(wired, sidebar):
     controls, state, _commands = wired
 
-    typed_into(sidebar.check_movement_dropdown, "Off", by_a_client=False)
+    typed_into(sidebar.scan_control.check_movement_dropdown, "Off", by_a_client=False)
 
     assert state.check_movement is True
 
@@ -680,8 +682,8 @@ def test_the_spacing_error_box_asks_to_rebuild_like_the_gap_fill(wired, sidebar)
     controls, _state, _commands = wired
 
     for box in (
-        sidebar.reconstruction_processing_gap_fill_number,
-        sidebar.reconstruction_processing_spacing_error_number,
+        sidebar.reconstruction.gap_fill_number,
+        sidebar.reconstruction.spacing_error_number,
     ):
         assert controls.reconstruct in box._impl.update_cb, box.label
 
@@ -695,3 +697,15 @@ def test_the_upload_button_only_queues(wired):
 
 
 # ------------------------------------- the strip, one LED at a time
+
+
+def test_the_sidebar_draws_the_reconstruction_strip(wired, sidebar):
+    """One drawing path: the strip comes with sidebar.render, not beside it."""
+    _controls, state, _commands = wired
+    strip = sidebar.reconstruction.status_strip
+    assert strip.image.visible is False
+
+    state.scans = [Scan(view_id=0, detections=[])]
+    sidebar.render(state, leds_3d=[])
+
+    assert strip.image.visible is True

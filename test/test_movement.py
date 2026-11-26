@@ -50,3 +50,12 @@ def test_the_levels_are_offered_tightest_first_after_off():
 def test_a_tolerance_none_of_the_levels_is_offered_last():
     assert movement.choices(0.03)[-1] == "3%"
     assert movement.tolerance_from("3%") == pytest.approx(0.03)
+
+
+def test_a_new_project_s_tolerance_is_the_camera_loop_s_fallback():
+    """Two copies of one number: the UI's must not import the camera thread's."""
+    from marimapper.processes.camera_loop import MOVEMENT_TOLERANCE
+    from marimapper.ui.state import MMState
+
+    assert movement.NORMAL == MOVEMENT_TOLERANCE
+    assert MMState().movement_tolerance == movement.NORMAL

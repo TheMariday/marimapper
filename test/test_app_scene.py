@@ -375,12 +375,12 @@ def test_the_scan_button_waits_for_prepare(app):
     app.state.backend_leds = 600
     app.state.camera_connected = True
     app.sidebar.render(app.state)
-    assert app.sidebar.scan_button.disabled is True
+    assert app.sidebar.scan_control.scan_button.disabled is True
 
     app.state.camera = replace(app.state.camera, prepared=True)
     app.sidebar.render(app.state)
 
-    assert app.sidebar.scan_button.disabled is False
+    assert app.sidebar.scan_control.scan_button.disabled is False
 
 
 def ready_to_scan(app):
@@ -402,13 +402,13 @@ def test_the_leds_box_is_greyed_while_start_scan_is_for_other_reasons(app):
     """Nothing to scan with yet: nothing to type for either."""
     app.sidebar.render(app.state)
 
-    assert app.sidebar.scan_button.disabled is True
-    assert app.sidebar.scan_range_text.disabled is True
+    assert app.sidebar.scan_control.scan_button.disabled is True
+    assert app.sidebar.scan_control.scan_range_text.disabled is True
 
     ready_to_scan(app)
     app.sidebar.render(app.state)
 
-    assert app.sidebar.scan_range_text.disabled is False
+    assert app.sidebar.scan_control.scan_range_text.disabled is False
 
 
 def test_a_range_past_the_strip_greys_start_scan_but_not_the_leds_box(app):
@@ -417,10 +417,10 @@ def test_a_range_past_the_strip_greys_start_scan_but_not_the_leds_box(app):
     app.state.scan_range = "0-20"
     app.sidebar.render(app.state)
 
-    assert app.sidebar.scan_button.disabled is True
-    assert app.sidebar.scan_range_text.disabled is False
+    assert app.sidebar.scan_control.scan_button.disabled is True
+    assert app.sidebar.scan_control.scan_range_text.disabled is False
     assert "LEDs only go up to 9 on this backend" in (
-        app.sidebar.scan_range_summary.content
+        app.sidebar.scan_control.scan_range_summary.content
     )
 
 
@@ -430,7 +430,7 @@ def test_a_range_written_wrong_offers_examples(app):
     app.state.scan_range = "0-banana"
     app.sidebar.render(app.state)
 
-    assert EXAMPLES in app.sidebar.scan_range_summary.content
+    assert EXAMPLES in app.sidebar.scan_control.scan_range_summary.content
 
 
 def test_the_backend_button_sits_under_its_settings(app):

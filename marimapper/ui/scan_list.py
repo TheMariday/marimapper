@@ -17,12 +17,6 @@ from dataclasses import dataclass, field
 import viser
 
 from marimapper import palette
-from marimapper.scene import (
-    DISABLED_COLOR,
-    PLACED_COLOR,
-    POOR_OVERLAP_COLOR,
-    UNPLACEABLE_COLOR,
-)
 from marimapper.ui import ranges, scans
 from marimapper.ui.commands import CommandQueue, from_a_person
 from marimapper.ui.custom_ui_elements import get_confirmation, progress_image, stretched
@@ -49,10 +43,10 @@ def actions_for(scan: Scan) -> tuple:
 
 # the whole line in its camera's colour in the 3D view; not yet, the panel's
 LINE_COLORS = {
-    RECONSTRUCTED: PLACED_COLOR,
-    UNRECONSTRUCTIBLE: UNPLACEABLE_COLOR,
-    POOR_OVERLAP: POOR_OVERLAP_COLOR,
-    DISABLED: DISABLED_COLOR,
+    RECONSTRUCTED: palette.CAMERA_PLACED,
+    UNRECONSTRUCTIBLE: palette.CAMERA_UNPLACEABLE,
+    POOR_OVERLAP: palette.CAMERA_POOR_OVERLAP,
+    DISABLED: palette.CAMERA_DISABLED,
 }
 
 

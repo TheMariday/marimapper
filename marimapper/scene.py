@@ -31,10 +31,10 @@ ROW_ROTATION = (0.0, 1.0, 0.0, 0.0)
 # from the grid's left edge, image the right way up
 SIDE_ROTATION = (0.0, float(np.sqrt(0.5)), 0.0, float(np.sqrt(0.5)))
 
-PLACED_COLOR = palette.WHITE
-UNPLACEABLE_COLOR = palette.RED  # overlaps the others enough, still not placed
-POOR_OVERLAP_COLOR = palette.YELLOW  # too little overlap to be placed
-DISABLED_COLOR = palette.GREY  # turned off in the Scans tab
+PLACED_COLOR = palette.CAMERA_PLACED
+UNPLACEABLE_COLOR = palette.CAMERA_UNPLACEABLE
+POOR_OVERLAP_COLOR = palette.CAMERA_POOR_OVERLAP
+DISABLED_COLOR = palette.CAMERA_DISABLED
 
 # outside the map's handle, so moving the map leaves them be
 PARKED_ROOT = "/parked"

@@ -4,7 +4,24 @@ import viser
 import numpy as np
 import cv2
 
+from marimapper.ui.commands import from_a_person
 from marimapper.ui.ui_style import Color
+
+
+def set_value(handle, value):
+    """Write a widget only when it would change: writing always fights typing."""
+    if handle.value != value:
+        handle.value = value
+
+
+def bind(handle, state, field_name: str, read=lambda value: value):
+    """Somebody changing the widget writes the state; read turns what it
+    shows into what is kept."""
+
+    @handle.on_update
+    @from_a_person
+    def _(event):
+        setattr(state, field_name, read(handle.value))
 
 
 def set_prop(handle, name: str, value) -> None:
