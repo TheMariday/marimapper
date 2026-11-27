@@ -8,8 +8,10 @@ from marimapper import palette
 
 REPOSITORY = "https://github.com/TheMariday/marimapper/"
 
-# deliberate
-HELP = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+# donations, also listed in .github/FUNDING.yml
+KOFI = "https://ko-fi.com/themariday"
+GITHUB_SPONSORS = "https://github.com/sponsors/TheMariday"
+
 
 # #034AA6, the blue from the logo
 BRAND_COLOR = (3, 74, 166)
@@ -153,14 +155,20 @@ def logo_url() -> str:
 def populate_theme(gui):
     buttons = (
         TitlebarButton(
-            text="Help",
-            icon="Description",
-            href=HELP,
-        ),
-        TitlebarButton(
             text="Github",
             icon="GitHub",
             href=REPOSITORY,
+        ),
+
+        TitlebarButton(
+            text="Ko-fi",
+            icon=None,
+            href=KOFI,
+        ),
+        TitlebarButton(
+            text="Sponsor",
+            icon="GitHub",
+            href=GITHUB_SPONSORS,
         ),
     )
     image = TitlebarImage(

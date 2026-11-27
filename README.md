@@ -211,6 +211,12 @@ or just drop me a message on [Telegram](https://t.me/themariday)!
 
 You can find a guide on how to write backends [here](marimapper/backends/backend_writing_guide.md)
 
+# Support
+
+If marimapper has saved you some time and you'd like to say thanks, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/themariday)
+or [sponsor me on GitHub](https://github.com/sponsors/TheMariday).
+
 # Licensing
 
 The licensing on this is [GPLv3](LICENSE).
