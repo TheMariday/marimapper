@@ -33,7 +33,6 @@ def set_prop(handle, name: str, value) -> None:
 
 
 class ProgressWrapper:
-
     def __init__(self, *args):
         self.things = args
 

@@ -17,7 +17,6 @@ OPEN_TIMEOUT_SECONDS = 30.0
 
 
 class Cameras:
-
     def __init__(self, app):
         self._app = app
         self._state = app.state
@@ -146,7 +145,7 @@ class Cameras:
     def lost(self, event: CameraLost) -> None:
         """Back to Choose your camera: webcam numbers shift as one goes, so the
         number it had may now be a different camera."""
-        self._app.hardware_lost()
+        self._app.hardware_lost(f"the camera stopped answering: {event.message}")
         self.stop_waiting()
         self._state.camera = self._state.camera.chose(NO_CAMERA)
         self._state.camera_connected = False

@@ -59,7 +59,6 @@ class MarimapperSidebar:
         self.tabs = gui.add_tab_group()
 
         with self.tabs.add_tab("Capture", icon=viser.Icon.DEVICE_COMPUTER_CAMERA):
-
             # filled in by CameraPanel
             self.camera_folder = gui.add_folder("Camera")
 
@@ -96,7 +95,6 @@ class MarimapperSidebar:
             self.reconstruction = ReconstructionPanel(gui, state)
 
         with self.tabs.add_tab("File", icon=viser.Icon.FOLDER):
-
             with gui.add_folder("Project"):
                 self.file_project_load_button = gui.add_button(
                     "Load Project", icon=viser.Icon.FOLDER_OPEN

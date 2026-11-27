@@ -2,7 +2,7 @@ name: MacOS
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "V4" ]
     paths-ignore:
       - "README.md"
       - "docs/**"

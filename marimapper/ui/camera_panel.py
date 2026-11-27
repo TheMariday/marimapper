@@ -138,7 +138,6 @@ def placeholder() -> np.ndarray:
 
 
 class CameraPanel:
-
     def __init__(self, gui: viser.GuiApi, container, commands: CommandQueue, app):
         self._gui = gui
         self._container = container

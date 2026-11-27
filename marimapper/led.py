@@ -93,7 +93,6 @@ def get_color(info: LEDInfo):
 
 
 class LED3D:
-
     def __init__(self, led_id: int):
         self.led_id: int = led_id
         self.point = Point3D()
@@ -140,9 +139,7 @@ def get_next(
 
     closest = None
     for led in leds:
-
         if led.led_id > led_prev.led_id:
-
             if closest is None:
                 closest = led
             else:
@@ -150,6 +147,23 @@ def get_next(
                     closest = led
 
     return closest
+
+
+def neighbour_pairs(leds: list[Union[LED2D, LED3D]]) -> list:
+    """(led, the next LED up the strip) for every LED that has one, paired as
+    get_next would pair them but in n log n: thousands of LEDs made calling
+    get_next for each one take seconds."""
+    ordered = sorted(leds, key=lambda led: led.led_id)
+    pairs = []
+    following = 0
+    for index, led in enumerate(ordered):
+        # the first LED with a higher id: duplicates share one successor
+        following = max(following, index + 1)
+        while following < len(ordered) and ordered[following].led_id <= led.led_id:
+            following += 1
+        if following < len(ordered):
+            pairs.append((led, ordered[following]))
+    return pairs
 
 
 def get_gap(led_a: Union[LED2D, LED3D], led_b: Union[LED2D, LED3D]) -> int:
@@ -165,16 +179,19 @@ def get_view_ids(leds: list[LED2D]) -> set[int]:
 
 
 def find_inter_led_distance(leds: list[Union[LED2D, LED3D]]):
-    distances = []
+    """The median distance between LEDs next to each other on the strip, or
+    None when no two placed LEDs are neighbours."""
+    distances = [
+        get_distance(led, next_led)
+        for led, next_led in neighbour_pairs(leds)
+        if get_gap(led, next_led) == 1
+    ]
+    distances = [distance for distance in distances if distance > 0]
 
-    for led in leds:
-        next_led = get_next(led, leds)
-        if next_led is not None:
-            if get_gap(led, next_led) == 1:
-                dist = get_distance(led, next_led)
-                distances.append(dist)
+    if not distances:
+        return None
 
-    return np.median(distances)
+    return float(np.median(distances))
 
 
 def get_all_views(leds: list[LED3D]) -> list[View]:
@@ -190,9 +207,17 @@ def get_all_views(leds: list[LED3D]) -> list[View]:
     return views
 
 
-def rescale(leds: list[LED3D], target_inter_distance=1.0) -> int:
+def rescale(leds: list[LED3D], target_inter_distance=1.0) -> float:
+    """Scale the map so neighbouring LEDs sit target_inter_distance apart.
 
+    With no two neighbours placed there is no spacing to go by, so the map
+    keeps colmap's own scale: a median of nothing made every position NaN.
+    """
     inter_led_distance = find_inter_led_distance(leds)
+    if inter_led_distance is None:
+        logger.debug("no neighbouring LEDs placed, so the map keeps its scale")
+        return 1.0
+
     scale = (1.0 / inter_led_distance) * target_inter_distance
 
     for led in leds:
@@ -224,7 +249,6 @@ def fill_gap(start_led: LED3D, end_led: LED3D):
 
     new_leds = []
     for led_offset in range(1, total_missing_leds + 1):
-
         new_led = LED3D(start_led.led_id + led_offset)
         fraction = led_offset / (total_missing_leds + 1)
         p1 = start_led.point * (1 - fraction)
@@ -248,17 +272,10 @@ def fill_gaps(
 
     new_leds = []
 
-    for led in leds:
-
-        next_led = get_next(led, leds)
-
-        if next_led is None:
-            continue
-
+    for led, next_led in neighbour_pairs(leds):
         gap = get_gap(led, next_led) - 1
 
         if 1 <= gap <= max_missing:
-
             distance = get_distance(led, next_led)
 
             distance_per_led = distance / (gap + 1)
@@ -293,18 +310,16 @@ def merge(leds: list[LED3D]) -> LED3D:
 
 
 def remove_duplicates(leds: list[LED3D]) -> list[LED3D]:
-    new_leds = []
+    by_id: dict = {}
+    for led in leds:
+        by_id.setdefault(led.led_id, []).append(led)
 
-    led_ids = set([led.led_id for led in leds])
-    for led_id in led_ids:
-        leds_found = get_leds(leds, led_id)
-        if len(leds_found) == 1:
-            new_leds.append(leds_found[0])
-        else:
-            new_leds.append(merge(leds_found))
+    new_leds = [
+        found[0] if len(found) == 1 else merge(found) for found in by_id.values()
+    ]
 
     leds_merged = len(leds) - len(new_leds)
     if leds_merged > 0:
-        logger.debug(f"merged {len(new_leds)} leds")
+        logger.debug(f"merged {leds_merged} leds")
 
     return new_leds

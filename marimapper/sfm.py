@@ -57,20 +57,12 @@ def sfm(
                 options=options,
             )
 
-        # NOTE: colmap may return more maps than "0", but only the first is used:
-        # others would have no transform relative to it.
+        # colmap may make more maps than "0", but only the first is used: the
+        # others have no transform relative to it, so can't be drawn with it
+        if not Path(temp_dir, "0", "points3D.bin").exists():
+            logger.debug("sfm could not reconstruct anything")
+            return []
 
-        leds_3d = []
-        for map_id in range(0, 10):
-            if not Path(temp_dir, f"{map_id}", "points3D.bin").exists():
-                break
-
-            new_map = binary_to_led_map_3d(Path(temp_dir))
-
-            logger.debug(
-                f"sfm managed to reconstruct {len(new_map)} leds in map {map_id}"
-            )
-
-            leds_3d = new_map if len(new_map) > len(leds_3d) else leds_3d
-
+        leds_3d = binary_to_led_map_3d(Path(temp_dir))
+        logger.debug(f"sfm managed to reconstruct {len(leds_3d)} leds")
         return leds_3d

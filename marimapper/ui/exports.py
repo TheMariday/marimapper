@@ -39,7 +39,6 @@ class NoSuchExport(ValueError):
 
 @dataclass
 class Download:
-
     filename: str
     content: bytes
 
@@ -94,7 +93,10 @@ def flat_map(view: str, leds_3d: list) -> list:
     if not kept:
         raise NothingToExport("Nothing has been reconstructed yet.")
     uv = normalised(along_axis([led.point.position for led in kept], view))
-    return [LED2D(led.led_id, -1, Point2D(u, v)) for led, (u, v) in zip(kept, uv)]
+    return [
+        LED2D(led.led_id, -1, Point2D(u, v))
+        for led, (u, v) in zip(kept, uv, strict=True)
+    ]
 
 
 def map_2d_label(view_label: str = "") -> str:

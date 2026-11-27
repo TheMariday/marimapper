@@ -5,32 +5,59 @@ from functools import partial
 
 from marimapper.led import MAX_LED_ID
 
+# a universe's DMX channels; a fixture never straddles two
+CHANNELS_PER_UNIVERSE = 512
+# Art-Net's port address is 15 bits: net, sub-net and universe together
+MAX_UNIVERSE = 0x7FFF
+
 
 def factory(fixture_count, base_universe, channels_per_fixture, server, broadcast):
-    return partial(
-        Backend,
-        _counted("Fixtures", fixture_count),
-        _counted("Base universe", base_universe),
-        _counted("Channels per fixture", channels_per_fixture),
-        server,
-        bool(broadcast),
+    fixtures = _counted("Fixtures", fixture_count)
+    base = _counted("Base universe", base_universe, highest=MAX_UNIVERSE)
+    channels = _counted(
+        "Channels per fixture", channels_per_fixture, CHANNELS_PER_UNIVERSE, lowest=1
     )
+    last = base + universes_needed(fixtures, channels) - 1
+    if last > MAX_UNIVERSE:
+        raise RuntimeError(
+            f"ArtNet backend failed to start as {fixtures} fixtures from universe "
+            f"{base} run to universe {last}, past Art-Net's last, {MAX_UNIVERSE}"
+        )
+    return partial(Backend, fixtures, base, channels, server, bool(broadcast))
 
 
-def _counted(label: str, value) -> int:
+def _counted(label: str, value, highest: int = MAX_LED_ID, lowest: int = 0) -> int:
     """One of the numbers the buffers are sized from, which has to be one."""
     try:
         count = int(value)
     except (TypeError, ValueError):
-        raise RuntimeError(f"ArtNet backend failed to start as {label} is not a number")
+        raise RuntimeError(
+            f"ArtNet backend failed to start as {label} is not a number"
+        ) from None
 
-    if not 0 <= count <= MAX_LED_ID:
+    if not lowest <= count <= highest:
         raise RuntimeError(
             f"ArtNet backend failed to start as {label} is {count}, "
-            f"which is outside 0 to {MAX_LED_ID}"
+            f"which is outside {lowest} to {highest}"
         )
 
     return count
+
+
+def fixtures_per_universe(channels_per_fixture: int) -> int:
+    """As controllers lay them out: 170 RGB fixtures to a universe, not 170
+    and two thirds with the next one split across two."""
+    return CHANNELS_PER_UNIVERSE // channels_per_fixture
+
+
+def universes_needed(fixture_count: int, channels_per_fixture: int) -> int:
+    per = fixtures_per_universe(channels_per_fixture)
+    return max(1, -(-fixture_count // per))
+
+
+def is_broadcast(address: str) -> bool:
+    """255.255.255.255, or a subnet's broadcast such as 192.168.1.255."""
+    return address.strip().endswith(".255")
 
 
 class OpCode(enum.Enum):
@@ -68,7 +95,9 @@ class Backend:
         self.server_address = server_address
         self.sequence = 0
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        if broadcast:
+        # a broadcast address can't be sent to without it: the defaults,
+        # 255.255.255.255 with the box unticked, refused every packet
+        if broadcast or is_broadcast(server_address):
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 
     def get_led_count(self):
@@ -111,29 +140,27 @@ class Backend:
         self.send_packet(packet)
         self.sequence = (self.sequence + 1) % 256
 
+    def close(self) -> None:
+        self.sock.close()
+
     def set_led(self, led_index: int, on: bool) -> None:
-        # Calculate how many universes we need to cover all the LEDs
-        universe_count = (self.get_led_count() * self.channels_per_fixture) // 512 + 1
+        if not 0 <= led_index < self.fixture_count:
+            raise IndexError(f"there is no fixture {led_index}")
 
-        # Generate a zeroed list of all channels we need to send
-        channels = [0] * (512 * universe_count)
-
-        # Set the brightness for the selected fixture
-        fixture_base_channel = led_index * self.channels_per_fixture
-        for c in range(0, self.channels_per_fixture):
-            channels[fixture_base_channel + c] = 255 if on else 0
-
-        # Split the channels into universes
-        universes = [
-            channels[u * 512 : (u + 1) * 512] for u in range(0, universe_count)
-        ]
+        # only the universe the fixture is on: every other one is already as
+        # it should be, as only one LED is ever lit and it goes out the same way
+        per_universe = fixtures_per_universe(self.channels_per_fixture)
+        universe, position = divmod(led_index, per_universe)
+        channels = [0] * CHANNELS_PER_UNIVERSE
+        first = position * self.channels_per_fixture
+        for c in range(self.channels_per_fixture):
+            channels[first + c] = 255 if on else 0
 
         # Some Art-Net devices expect a constant stream of data and won't immediately update
         # if they only see a single packet. Ideally we would spawn a separate thread and keep sending
         # packets at 40Hz, but this works on my hardware, although it slows things down a bit.
         for _ in range(0, 5):
-            for u in range(0, len(universes)):
-                self.send_universe(u, universes[u])
+            self.send_universe(universe, channels)
             sleep(0.05)
 
         # Send an ArtSync packet for good measure, although I'm not sure many devices actually use it.

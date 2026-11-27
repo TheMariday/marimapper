@@ -103,7 +103,6 @@ class SFM(Process):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
 
         while not self._exit_event.is_set():
-
             if self._input_queue.empty():
                 time.sleep(0.1)
                 continue

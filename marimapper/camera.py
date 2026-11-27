@@ -49,7 +49,6 @@ def shrunk(image, size):
 
 
 class CameraSettings:
-
     def __init__(self, camera):
         self.af_mode = camera.get_af_mode()
         self.focus = camera.get_focus()
@@ -65,7 +64,6 @@ class CameraSettings:
 
 
 class Camera:
-
     def __init__(self, device_id, resolution=None, fourcc=None):
         logger.info(f"Connecting to device {device_id} ...")
         self.device_id = device_id

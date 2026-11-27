@@ -223,16 +223,73 @@ def test_the_hardware_going_does_not_take_an_undecided_scan(app, questions, fail
     assert [d.led_id for d in app.state.scans[0].detections] == [0, 2]
 
 
-def test_the_hardware_going_mid_scan_still_gives_it_up(app, questions):
-    from marimapper.ui.pipeline_events import PipelineStopped
+def hardware_going(failure: str):
+    from marimapper.ui.pipeline_events import CameraLost, PipelineStopped, ScanFailed
 
+    return {
+        "backend": PipelineStopped("gone"),
+        "camera": CameraLost("unplugged"),
+        "failed": ScanFailed("LED 5 was still lit."),
+    }[failure]
+
+
+@pytest.mark.parametrize("failure", ["backend", "camera", "failed"])
+def test_the_hardware_going_mid_scan_asks_about_what_it_found(app, questions, failure):
+    """One LED stuck on at the end of an hour's sweep threw the hour away."""
     capturing(app)
     app.handle(Detected(0, found=True, view_id=0, point=(0.1, 0.2)))
+    app.handle(Detected(1, found=False))
 
-    app.handle(PipelineStopped("gone"))
+    app.handle(hardware_going(failure))
+    app.browser_arrived("a browser")  # one arriving now is asked too
+
+    assert app.state.scanning is False
+    assert app.state.scan_undecided is True
+    assert [(client, view_id) for client, view_id, *_ in questions] == [
+        ("a browser", 0)
+    ]
+    assert "ended early" in questions[0][2]
+
+    app.scanning.decide(0, save=True)
+
+    (scan,) = app.state.scans
+    assert [d.led_id for d in scan.detections] == [0]
+    assert scan.scan_range == "0-1", "only what it reached was swept"
+
+
+@pytest.mark.parametrize("failure", ["backend", "camera", "failed"])
+def test_a_scan_the_hardware_ended_can_be_discarded(app, questions, failure):
+    capturing(app)
+    app.handle(Detected(0, found=True, view_id=0, point=(0.1, 0.2)))
+    app.handle(hardware_going(failure))
+
+    app.scanning.decide(0, save=False)
 
     assert app.capture is None
+    assert app.state.scans == []
     assert app.scene_feed.unplaced_views() == []
+
+
+def test_the_hardware_going_before_anything_was_found_asks_nothing(app, questions):
+    capturing(app)
+    app.handle(Detected(0, found=False))
+
+    app.handle(hardware_going("backend"))
+
+    assert app.capture is None
+    assert questions == []
+
+
+def test_a_late_ending_does_not_answer_the_question(app, questions):
+    """Asked after a failure, a finish arriving afterwards keeps nothing by itself."""
+    capturing(app)
+    app.handle(Detected(0, found=True, view_id=0, point=(0.1, 0.2)))
+    app.handle(hardware_going("failed"))
+
+    app.handle(ScanFinished(view_id=0, kept=True))
+
+    assert app.state.scans == []
+    assert app.state.scan_undecided is True
 
 
 @pytest.mark.parametrize("mid_scan", ["scanning", "undecided"])
@@ -1009,9 +1066,9 @@ def test_something_is_listening_for_a_browser_leaving(app):
     subscribed = app.server._client_disconnect_cb
 
     assert subscribed, "nothing is listening for a client disconnect"
-    assert any(
-        getattr(cb, "__self__", None) is app.controls for cb in subscribed
-    ), "the disconnect callback is not one of ours"
+    assert any(getattr(cb, "__self__", None) is app.controls for cb in subscribed), (
+        "the disconnect callback is not one of ours"
+    )
 
 
 def test_a_browser_leaving_reaches_the_app(app):
@@ -1681,7 +1738,7 @@ def test_a_discarded_scan_is_taken_back_out_of_the_map(app, questions):
     assert sent[-1] == [0, 1], "the discarded scan is still in the map"
 
 
-def test_a_scan_lost_to_the_hardware_is_taken_back_out(app):
+def test_a_scan_lost_to_the_hardware_is_taken_back_out(app, questions):
     from marimapper.ui.pipeline_events import PipelineStopped
 
     sent = scanning_live(app)
@@ -1690,6 +1747,7 @@ def test_a_scan_lost_to_the_hardware_is_taken_back_out(app):
     app.handle(Reconstructed([]))
 
     app.handle(PipelineStopped("gone"))
+    app.scanning.decide(2, save=False)
 
     assert sent[-1] == [0, 1]
 
@@ -2123,7 +2181,7 @@ def test_the_upload_folder_shows_only_for_a_driver_that_takes_a_map(app):
 
 
 def test_every_driver_download_has_a_button(app):
-    assert list(app.sidebar.export_driver_buttons) == ["PixelBlaze map", "FCMega map"]
+    assert list(app.sidebar.export_driver_buttons) == ["PixelBlaze map"]
 
 
 # ----------------------------------------- choosing the camera, and losing it

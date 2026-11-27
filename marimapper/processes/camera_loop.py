@@ -62,7 +62,6 @@ class StillLit(RuntimeError):
 
 
 class CameraLoop(Thread):
-
     @classmethod
     def open(
         cls,
@@ -216,7 +215,6 @@ class CameraLoop(Thread):
 
         try:
             while not self._exit_event.is_set():
-
                 if not self._request.empty():
                     led_ids, view_id, check_movement, backend, tolerance = (
                         self._request.get()

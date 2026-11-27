@@ -36,13 +36,22 @@ class Moved:
 
 
 class BaseQueue:
-
     def __init__(self, maxsize: int = 0, across_processes: bool = False):
         maker = ProcessQueue if across_processes else queue.Queue
         self._queue = maker(maxsize)
 
     def empty(self) -> bool:
         return self._queue.empty()
+
+    def drain(self) -> list:
+        """Everything waiting, never blocking: empty() then get() can wait
+        for good when another thread takes the last item in between."""
+        taken = []
+        while True:
+            try:
+                taken.append(self._queue.get_nowait())
+            except queue.Empty:
+                return taken
 
     def let_go_on_exit(self) -> None:
         """Let this process end without waiting for the queue to be read.
@@ -72,7 +81,6 @@ class FrameQueue(BaseQueue):
 
 
 class Queue2D(BaseQueue):
-
     def put(
         self, control: DetectionControlEnum, data: Union[LED2D, Moved, int, str, None]
     ) -> None:
@@ -84,14 +92,12 @@ class Queue2D(BaseQueue):
 
 @dataclass
 class ReconstructRequest:
-
     leds_2d: list
     interpolation_max_fill: int = 5
     interpolation_max_error: float = 0.2
 
 
 class QueueReconstruct(BaseQueue):
-
     def __init__(self):
         super().__init__(across_processes=True)
 
@@ -110,7 +116,6 @@ class ReconstructFailure:
 
 
 class Queue3D(BaseQueue):
-
     def __init__(self):
         super().__init__(across_processes=True)
 

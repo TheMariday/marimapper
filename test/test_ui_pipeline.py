@@ -172,7 +172,6 @@ def test_frame_queue_keeps_only_the_newest():
 
 
 class Alive:
-
     def is_alive(self):
         return True
 
@@ -880,6 +879,6 @@ def test_a_backend_still_being_built_is_not_reported_as_dead():
     """Half-built is not the same as broken."""
     pipeline = Pipeline()
     pipeline._backend = DiedOnItsOwn()
-    pipeline._starting = True
+    pipeline._backend_changing = True
 
     assert pipeline.poll() == []

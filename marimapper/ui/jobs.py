@@ -20,7 +20,6 @@ class Busy(RuntimeError):
 
 
 class Jobs:
-
     def __init__(self):
         self._finished: queue.Queue = queue.Queue()
         self._running: dict = {}  # lane -> what is going on in it

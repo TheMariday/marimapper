@@ -1,7 +1,10 @@
 # WLED Backend Tutorial
 
 WLED should work pretty much out of the box. Pick **WLED** from the **Backend Type** dropdown and set **Server** to
-your controller's IP address, it starts as `4.3.2.1`.
+your controller's IP address or its name, like `wled.local`. It starts as `4.3.2.1`.
+
+Connecting makes segment 0 cover the whole strip, removes segment 1 and turns every LED off. That is WLED's live
+state only: rebooting it, or loading a preset, puts your segments back.
 
 Press **Connect**, then **Configure**, and your chosen LED should blink.
 

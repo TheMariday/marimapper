@@ -6,7 +6,6 @@ def factory(led_count):
 
 
 class Backend:
-
     def __init__(self, led_count: int = 0):
         self._led_count = led_count
 

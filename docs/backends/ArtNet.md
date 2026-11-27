@@ -20,8 +20,9 @@ Oh, and that picking **ArtNet** from the **Backend Type** dropdown gives you the
 | Base universe        | `0`               | The universe your first fixture is on, the rest follow on     |
 | Channels per fixture | `4`               | How many channels each fixture has, all set to full to light it |
 | Server               | `255.255.255.255` | Where the packets go                                          |
-| Broadcast            | off               | Tick this if Server is a broadcast address, like the default |
+| Broadcast            | off               | Sends to a broadcast address. An address ending in `.255`, like the default, is sent as one anyway |
 
-Your fixtures need to be on universes one after the other, with no gaps.
+Your fixtures need to be on universes one after the other, with no gaps, and none split across two:
+a universe holds as many whole fixtures as fit in 512 channels, so 170 three-channel fixtures or 128 four-channel ones.
 
 Press **Connect**, then **Configure**, and your chosen LED should blink. If it doesn't, you now know as much as I do

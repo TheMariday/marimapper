@@ -14,7 +14,6 @@ STOP_TIMEOUT_SECONDS = 10
 
 
 class Reconstructor:
-
     def __init__(self, camera_model: str, camera_fov: int = 60, solver=SFM):
         """solver is the process class doing the work: SFM, or a stand-in."""
         self._camera_model = camera_model
@@ -43,9 +42,14 @@ class Reconstructor:
         if camera_model and camera_model != self._camera_model:
             self._camera_model = camera_model
             if self._sfm is not None:
+                # told to stop, not waited on: colmap finishes the set it has
+                # first, which held the loop up for as long. It answers into
+                # a queue nobody reads any more, so the old model's map can't
+                # land as the new one's.
                 self._sfm.stop()
-                self._sfm.join(timeout=STOP_TIMEOUT_SECONDS)
                 self._sfm = None
+                self._leds_3d.let_go_on_exit()
+                self._leds_3d = Queue3D()
             self._reconstructing = False
             self._discard_in_flight = False
             self._pending = None

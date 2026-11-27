@@ -7,7 +7,6 @@ MIN_TIMEOUT_SECONDS = 0.25
 
 
 class TimeoutController:
-
     def __init__(
         self,
         sample_size_min=10,

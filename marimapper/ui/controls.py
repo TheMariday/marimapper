@@ -12,7 +12,6 @@ from marimapper.ui.state import MMState
 
 
 class Controls:
-
     def __init__(self, server, sidebar, state: MMState, commands: CommandQueue, app):
         self._state = state
         self._commands = commands

@@ -87,8 +87,11 @@ class Pipeline:
         self._frames: Optional[FrameQueue] = None
         self._check_movement = True
         self._movement_tolerance = MOVEMENT_TOLERANCE
-        # half-built while a job opens something; not alive is not a failure then
-        self._starting = False
+        # a job is starting or stopping the backend: not alive is not a failure
+        # then. The backend's alone: the camera opens in a lane of its own, and
+        # one flag for both let either job's end clear it mid-way through the
+        # other, and hid every event for the minute a webcam can take to open
+        self._backend_changing = False
         self._updates = Queue2D()
         self._led_count = 0
 
@@ -123,39 +126,35 @@ class Pipeline:
 
     def open_camera(self, spec: Optional[CameraSpec]) -> None:
         """Open the camera for this spec, or close it for None. Raises why it can't."""
-        self._starting = True
+        self.stop_camera()
+
+        if spec is None:
+            return
+
+        frames = FrameQueue()
         try:
-            self.stop_camera()
+            camera = self._camera_loop.open(
+                device=spec.device,
+                dark_exposure=spec.exposure,
+                threshold=spec.threshold,
+                frame_queue=frames,
+                dark=spec.dark,
+                resolution=spec.resolution,
+                fourcc=spec.fourcc,
+                focus=spec.focus,
+                gain=spec.gain,
+            )
+        except Exception as failure:
+            logger.warning("could not open camera %s: %s", spec.device, failure)
+            raise PipelineError(
+                f"Could not open camera {spec.device}: {failure}"
+            ) from failure
 
-            if spec is None:
-                return
+        camera.add_output_queue(self._updates)
+        camera.start()
 
-            frames = FrameQueue()
-            try:
-                camera = self._camera_loop.open(
-                    device=spec.device,
-                    dark_exposure=spec.exposure,
-                    threshold=spec.threshold,
-                    frame_queue=frames,
-                    dark=spec.dark,
-                    resolution=spec.resolution,
-                    fourcc=spec.fourcc,
-                    focus=spec.focus,
-                    gain=spec.gain,
-                )
-            except Exception as failure:
-                logger.warning("could not open camera %s: %s", spec.device, failure)
-                raise PipelineError(
-                    f"Could not open camera {spec.device}: {failure}"
-                ) from failure
-
-            camera.add_output_queue(self._updates)
-            camera.start()
-
-            # published together: poll() runs meanwhile and must not see half
-            self._device, self._camera, self._frames = spec.device, camera, frames
-        finally:
-            self._starting = False
+        # published together: poll() runs meanwhile and must not see half
+        self._device, self._camera, self._frames = spec.device, camera, frames
 
     def start(
         self,
@@ -163,11 +162,11 @@ class Pipeline:
         check_movement: bool = True,
     ) -> int:
         """Open the LED backend, leaving the camera be. Returns its LED count."""
-        self._starting = True
+        self._backend_changing = True
         try:
             return self.start_backend(backend_factory, check_movement)
         finally:
-            self._starting = False
+            self._backend_changing = False
 
     def start_backend(self, backend_factory, check_movement) -> int:
         self.stop_backend()
@@ -182,18 +181,26 @@ class Pipeline:
             # it may hold a port or a thread already, and nothing else will close it
             if driver is not None:
                 backend_close(driver)
-            raise PipelineError(f"Could not open the LED backend: {failure}")
+            raise PipelineError(
+                f"Could not open the LED backend: {failure}"
+            ) from failure
 
-        self._backend = self._backend_loop(driver)
-        self._backend.start()
+        # started before it is published, so poll() never sees it not alive yet
+        loop = self._backend_loop(driver)
+        loop.start()
+        self._backend = loop
 
         return self._led_count
 
     def stop_backend(self) -> None:
         if self._backend is not None:
-            self._backend.stop()
-            self._backend.join(timeout=STOP_TIMEOUT_SECONDS)
-            self._backend = None
+            changing, self._backend_changing = self._backend_changing, True
+            try:
+                self._backend.stop()
+                self._backend.join(timeout=STOP_TIMEOUT_SECONDS)
+                self._backend = None
+            finally:
+                self._backend_changing = changing
 
     def stop_camera(self) -> None:
         """Close the camera and drop its unread detections, which belong to no view now."""
@@ -201,8 +208,8 @@ class Pipeline:
             self._camera.stop()
             self._camera.join(timeout=STOP_TIMEOUT_SECONDS)
 
-        while not self._updates.empty():
-            self._updates.get()
+        # never waits: poll() may be emptying it at the same moment
+        self._updates.drain()
 
         self._camera = None
         self._device = None
@@ -308,23 +315,29 @@ class Pipeline:
         """Everything that has happened since the last call. Never blocks."""
         events: list = []
 
-        if self._starting:
-            return events
-
-        # a dead backend is the pipeline falling over; a camera closing is not
-        if self._backend is not None and not self.connected():
-            self.stop()
+        # a dead backend is the backend falling over, and only that: the
+        # camera stays open, as it does when one stops answering mid-scan
+        backend = self._backend
+        if (
+            not self._backend_changing
+            and backend is not None
+            and not backend.is_alive()
+        ):
+            self.let_go_of_backend()
             events.append(PipelineStopped("The LED backend stopped unexpectedly"))
-            return events
 
-        while self._frames is not None and not self._frames.empty():
-            events.append(Frame(self._frames.get()))
+        # held once: a camera job may swap or drop the queue meanwhile
+        frames = self._frames
+        if frames is not None:
+            events.extend(Frame(jpeg) for jpeg in frames.drain())
 
         events.extend(self._reconstructor.poll())
 
-        while not self._updates.empty():
-            event = translate(*self._updates.get())
+        for update in self._updates.drain():
+            event = translate(*update)
             if isinstance(event, PipelineStopped):
+                if any(isinstance(said, PipelineStopped) for said in events):
+                    continue  # the scan finding it gone is the same news
                 self.let_go_of_backend()
             events.append(event)
 

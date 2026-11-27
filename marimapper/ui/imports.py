@@ -21,7 +21,10 @@ def span(detections: list) -> str:
 
 
 def scan_from(path: Path, view_id: int) -> Scan:
-    leds = load_detections(path, view_id)
+    try:
+        leds = load_detections(path, view_id)
+    except (OSError, UnicodeDecodeError):  # unreadable, or not text: not a map
+        return None
     if not leds:
         return None
 

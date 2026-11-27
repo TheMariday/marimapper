@@ -37,7 +37,6 @@ def from_a_person(handler):
 
 
 class CommandQueue:
-
     def __init__(self):
         self._queue: Queue = Queue()
 

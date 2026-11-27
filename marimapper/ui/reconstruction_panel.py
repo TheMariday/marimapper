@@ -54,7 +54,6 @@ def delay_text(seconds: float) -> str:
 
 
 class ReconstructionPanel:
-
     def __init__(self, gui: viser.GuiApi, state: MMState):
 
         with gui.add_folder("Reconstruct"):

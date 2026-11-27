@@ -17,7 +17,6 @@ The class is called `Backend`, the same as a custom one, but this time it gets t
 
 ```python
 class Backend:
-
     def __init__(self, fruit_1, fruit_2):
         pass
 

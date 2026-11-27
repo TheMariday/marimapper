@@ -39,7 +39,7 @@ def as_bright_as(rgb, target=PANEL_TEXT) -> tuple:
     towards = (255, 255, 255) if luminance(rgb) < want else (0, 0, 0)
 
     def mixed(amount):
-        return tuple(c + (t - c) * amount for c, t in zip(rgb, towards))
+        return tuple(c + (t - c) * amount for c, t in zip(rgb, towards, strict=True))
 
     low, high = 0.0, 1.0
     for _ in range(40):
@@ -159,7 +159,6 @@ def populate_theme(gui):
             icon="GitHub",
             href=REPOSITORY,
         ),
-
         TitlebarButton(
             text="Ko-fi",
             icon=None,

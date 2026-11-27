@@ -49,7 +49,8 @@ def test_reconstruction():
     assert len(map_3d) == 21
 
     check_dimensions(
-        map_3d, max_error=0.01  # needs to have a max deviation of less than 1%
+        map_3d,
+        max_error=0.01,  # needs to have a max deviation of less than 1%
     )
 
 
@@ -63,7 +64,8 @@ def test_sparse_reconstruction():
     assert len(map_3d) == 21
 
     check_dimensions(
-        map_3d, max_error=0.03  # needs to have a max deviation of less than 3%
+        map_3d,
+        max_error=0.03,  # needs to have a max deviation of less than 3%
     )
 
 
@@ -176,9 +178,9 @@ def test_the_cameras_survive_being_rescaled():
 
     assert views, "nothing was placed"
     for view in views:
-        assert np.all(
-            np.isfinite(view.position)
-        ), f"view {view.view_id} is {view.position}"
+        assert np.all(np.isfinite(view.position)), (
+            f"view {view.view_id} is {view.position}"
+        )
 
 
 def test_the_cameras_end_up_near_what_they_were_looking_at():
@@ -301,7 +303,7 @@ def a_cylinder_seen_from_all_round(seen_within=SEEN_WITHIN) -> list:
         )
         led.views = [
             view
-            for view, a in zip(views, angles)
+            for view, a in zip(views, angles, strict=True)
             if abs((a - angle + np.pi) % (2 * np.pi) - np.pi) <= seen_within
         ]
         leds.append(led)

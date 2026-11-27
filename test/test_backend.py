@@ -77,7 +77,7 @@ def test_fadecandy(monkeypatch):
     def get_client_patch(uri):
         class ClientPatch:
             def put_pixels(self, _):
-                pass
+                return True
 
         return ClientPatch()
 
@@ -85,7 +85,32 @@ def test_fadecandy(monkeypatch):
 
     from marimapper.backends.fadecandy import fadecandy_backend
 
-    fadecandy_backend.Backend("1.2.3.4")
+    assert fadecandy_backend.Backend("1.2.3.4").get_led_count() == 64
+    assert fadecandy_backend.Backend("1.2.3.4", 512).get_led_count() == 512
+
+
+def test_a_fadecandy_server_that_is_not_there_is_said_so(monkeypatch):
+    """The client answers False rather than raising, and was never asked."""
+    from marimapper.backends.fadecandy import fadecandy_backend, opc
+
+    class Nobody:
+        def __init__(self, _uri):
+            pass
+
+        def put_pixels(self, _):
+            return False
+
+    monkeypatch.setattr(opc, "Client", Nobody)
+
+    with pytest.raises(ConnectionError, match="fcserver"):
+        fadecandy_backend.Backend("localhost:7890")
+
+
+def test_a_fadecandy_count_nobody_could_have_is_refused():
+    from marimapper.backends.fadecandy import fadecandy_backend
+
+    with pytest.raises(RuntimeError, match="LEDs"):
+        fadecandy_backend.factory("localhost:7890", 0)()
 
 
 def test_wled(monkeypatch):
@@ -152,8 +177,7 @@ def test_fcmega(monkeypatch):
     import serial.tools.list_ports
 
     class SerialPatch:
-
-        def __init__(self, _):
+        def __init__(self, _, **_settings):
             self.is_open = True
 
         def write(self, _):
@@ -199,7 +223,7 @@ def test_fcmega_opens_the_port_by_the_path_linux_gives_it(monkeypatch):
     opened = []
 
     class SerialPatch:
-        def __init__(self, port):
+        def __init__(self, port, **_settings):
             opened.append(port)
             self.is_open = True
 
@@ -232,7 +256,7 @@ def test_pixelblaze(monkeypatch):
         def setActivePatternByName(self, _):
             pass
 
-    monkeypatch.setattr(pixelblaze_backend.pixelblaze, "Pixelblaze", PixelblazePatch)
+    monkeypatch.setattr(pixelblaze_backend, "client_class", lambda: PixelblazePatch)
 
     pixelblaze_backend.Backend("1.2.3.4")
 
@@ -424,7 +448,7 @@ def test_an_upload_the_controller_refuses_raises_its_reason():
 # --------------------------------------------- what each driver offers
 
 
-def test_pixelblaze_and_fcmega_offer_both_and_the_rest_neither():
+def test_pixelblaze_offers_both_and_the_rest_neither():
     from marimapper.backends import backend_utils
 
     offers = {
@@ -436,7 +460,6 @@ def test_pixelblaze_and_fcmega_offer_both_and_the_rest_neither():
     }
 
     assert offers.pop("PixelBlaze") == (True, True)
-    assert offers.pop("FCMega") == (True, True)
     assert set(offers.values()) == {(False, False)}
 
 
@@ -445,7 +468,6 @@ def test_every_driver_offering_a_download_is_listed():
 
     assert [spec.download_label() for spec in backend_utils.downloads()] == [
         "PixelBlaze map",
-        "FCMega map",
     ]
     assert backend_utils.by_download_label("PixelBlaze map").name == "PixelBlaze"
     assert backend_utils.by_download_label("nonsense") is None
@@ -523,7 +545,7 @@ def a_pixelblaze(monkeypatch):
 
     FakePixelblaze.missing_pattern = False
     FakePixelblaze.map_refused = False
-    monkeypatch.setattr(pixelblaze_backend.pixelblaze, "Pixelblaze", FakePixelblaze)
+    monkeypatch.setattr(pixelblaze_backend, "client_class", lambda: FakePixelblaze)
     return pixelblaze_backend.Backend
 
 

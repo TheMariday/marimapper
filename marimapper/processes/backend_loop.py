@@ -52,7 +52,6 @@ def backend_close(backend) -> bool:
 
 
 class BackendLoop(Thread):
-
     def __init__(self, led_backend):
         super().__init__()
         self._backend = led_backend
@@ -67,6 +66,8 @@ class BackendLoop(Thread):
         # whether anything here has driven the LEDs yet; until then the
         # controller's own show is left running, even through Disconnect
         self._touched = False
+        # whether the last blink failed, so a dead link is logged once
+        self._blink_failing = False
         self.daemon = True
 
     def call(self, fn, timeout: float = None):
@@ -83,7 +84,7 @@ class BackendLoop(Thread):
         try:
             return future.result(timeout=timeout)
         except NoAnswer:
-            raise BackendGone(f"no answer within {timeout:g}s")
+            raise BackendGone(f"no answer within {timeout:g}s") from None
         except BackendGone:
             raise
         except Exception as failure:  # the driver's own reason
@@ -125,16 +126,35 @@ class BackendLoop(Thread):
 
         while not self._exit_event.is_set():
             self.serve(led_backend, IDLE_SECONDS)
-            self.flash(led_backend)
+            self.blink(led_backend)
 
         # anyone still waiting is told now, not after a timeout
         self.refuse_waiting()
 
         if self._touched:
             logger.info("backend closing, blacking out")
-            self._off(led_backend, self._last)
-            time.sleep(1)  # give the backend a moment to apply it before we go
-        backend_close(led_backend)
+            try:
+                self._off(led_backend, self._last)
+                time.sleep(1)  # give the backend a moment to apply it
+            except Exception as failure:  # going anyway: it still gets closed
+                logger.warning("could not black out the LEDs: %s", failure)
+        try:
+            backend_close(led_backend)
+        except Exception as failure:
+            logger.warning("the LED driver failed to close: %s", failure)
+
+    def blink(self, led_backend) -> None:
+        """flash(), where a driver failing is said once and tried again, not
+        the end of the thread: one dropped packet while Configure blinked an
+        LED used to take the backend, and the camera with it, down."""
+        try:
+            self.flash(led_backend)
+        except Exception as failure:
+            if not self._blink_failing:
+                logger.warning("the LED driver failed blinking an LED: %s", failure)
+            self._blink_failing = True
+        else:
+            self._blink_failing = False
 
     def serve(self, led_backend, wait: float) -> None:
         """Do whatever has been asked, waiting up to `wait` for something."""

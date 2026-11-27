@@ -13,8 +13,8 @@ dependencies = [
     "viser==1.1.1",      # the UI leans on its tab and shutdown behaviour, which changed in 1.1
     "pycolmap==3.11.1", # 2 track is broken on > 3.12. see https://github.com/TheMariday/marimapper/issues/79
     "pyserial",          # required by fcmega
-    "pixelblaze-client", # required by pixelblaze           # required by wled
-    "requests",
+    "pixelblaze-client", # required by pixelblaze, imported only once one connects
+    "requests",          # required by wled
     "cv2-enumerate-cameras>=1.4.0",
 ]
 
@@ -37,9 +37,7 @@ license = {file = "LICENSE"}
 develop = [
     "pytest",
     "pytest-cov",
-    "black",
-    "flake8",
-    "flake8-bugbear"
+    "ruff",
     ]
 
 [project.urls]
@@ -59,10 +57,20 @@ omit = [
     ".venv/*"
     ]
 
-[tool.black]
-exclude = '''
-(/(
-    | venv
-    | .venv
-)/)
-'''
+[tool.ruff]
+# what black formatted to; long strings and comments may run to the lint limit
+line-length = 88
+target-version = "py312"
+extend-exclude = [
+    "marimapper/backends/fadecandy/opc.py",  # vendored: left as it came
+    "test/MariMapper-Test-Data",
+]
+
+[tool.ruff.lint]
+# flake8's pycodestyle and pyflakes checks, and bugbear, as before
+select = ["E", "W", "F", "B"]
+# imports below code: pixelblaze's warning filter and test helpers need it
+ignore = ["E402"]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 127

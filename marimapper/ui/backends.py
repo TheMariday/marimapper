@@ -25,7 +25,6 @@ def name_for(label: str) -> str:
 
 
 class BackendUI:
-
     def __init__(self, gui, name: str = None, saved: dict = None, on_change=None):
         """saved fills the settings in; on_change hears every change a person makes."""
         by_name = backend_utils.BY_NAME

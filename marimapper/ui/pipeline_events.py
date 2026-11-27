@@ -10,7 +10,6 @@ class PipelineError(RuntimeError):
 
 @dataclass
 class CameraSpec:
-
     device: int | str  # an index, or a network stream's address
     exposure: int = -10
     threshold: int = 128
@@ -26,7 +25,6 @@ class CameraSpec:
 
 @dataclass
 class Frame:
-
     jpeg: bytes
 
 
@@ -55,13 +53,11 @@ class ScanFinished:
 
 @dataclass
 class Reconstructed:
-
     leds_3d: list
 
 
 @dataclass
 class CameraLost:
-
     message: str
 
 
@@ -74,7 +70,6 @@ class ReconstructFailed:
 
 @dataclass
 class PipelineStopped:
-
     message: str
 
 

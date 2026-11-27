@@ -48,7 +48,7 @@ since the map is never saved. The tab says Reconstructing or Done.
 With Auto-reconstruct on, a scan is also reconstructed while it runs, so the
 map grows as it goes. When to ask is `Mapping`'s (`ui/mapping.py`), which
 also holds the map on show: `reconstruct_live` runs every tick and asks for one
-once the last has landed, the Delay (s) box's seconds have passed (0 by
+once the last has landed, the Delay (s) box's seconds have passed (1 by
 default), and the scan has found something new.
 
 One reconstruction at a time is the pipeline's job (its `Reconstructor`,
@@ -58,13 +58,15 @@ it, and goes when the result lands. Every request is answered -- the SFM
 process sends a `ReconstructFailure` when colmap raises, and the pipeline
 reports `ReconstructFailed` when the process dies -- so nothing is ever left
 waiting on a map that will not come. A failure keeps the last map and says
-so. `forget_reconstruction` drops whatever is on its way, for a project that
+so. Changing the lens model puts the solver down without waiting for it --
+colmap finishes the set it has first -- and gives the next one a fresh
+queue, so the old model's answer can never land as the new one's. `forget_reconstruction` drops whatever is on its way, for a project that
 has just closed or a set with fewer than two views; `clear_map` does that
 and empties the scene. The app's `reconstructing` flag is set from the
 pipeline's whenever a result or failure arrives. Every reconstruction while a scan is in flight -- live, or because a
 setting changed -- includes what it has found so far
 (`leds_to_reconstruct`). Kept, it gets one last full reconstruction;
-discarded, or lost to the hardware, the map is rebuilt without it. Fewer
+discarded, the map is rebuilt without it. Fewer
 than two views is never handed to colmap, which cannot place anything from
 one: the map is simply empty until a second scan. The Reconstruction tab lists every
 scan with the strip it produced, and any of them can be switched off to see
@@ -100,7 +102,8 @@ Exports are downloaded by the browser; nothing is written beside the project.
 - **2D map ‹view›** — the map flattened to the View chosen beside it, as one
   `index,u,v` CSV from 0 to 1, along X, Y or Z with its shape kept.
   Greyed out on None
-- **3D map** — `index,x,y,z` with normals and per-LED error
+- **3D map** — `index,x,y,z` with normals and per-LED error, as a CSV or
+  as a PLY point cloud with one vertex per LED index
 - **‹Driver› map** — one per LED driver that has its own map file, whichever
   driver is in use: today a Pixelblaze pixel map
 
@@ -156,7 +159,10 @@ after `CALL_TIMEOUT_SECONDS` (5s) -- so the driver is still only ever
 touched by the one thread that owns it, and the LED is on before anyone
 looks. A backend that hangs or fails mid-scan ends the scan with
 `UNANSWERED`, which the pipeline turns into `PipelineStopped` and answers by
-dropping the backend without waiting on it.
+dropping the backend without waiting on it. A backend thread found dead
+between scans is dropped the same way, and only it: the camera stays open.
+The backend thread itself survives a driver raising while it blinks the
+Configure LED; it logs it once and tries again.
 
 ## The layout
 
@@ -318,6 +324,7 @@ Everything is in `ui/exports.py`. Add a function returning a `Download`
 
 ```python
 MY_FORMAT = "Thing file"
+
 
 def my_format(leds_3d: list) -> Download:
     if not leds_3d:
@@ -511,7 +518,7 @@ Patterns worth copying:
 
 - `test_controls.py` — a click queues work and does nothing else
 - `test_app_events.py` — real `MarimapperUI`, events in, state out
-- `test_scan_sync.py` — a real `BackendLoop` thread against a camera stand-in
+- `test_backend_loop.py` — a real `BackendLoop` thread against a driver stand-in
 - `test_camera_loop.py` — a real `CameraLoop` thread against a fake camera,
   asserting the exposure it leaves the hardware in
 - `test_configure.py` — the dialogue, against a stand-in for one client
@@ -521,8 +528,9 @@ Patterns worth copying:
 - `test_ui_pipeline.py` — fake loops, asserting what was built and asked for
 - `test_reconstruction.py` — real colmap on real fixtures, 1% accuracy
 
-Before committing: `pytest test/`, `pyflakes marimapper/ test/`, and `black`
-on the files you touched — only those; the repo is not uniformly formatted.
+Before committing: `pytest test/`, `ruff check .` and `ruff format .` --
+the lint workflow checks both, at the version in `uv.lock`; the rules are
+in `pyproject.toml` under `[tool.ruff]`.
 
 ## Things that will bite you
 
@@ -535,7 +543,11 @@ called `processes` because SFM is one. A thread cannot be killed — `stop()`
 sets an Event and `join()` waits.
 
 **A crash in a driver takes the session with it.** That is the price of
-threads. It used to kill one process and leave the UI to report it.
+threads: a driver that segfaults or hangs its thread is not contained. One
+that raises is -- every call into it is caught, and so is every part of the
+loop's tick (`MarimapperUI.safely`), so a failure is logged or shown rather
+than ending the process. A save that fails is said once and retried, and
+switching project refuses rather than leave unsaved changes behind.
 
 **Hardware opens before its thread starts.** `CameraLoop.open()` and
 `backend_factory()` run on the caller's thread so a failure raises with the
@@ -665,11 +677,14 @@ tried, not missed. Only a scan that found nothing is discarded unasked.
 `abandon_capture` drops the question too, and a scan the app has already
 given up on is not brought back by its ending arriving afterwards. The
 hardware falling over -- a scan that failed, a camera lost, a backend gone
-or disconnected -- goes through `Scanning.halt()`, the one place a scan is
-stopped from outside. It clears `scanning` and the capture together, and
-leaves an undecided scan alone: it had finished, and everything it found is
-already in the app. Only `Scanning` writes `scanning`. A camera lost (`Cameras.lost`) and a backend
-gone (`LedBackend.gone`) both start with `app.hardware_lost()`, which halts
+or disconnected -- goes through `Scanning.halt(reason)`, the one place a scan
+is stopped from outside. It clears `scanning`; a scan that had found
+something is asked about the same way, saying why it ended, and saved it is
+cut to what it reached as a stopped one is -- one LED that would not go out
+at the end of an hour's sweep used to throw the hour away. One that found
+nothing is dropped. An undecided scan is left alone: it had finished, and
+everything it found is already in the app. Only `Scanning` writes `scanning`. A camera lost (`Cameras.lost`) and a backend
+gone (`LedBackend.gone`) both start with `app.hardware_lost(reason)`, which halts
 the scan and closes Configure; each then puts down its own part.
 
 **The project cannot change mid-scan.** `MMState.mid_scan()` is true while a
@@ -709,6 +724,4 @@ every way of recognising a camera had a platform it fails on.
 - Nothing stops a driver except the loop that owns it. If a driver is ever
   built somewhere other than `pipeline.start_backend`, it needs a
   `backend_close` on the way out or it keeps its port and its thread.
-- The CI workflows only trigger on `main`, so nothing on this branch has
-  ever run them.
 - `backends/fadecandy/opc.py` is vendored third-party code. Leave it alone.

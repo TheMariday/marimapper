@@ -22,6 +22,7 @@ class Projects:
         self._app = app
         self._state = app.state
         self._save_due_at = None  # when a save_soon() falls due
+        self._save_failing = False  # said once, not every retry
 
     def refuse_while_scanning(self) -> None:
         if self._state.mid_scan():
@@ -34,14 +35,14 @@ class Projects:
         """Open a saved project, once the backend is down."""
         self.refuse_while_scanning()
         logging.info("Marimapper UI loading project")
-        self.save()
+        self.save_before_leaving()
         self._app.led_backend.disconnect(then=lambda: self.opened(name))
 
     @needs_the_camera
     def new(self, name: str) -> None:
         """Start an empty project, once the backend is down."""
         self.refuse_while_scanning()
-        self.save()
+        self.save_before_leaving()
         self._app.led_backend.disconnect(then=lambda: self.started(name))
 
     def opened(self, name: str) -> None:
@@ -49,7 +50,7 @@ class Projects:
             self._state.load_json(project.load(name))
         except (OSError, ValueError, TypeError, KeyError) as broken:
             # load_json is all or nothing, so the open project is intact
-            raise PipelineError(f"Could not open {name}: {broken}")
+            raise PipelineError(f"Could not open {name}: {broken}") from broken
 
         self.switched(name)
         # the map is never saved, so build one whatever auto-reconstruct says
@@ -90,8 +91,9 @@ class Projects:
         try:
             found = imports.scans_from(directory)
         except imports.NothingToImport as empty:
-            raise PipelineError(str(empty))
+            raise PipelineError(str(empty)) from empty
 
+        self.save_before_leaving()
         self.started(name)
         self._state.scans = found
         self._app.mapping.request_reconstruction()
@@ -100,7 +102,7 @@ class Projects:
     def rename(self, old: str, new: str) -> None:
         """Rename a project; the open one is saved first."""
         if old == self._state.name:
-            self.save()
+            self.save_before_leaving()
 
         project.rename(old, new)
 
@@ -113,18 +115,45 @@ class Projects:
         project.delete(name)
         self._app.notify_all(f"Deleted project {name}")
 
+    def save_before_leaving(self) -> None:
+        """Save, or refuse to go: what isn't on disk would be lost."""
+        if not self.save():
+            raise PipelineError(
+                f"{self._state.name} could not be saved, so it stays open"
+            )
+
     def save_soon(self) -> None:
         """Save within SAVE_SOON_SECONDS, however many more changes come first."""
         if self._save_due_at is None:
             self._save_due_at = time.time() + SAVE_SOON_SECONDS
 
-    def save(self) -> None:
+    def save(self) -> bool:
+        """Write it now. A failure is said, once, and tried again soon: what is
+        not on disk yet is still in memory, and a full disk or a pulled drive
+        used to end the process and take it all with it."""
         self._save_due_at = None
         if not self._state.name:
-            return
+            return True
 
-        project.save(self._state.name, self._state.to_json())
+        try:
+            project.save(self._state.name, self._state.to_json())
+        except OSError as failure:
+            logging.exception("could not save the project")
+            if not self._save_failing:
+                self._app.notify_all(
+                    f"Could not save {self._state.name}: {failure}. "
+                    "Trying again; nothing is lost while marimapper stays open.",
+                    error=True,
+                )
+            self._save_failing = True
+            self.save_soon()
+            return False
+
+        if self._save_failing:
+            self._app.notify_all(f"Saved {self._state.name} again.")
+        self._save_failing = False
         logging.info("Marimapper UI saved project")
+        return True
 
     def tick(self) -> None:
         if self._state.take_project_changed():

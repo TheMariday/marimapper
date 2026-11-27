@@ -88,7 +88,15 @@ BACKENDS = (
     BackendSpec(
         "FadeCandy",
         fadecandy_backend.factory,
-        (Setting("server", "Server", "localhost:7890", "host:port of the server."),),
+        (
+            Setting("server", "Server", "localhost:7890", "host:port of the server."),
+            Setting(
+                "led_count",
+                "LEDs",
+                fadecandy_backend.DEFAULT_LED_COUNT,
+                "How many LEDs the server drives: 64 per output, 512 on one board.",
+            ),
+        ),
         driver=fadecandy_backend.Backend,
     ),
     BackendSpec(
@@ -129,6 +137,7 @@ def use_custom_backend(path) -> str:
         driver=lambda: custom_backend.load_custom_class(path),
     )
 
-    BACKENDS = (spec,) + BACKENDS
+    # named twice, the file is offered once: its newest reading
+    BACKENDS = (spec,) + tuple(found for found in BACKENDS if found.name != spec.name)
     BY_NAME = {found.name: found for found in BACKENDS}
     return spec.name

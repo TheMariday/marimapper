@@ -16,14 +16,14 @@ MARK_WIDTH = 640
 MARKER_SIZE = 100
 
 
-def contour_brightness(image: np.ndarray, contour: np.ndarray) -> int:
+def contour_brightness(image: np.ndarray, contour: np.ndarray) -> tuple:
     """The sum of all pixels within a contour, masked within its bounding box."""
     x, y, width, height = cv2.boundingRect(contour)
     region = image[y : y + height, x : x + width]
     mask = np.zeros(region.shape[:2], dtype=np.uint8)
     cv2.drawContours(mask, [contour], -1, 255, -1, offset=(-x, -y))
     masked_image = cv2.bitwise_and(region, region, mask=mask)
-    return cv2.sumElems(masked_image)
+    return cv2.sumElems(masked_image)  # per channel: only the first is used
 
 
 def find_led_in_image(image: np.ndarray, threshold: int = 128) -> Optional[Point2D]:
@@ -44,13 +44,13 @@ def find_led_in_image(image: np.ndarray, threshold: int = 128) -> Optional[Point
 
     moments = cv2.moments(brightest_contour)
 
-    center_u = moments["m10"] / max(moments["m00"], 0.00001)
-    center_v = moments["m01"] / max(moments["m00"], 0.00001)
-
-    # I am not sure why this is the case but sometimes is
-    # Am I going to find out why, no, no I am not
-    if center_u == 0 or center_v == 0:
+    # a contour with no area (a line of pixels, or one pixel) has no centre
+    # by its moments: dividing by nothing put it at the frame's top left
+    if moments["m00"] <= 0:
         return None
+
+    center_u = moments["m10"] / moments["m00"]
+    center_v = moments["m01"] / moments["m00"]
 
     img_height, img_width = image.shape
 

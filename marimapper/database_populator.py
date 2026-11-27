@@ -106,7 +106,7 @@ def populate_database(
         ]
         logger.debug(f"populated {len(image_ids)} views from one camera")
 
-        for image_id, keypoints in zip(image_ids, features):
+        for image_id, keypoints in zip(image_ids, features, strict=True):
             db.write_keypoints(image_id, keypoints.astype(np.float32))
 
         for view_1_id, view_2_id in combinations(views, 2):

@@ -313,6 +313,7 @@ def test_a_failed_scan_leaves_no_camera_behind(app):
     app.handle(Detected(4, found=True, view_id=0, point=(0.2, 0.3)))
 
     app.handle(ScanFailed("the camera fell over"))
+    app.scanning.decide(0, save=False)  # what it found was asked about
 
     assert app.scene_feed.unplaced_views() == []
 

@@ -67,10 +67,10 @@ class LedBackend:
         # read on the loop, so the job touches nothing shared
         try:
             factory = self.ui.factory()
-        except (
-            Exception
-        ) as failure:  # a setting the driver refuses, like ArtNet's counts
-            raise PipelineError(f"Could not open the LED backend: {failure}")
+        except Exception as failure:  # a setting the driver refuses, like ArtNet's
+            raise PipelineError(
+                f"Could not open the LED backend: {failure}"
+            ) from failure
         start = partial(self._pipeline.start, backend_factory=factory)
 
         self._state.connecting = True
@@ -132,13 +132,13 @@ class LedBackend:
             self._app.cameras.refresh()
 
     def fell_over(self, event: PipelineStopped) -> None:
-        self.gone()
+        self.gone(event.message)
         self._app.notify_all(event.message, error=True)
 
-    def gone(self) -> None:
+    def gone(self, reason: str = "") -> None:
         """Whichever way it went, nothing that needed it carries on."""
         # closing Configure puts out its LED, so before forgetting which
-        self._app.hardware_lost()
+        self._app.hardware_lost(reason)
         self._state.uploading_map = False
         self._state.backend_connected = False
         self._state.backend_leds = 0

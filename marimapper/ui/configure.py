@@ -26,8 +26,7 @@ WINDOWS_EXPOSURE_NOTE = (
     "-6 is 1/64 s, -10 about 1/1000 s"
 )
 LINUX_EXPOSURE_NOTE = (
-    "Exposure is usually tenths of a millisecond, usually 3 to 2000 or so: "
-    "100 is 10 ms"
+    "Exposure is usually tenths of a millisecond, usually 3 to 2000 or so: 100 is 10 ms"
 )
 # anywhere else, both: which one applies isn't known
 EXPOSURE_NOTE = f"- {WINDOWS_EXPOSURE_NOTE}\n- {LINUX_EXPOSURE_NOTE}"

@@ -25,7 +25,6 @@ def say(message: str) -> None:
 
 
 class Backend:
-
     settings = (
         Setting(
             "skip_first_off",

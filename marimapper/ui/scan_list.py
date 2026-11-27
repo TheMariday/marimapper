@@ -122,7 +122,6 @@ class Row:
 
 
 class ScanList:
-
     def __init__(self, gui: viser.GuiApi, container, commands: CommandQueue, app):
         self._gui = gui
         self._container = container

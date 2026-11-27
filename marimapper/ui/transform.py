@@ -14,7 +14,6 @@ IDENTITY_WXYZ = (1.0, 0.0, 0.0, 0.0)
 
 @dataclass
 class Transform:
-
     position: tuple = ORIGIN
     wxyz: tuple = IDENTITY_WXYZ
 

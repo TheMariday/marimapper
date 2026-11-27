@@ -13,10 +13,14 @@ def load_detections(filename: Path, view_id) -> typing.Optional[list[LED2D]]:
     if not filename.suffix == ".csv":
         return None
 
-    with open(filename, "r") as f:
+    # utf-8-sig: a spreadsheet saving it puts a byte-order mark before "index"
+    with open(filename, "r", encoding="utf-8-sig") as f:
         lines = f.readlines()
 
-    headings = lines[0].strip().split(",")
+    if not lines:
+        return None
+
+    headings = [heading.strip() for heading in lines[0].strip().split(",")]
 
     if headings != ["index", "u", "v"]:
         return None
@@ -24,7 +28,6 @@ def load_detections(filename: Path, view_id) -> typing.Optional[list[LED2D]]:
     leds = []
 
     for i in range(1, len(lines)):
-
         line = lines[i].strip().split(",")
 
         try:
@@ -49,7 +52,7 @@ def leds_2d_csv(leds: list[LED2D]) -> str:
     lines = ["index,u,v"]
 
     for led in sorted(leds, key=lambda led_t: led_t.led_id):
-        lines.append(f"{led.led_id}," f"{led.point.u():f}," f"{led.point.v():f}")
+        lines.append(f"{led.led_id},{led.point.u():f},{led.point.v():f}")
 
     return "\n".join(lines)
 

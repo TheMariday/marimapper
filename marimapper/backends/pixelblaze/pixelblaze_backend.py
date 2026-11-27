@@ -1,13 +1,5 @@
 import logging
-
-# see https://github.com/TheMariday/marimapper/issues/78
-# why this is a UserWarning and not a DepreciationWarning is beyond me...
 import warnings
-
-with warnings.catch_warnings():
-    warnings.filterwarnings("ignore", category=UserWarning, module="py_mini_racer")
-    import pixelblaze
-
 import json
 from ipaddress import ip_address
 from functools import partial
@@ -18,6 +10,18 @@ MAP_FILE = "pixelblaze_map.json"
 # A pixelblaze map has a slot for every LED on the strip, so the ones that
 # were never placed need a coordinate anyway.
 UNPLACED_COORDINATE = [0.0, 0.0, 0.0]
+
+
+def client_class():
+    """The pixelblaze client, imported when one is connected: it brings a
+    JavaScript engine with it, which every start paid for otherwise."""
+    # see https://github.com/TheMariday/marimapper/issues/78
+    # why this is a UserWarning and not a DepreciationWarning is beyond me...
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=UserWarning, module="py_mini_racer")
+        import pixelblaze
+
+    return pixelblaze.Pixelblaze
 
 
 def factory(server):
@@ -46,7 +50,6 @@ def coordinates(positions: dict, led_count: int = 0) -> list:
 
 
 class Backend:
-
     def __init__(self, pixelblaze_ip: str):
 
         try:
@@ -54,9 +57,9 @@ class Backend:
         except ValueError:
             raise RuntimeError(
                 f"Pixelblaze backend failed to start due as {pixelblaze_ip} is not a valid IP address"
-            )
+            ) from None
 
-        self.pb = pixelblaze.Pixelblaze(pixelblaze_ip)
+        self.pb = client_class()(pixelblaze_ip)
         try:
             self.pb.setActivePatternByName(
                 "marimapper"
@@ -66,7 +69,7 @@ class Backend:
                 raise RuntimeError(
                     "Pixelblaze may have failed to find the effect 'marimapper'. "
                     "Have you uploaded marimapper.epe to your controller?"
-                )
+                ) from e
             else:
                 raise e
 

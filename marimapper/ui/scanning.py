@@ -106,6 +106,8 @@ class Scanning:
         self._app.pipeline.abort_scan()
 
     def finished(self, event: ScanFinished) -> None:
+        if self.is_capture(event.view_id) and self.capture.undecided:
+            return  # already ended and asked about: the question stands
         stopped = self._state.scan_stopping
         self._state.scanning = False
         self._state.scan_stopping = False
@@ -159,14 +161,37 @@ class Scanning:
         self.capture = None
 
     def failed(self, event: ScanFailed) -> None:
-        self.halt()
-        self._app.tell_all(event.message)
+        if not self.halt(event.message):
+            self._app.tell_all(event.message)
 
-    def halt(self) -> None:
-        """Stop here, whatever stopped it: the one place a scan is stopped from outside."""
+    def halt(self, reason: str = "") -> bool:
+        """Stop here, whatever stopped it: the one place a scan is stopped from outside.
+
+        A scan that had found something is asked about, as a stopped one is:
+        one LED that wouldn't go out at the end of an hour's sweep used to
+        throw the whole hour away. True if it was asked about.
+        """
         self._state.scanning = False
         self._state.scan_stopping = False
+        capture = self.capture
+        if capture is not None and not capture.undecided and capture.found() > 0:
+            self.ask_after_failure(reason)
+            return True
         self.abandon_running()
+        return False
+
+    def ask_after_failure(self, reason: str) -> None:
+        """Hold a scan the hardware ended early, and ask whether to keep what it found."""
+        name, found = self.name(self.capture.view_id), self.capture.found()
+        why = f" ({reason.rstrip('.')})" if reason else ""
+        question = (
+            f"{name} ended early{why}, having found {found} LEDs. Save what it found?"
+        )
+        # stopped: only what it reached is recorded as swept
+        self.capture.wait_for_answer(True, question)
+        self._undecided_changed()
+        for client in self._app.server.get_clients().values():
+            self.ask(client)
 
     def abandon_running(self) -> None:
         """Give up on a scan still running. One waiting on an answer is left alone."""

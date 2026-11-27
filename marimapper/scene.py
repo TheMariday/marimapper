@@ -269,7 +269,6 @@ def wall_grid(points: np.ndarray, levels: dict, wall: str):
 
 
 class SceneRenderer:
-
     def __init__(self, scene: viser.SceneApi, camera_fov: int = 60):
         self._scene = scene
         self._camera_fov = camera_fov

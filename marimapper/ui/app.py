@@ -155,20 +155,31 @@ class MarimapperUI:
             except Exception:  # a bad command must not take the UI down
                 logging.exception("%s failed", commands.describe(command))
 
-        for event in self.pipeline.poll():
-            self.handle(event)
+        for event in self.safely("polling the pipeline", self.pipeline.poll) or ():
+            self.safely(f"handling {type(event).__name__}", self.handle, event)
 
-        self.cameras.watch(self.camera_watcher)
-        self.cameras.check_opening(time.time())
+        self.safely("watching the cameras", self.cameras.watch, self.camera_watcher)
+        self.safely("waiting on the camera", self.cameras.check_opening, time.time())
 
-        self.mapping.reconstruct_live()
-        self.scene_feed.draw()
+        self.safely("reconstructing live", self.mapping.reconstruct_live)
+        self.safely("drawing the scene", self.scene_feed.draw)
 
-        self.projects.tick()
+        self.safely("saving", self.projects.tick)
 
         if self.state.dirty():
             self.state.redrawn()
-            self.render()
+            self.safely("drawing the sidebar", self.render)
+
+    def safely(self, what: str, work, *args):
+        """One part of the tick, which failing must not take the rest down:
+        it used to end the process, scans and all. Returns what work did."""
+        try:
+            return work(*args)
+        except (PipelineError, Busy) as failure:
+            self.notify_all(str(failure), error=True)
+        except Exception:
+            logging.exception("%s failed", what)
+        return None
 
     def apply(self, command):
         if self.jobs.busy(jobs.CAMERA) and commands.wants_the_camera(command):
@@ -212,9 +223,10 @@ class MarimapperUI:
         )
         self.camera_panel.render(self.state)
 
-    def hardware_lost(self):
-        """The camera or the backend has gone: the scan and Configure stop."""
-        self.scanning.halt()
+    def hardware_lost(self, reason: str = ""):
+        """The camera or the backend has gone: the scan and Configure stop.
+        A scan that found something is asked about, saying why it ended."""
+        self.scanning.halt(reason)
         self.configure.stop()
 
     def notify_all(self, message: str, error: bool = False):
@@ -275,7 +287,7 @@ class MarimapperUI:
                 self.pipeline.led_count(),
             )
         except (exports.NothingToExport, exports.NoSuchExport) as why:
-            raise PipelineError(str(why))
+            raise PipelineError(str(why)) from why
 
         named = f"{project.slugify(self.state.name)}_{download.filename}"
         (client or self.server).send_file_download(

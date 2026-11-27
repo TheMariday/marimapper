@@ -256,9 +256,9 @@ def test_the_starting_view_takes_in_the_whole_grid():
             depth = seen @ forward
             assert depth > 0, "behind the view"
             assert abs(seen @ right) / depth < reach, f"corner {x, z} off the side"
-            assert (
-                abs(seen @ up) / depth < reach
-            ), f"corner {x, z} off the top or bottom"
+            assert abs(seen @ up) / depth < reach, (
+                f"corner {x, z} off the top or bottom"
+            )
 
 
 def test_the_floor_is_laid_in_the_plane_the_scene_stands_on():
@@ -706,9 +706,9 @@ def test_a_camera_is_made_inside_a_frame_already_in_place():
     assert scene.paths.index(frame) < scene.paths.index(f"{frame}/camera")
     assert scene.made[frame]["position"] == row_position(0, row_spacing())
     assert scene.made[frame]["wxyz"] == ROW_ROTATION
-    assert (
-        "position" not in scene.made[f"{frame}/camera"]
-    ), "the camera sits at its frame"
+    assert "position" not in scene.made[f"{frame}/camera"], (
+        "the camera sits at its frame"
+    )
 
 
 def test_a_camera_the_map_moves_is_moved_not_made_again():
