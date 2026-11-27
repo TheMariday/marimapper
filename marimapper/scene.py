@@ -12,9 +12,11 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import viser
+import viser.transforms
 
 from marimapper import palette
 from marimapper.led import LED3D, get_all_views, get_distance
+from marimapper.projection import ALONG_X, ALONG_Y, ALONG_Z, flattened_axis
 
 LED_COLOR_GREY = (204, 204, 204)
 NORMAL_LENGTH = 0.2
@@ -63,6 +65,29 @@ ROW_DISTANCE = GRID_SIZE / 2
 # grid in sight at viser's 75 degree field of view
 START_POSITION = (0.0, 26.0, 44.0)
 START_LOOK_AT = (0.0, 0.0, 0.0)
+
+# the map flattened onto the floor or a wall: seen along y, z or x,
+# whichever is chosen. In the world, not under the map's handle: a shadow
+# stays on its wall while the map is dragged, and follows it there.
+SHADOW_ROOT = "/shadows"
+# each wall, the floor too, stands this far from the map's nearest LED, in
+# LED spacings, with a grid of its own as big as the shadow: never the floor
+# grid's, which a big map or one dragged away from the origin overhangs
+SHADOW_MARGIN = 5.0
+# a shadow's LEDs in their own colours, this bright: dots lined up across the
+# three views read as the same LED
+SHADOW_BRIGHTNESS = 0.5
+SHADOW_POINT_SIZE = POINT_SIZE * 0.8
+SHADOW_STRIP_COLOR = (110, 110, 110)
+SHADOW_GRID_CELL_COLOR = (45, 45, 45)
+SHADOW_GRID_SECTION_COLOR = (70, 70, 70)
+# viser fades a grid out 100 from the camera by default, which cut the far
+# end off a big map's wall: far enough that nothing in reach fades
+SHADOW_GRID_FADE = 10_000.0
+
+X, Y, Z = 0, 1, 2
+# view -> the wall its shadow falls on
+WALLS = {ALONG_Y: "floor", ALONG_Z: "back", ALONG_X: "side"}
 
 
 @dataclass
@@ -181,6 +206,68 @@ def strip_segments(leds: list[LED3D]) -> np.ndarray:
     return np.array(segments) if segments else np.empty((0, 2), dtype=int)
 
 
+def world_positions(local: np.ndarray, position=None, wxyz=None) -> np.ndarray:
+    """Where the map's handle puts these points: rotated, then moved."""
+    points = np.asarray(local, dtype=float).reshape(-1, 3)
+    if wxyz is not None:
+        rotation = viser.transforms.SO3(np.asarray(wxyz, dtype=float)).as_matrix()
+        points = points @ rotation.T
+    if position is not None:
+        points = points + np.asarray(position, dtype=float)
+    return points
+
+
+def shadow_levels(points: np.ndarray) -> dict:
+    """wall -> where it stands along the axis it flattens.
+
+    Below the map, behind it and to its left, from where a browser starts, so
+    the map never hides them; each the same margin clear of it, wherever the
+    map is dragged, so none jumps as it moves.
+    """
+    low = points.min(axis=0)
+    return {
+        "floor": low[Y] - SHADOW_MARGIN,
+        "back": low[Z] - SHADOW_MARGIN,
+        "side": low[X] - SHADOW_MARGIN,
+    }
+
+
+def flattened(points: np.ndarray, axis: int, level: float) -> np.ndarray:
+    """The points pressed flat onto the plane where `axis` is `level`."""
+    flat = np.array(points, dtype=float)
+    flat[:, axis] = level
+    return flat
+
+
+def wall_grid(points: np.ndarray, levels: dict, wall: str):
+    """(plane, width, height, centre) of a wall's grid: the shadow, a margin
+    round it, and down to the floor and back to the other wall, so the three
+    meet in a corner."""
+    high = points.max(axis=0) + SHADOW_MARGIN
+    floor, back, side = levels["floor"], levels["back"], levels["side"]
+
+    if wall == "floor":
+        return (
+            "xz",
+            high[X] - side,
+            high[Z] - back,
+            ((side + high[X]) / 2, floor, (back + high[Z]) / 2),
+        )
+    if wall == "back":
+        return (
+            "xy",
+            high[X] - side,
+            high[Y] - floor,
+            ((side + high[X]) / 2, (floor + high[Y]) / 2, back),
+        )
+    return (
+        "zy",
+        high[Z] - back,
+        high[Y] - floor,
+        (side, (floor + high[Y]) / 2, (back + high[Z]) / 2),
+    )
+
+
 class SceneRenderer:
 
     def __init__(self, scene: viser.SceneApi, camera_fov: int = 60):
@@ -197,6 +284,9 @@ class SceneRenderer:
         self._views: list = []
         self._gizmos: dict = {}
         self._handle_shown: dict = {}  # map index -> whether its handle shows
+        self._shadow_root = None  # where the shadow on show is drawn under
+        self._shadows_held = None  # its map, so the id in its key cannot be reused
+        self._shadow_nodes: set = set()  # its parts, to take down
 
         scene.set_up_direction("+y")
         scene.add_frame("/origin", axes_length=1.0, axes_radius=0.01)
@@ -250,6 +340,7 @@ class SceneRenderer:
     def clear(self):
         """Forget the map, and the way anyone had turned it."""
         self.render([])
+        self.render_shadows([])
         for gizmo in self._gizmos.values():
             gizmo.remove()
         self._gizmos = {}
@@ -331,6 +422,95 @@ class SceneRenderer:
             self._drawn.pop(f"{root}/map", None)
 
         self._paths = wanted
+
+    def render_shadows(self, leds: list, transform=None, view: str = ALONG_Y) -> None:
+        """The chosen view's shadow on its wall, as the handle has the map now.
+        Nothing for any other view (none), or with no map.
+
+        Sent through _put like everything else, under the wall's root: its key
+        is the map and the handle.
+        """
+        root = key = None
+        if leds and view in WALLS:
+            moved = None if transform is None else (transform.position, transform.wxyz)
+            root, key = f"{SHADOW_ROOT}/{WALLS[view]}", (id(leds), moved)
+
+        if root != self._shadow_root:
+            self.take_shadow_down()
+        if root is None:
+            return
+        self._shadow_root, self._shadows_held = root, leds
+        self._put(root, key, lambda: self.cast_shadow(leds, transform, view))
+
+    def take_shadow_down(self) -> None:
+        """Remove the shadow on show, and forget it was drawn."""
+        for path in self._shadow_nodes:
+            self._scene.remove_by_name(path)
+        self._shadow_nodes = set()
+        if self._shadow_root is not None:
+            self._drawn.pop(self._shadow_root, None)
+        self._shadow_root = None
+
+    def cast_shadow(self, leds: list, transform, view: str) -> None:
+        """Draw the shadow, and take down any part of the last one it lacks."""
+        placed = [led for led in leds if led.has_position()]
+        wanted = self.draw_shadow(placed, view, transform) if placed else set()
+
+        for path in self._shadow_nodes - wanted:
+            self._scene.remove_by_name(path)
+        self._shadow_nodes = wanted
+
+    def draw_shadow(self, leds: list, view: str, transform=None) -> set:
+        """One view's dots, strips and wall grid. Returns their paths."""
+        points = world_positions(
+            [led.point.position for led in leds],
+            None if transform is None else transform.position,
+            None if transform is None else transform.wxyz,
+        )
+        colors = (
+            np.array([led.get_color() for led in leds], dtype=float) * SHADOW_BRIGHTNESS
+        ).astype(np.uint8)
+        segments = strip_segments(leds)
+        levels = shadow_levels(points)
+
+        paths = set()
+        wall = WALLS[view]
+        root = f"{SHADOW_ROOT}/{wall}"
+        flat = flattened(points, flattened_axis(view), levels[wall])
+
+        self._scene.add_point_cloud(
+            f"{root}/leds",
+            points=flat,
+            colors=colors,
+            point_size=SHADOW_POINT_SIZE,
+        )
+        paths.add(f"{root}/leds")
+
+        if len(segments):
+            self._scene.add_line_segments(
+                f"{root}/strips",
+                points=flat[segments],
+                colors=SHADOW_STRIP_COLOR,
+            )
+            paths.add(f"{root}/strips")
+
+        plane, width, height, centre = wall_grid(points, levels, wall)
+        self._scene.add_grid(
+            f"{root}/grid",
+            width=width,
+            height=height,
+            plane=plane,
+            position=centre,
+            cell_size=GRID_CELL,
+            cell_color=SHADOW_GRID_CELL_COLOR,
+            section_size=GRID_SECTION,
+            section_color=SHADOW_GRID_SECTION_COLOR,
+            shadow_opacity=0.0,
+            fade_distance=SHADOW_GRID_FADE,
+        )
+        paths.add(f"{root}/grid")
+
+        return paths
 
     def place(self, path: str, position, wxyz) -> None:
         """The frame a camera hangs in, made once and moved after.

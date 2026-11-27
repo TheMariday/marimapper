@@ -6,24 +6,11 @@ and what ends up in the scene -- which is exactly what a narrower test
 would have to fake away.
 """
 
-import pytest
+import numpy as np
 
 from marimapper.led import LED3D, View
-from marimapper.ui.app import MarimapperUI
 from marimapper.ui.pipeline_events import Detected, ScanFinished
 from marimapper.ui.state import Scan
-
-
-@pytest.fixture
-def app():
-    ui = MarimapperUI(port=0)
-    try:
-        yield ui
-    finally:
-        # see test_app_events: a job outliving its app races the next one's
-        ui.jobs.wait()
-        ui.camera_watcher.stop()
-        ui.server.stop()
 
 
 def capturing(app, view_id=0, leds="0-10", **more):
@@ -526,3 +513,42 @@ def test_scans_turned_off_are_parked_with_what_they_saw(app):
     assert off.view_id == 1 and off.disabled
     assert off.detections == [(0.3, 0.4)]
     assert 1 not in app.scene_feed.scan_views()
+
+
+# ---------------------------------------------- the chosen view's shadow
+
+
+def strip_of(count: int) -> list:
+    leds = []
+    for led_id in range(count):
+        led = placed(0)
+        led.led_id = led_id
+        led.point.position = np.array([float(led_id), 1.0, 2.0])
+        leds.append(led)
+    return leds
+
+
+def test_the_app_draws_the_chosen_view_s_shadow(app):
+    from marimapper.scene import SHADOW_ROOT
+
+    app.mapping.leds_3d = strip_of(3)
+    app.state.flat_view = "z"
+    app.scene_feed._drawn_at = 0
+    app.scene_feed.draw()
+
+    assert app.scene._shadow_root == f"{SHADOW_ROOT}/back"
+    assert f"{SHADOW_ROOT}/back/leds" in app.scene._shadow_nodes
+
+
+def test_the_app_draws_no_shadow_for_none(app):
+    app.mapping.leds_3d = strip_of(3)
+    app.state.flat_view = "z"
+    app.scene_feed._drawn_at = 0
+    app.scene_feed.draw()
+
+    app.state.flat_view = "none"
+    app.scene_feed._drawn_at = 0
+    app.scene_feed.draw()
+
+    assert app.scene._shadow_root is None
+    assert app.scene._shadow_nodes == set()

@@ -92,6 +92,3 @@ class Backend:
         if result is False:
             raise RuntimeError("Pixelblaze Backend failed to upload map coordinates.")
         self.pb.wsSendJson({"mapperFit": 0})
-
-    def set_current_map(self, pixelmap_name: str):
-        self.pb.setActivePatternByName(pixelmap_name)

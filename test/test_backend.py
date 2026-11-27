@@ -169,6 +169,7 @@ def test_fcmega(monkeypatch):
         class ComportPatch:
             serial_number = "FCM000"
             name = "10"
+            device = "10"  # what is opened: the path, on Windows the same as the name
 
         return [ComportPatch()]
 
@@ -190,12 +191,6 @@ def test_fcmega(monkeypatch):
     assert not backend.fc_mega.serial.is_open, "it is still holding the port"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known: fcmega.py opens the port by device.name, which on Linux is "
-    "ttyACM0 rather than /dev/ttyACM0, so the port isn't found. Windows names "
-    "it COM3 either way. Bench steps B2 and Z2.",
-)
 def test_fcmega_opens_the_port_by_the_path_linux_gives_it(monkeypatch):
     import serial
     import serial.tools.list_ports
@@ -429,7 +424,7 @@ def test_an_upload_the_controller_refuses_raises_its_reason():
 # --------------------------------------------- what each driver offers
 
 
-def test_pixelblaze_offers_both_and_the_rest_neither():
+def test_pixelblaze_and_fcmega_offer_both_and_the_rest_neither():
     from marimapper.backends import backend_utils
 
     offers = {
@@ -441,6 +436,7 @@ def test_pixelblaze_offers_both_and_the_rest_neither():
     }
 
     assert offers.pop("PixelBlaze") == (True, True)
+    assert offers.pop("FCMega") == (True, True)
     assert set(offers.values()) == {(False, False)}
 
 
@@ -448,7 +444,8 @@ def test_every_driver_offering_a_download_is_listed():
     from marimapper.backends import backend_utils
 
     assert [spec.download_label() for spec in backend_utils.downloads()] == [
-        "PixelBlaze map"
+        "PixelBlaze map",
+        "FCMega map",
     ]
     assert backend_utils.by_download_label("PixelBlaze map").name == "PixelBlaze"
     assert backend_utils.by_download_label("nonsense") is None

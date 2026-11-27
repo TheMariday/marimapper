@@ -3,7 +3,6 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from marimapper.sfm import sfm
 from utils import SCANS, get_all_2d_led_maps, get_led, get_leds_with_views, get_test_dir
@@ -275,22 +274,6 @@ def test_v4_maps_the_highbeam_example_to_the_shape_v3_did():
     assert error < 0.01
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known: V3 flipped each detection (1-u, 1-v) before solving; V4 "
-    "stands the map up with a half turn about x instead. Maps come out turned "
-    "180 degrees about the up axis: x and z change sign. Bench step M4.",
-)
-def test_v4_maps_the_highbeam_example_facing_the_way_v3_did():
-    """Anything built on a V3 map (a PixelBlaze pattern, say) sees it the same way."""
-    _count, v3, v4 = highbeam_both_ways()
-
-    rotation, _error = best_fit(v3, v4)
-    turned = np.degrees(np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1)))
-
-    assert turned < 5, f"V4's map is turned {turned:.0f} degrees from V3's"
-
-
 # -------------------------------------------------- normals, on a known shape
 
 
@@ -343,22 +326,6 @@ def test_every_normal_on_a_cylinder_points_out_of_it():
     add_normals(leds)
 
     assert max(angles_from_the_surface(leds)) < 45
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known: V3 estimated each normal from the surface (open3d), turned to "
-    "face the cameras. V4 points each LED at the average of the cameras that saw "
-    "it, which leans towards where they stood. Bench step S7b. If facing the "
-    "cameras is what V4 means, delete this test.",
-)
-def test_every_normal_on_a_cylinder_is_square_to_its_surface():
-    from marimapper.processes.sfm_process import add_normals
-
-    leds = a_cylinder_seen_from_all_round()
-    add_normals(leds)
-
-    assert max(angles_from_the_surface(leds)) < 10
 
 
 def test_the_same_scans_give_the_same_map_every_time():

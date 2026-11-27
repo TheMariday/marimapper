@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field, fields, asdict, replace
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL
+from marimapper.projection import AXIS_VIEWS
 from marimapper.ui import movement
 
 from marimapper.ui import ranges
@@ -16,6 +17,10 @@ class Detection:
     led_id: int
     u: float
     v: float
+
+
+# Project.flat_view: "none", or the axis flattened ("x", "y", "z")
+NO_VIEW = "none"
 
 
 # packed one line per scan, so the indented project file stays readable
@@ -139,6 +144,9 @@ class Project:
     scan_range: str = "0-9"  # "0-600", "0,45,100-200"
     camera: CameraConfig = field(default_factory=CameraConfig)
     map_transform: Transform = field(default_factory=Transform)
+    # which 2D view the scene shows as a shadow and the 2D map export writes:
+    # "none", or "x", "y", "z": the axis flattened
+    flat_view: str = "none"
     test_led: int = 0
     led_fill: int = 5  # as V3's; -1 is no limit
     camera_model: str = DEFAULT_CAMERA_MODEL
@@ -257,6 +265,18 @@ class MMState(Project, Session):
             return "Configure the camera before scanning"
         if self.uploading_map:
             return "Wait for the map upload to finish"
+        return ""
+
+    def chosen_view(self) -> str:
+        """The flat view chosen, or none for anything that is not an axis (a
+        project saved by an older version, say)."""
+        return self.flat_view if self.flat_view in AXIS_VIEWS else NO_VIEW
+
+    def why_not_export_2d(self) -> str:
+        if self.reconstructed_count == 0:
+            return "Nothing has been reconstructed yet."
+        if self.chosen_view() == NO_VIEW:
+            return "Choose a view to export first."
         return ""
 
     def why_not_upload(self) -> str:

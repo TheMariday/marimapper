@@ -56,8 +56,6 @@ omit = [
     "*/__init__.py",
     "*/__main__.py",
     "marimapper/backends/*",
-    "marimapper/scripts/*",
-    "marimapper/pycolmap_tools/*",
     ".venv/*"
     ]
 
@@ -66,6 +64,5 @@ exclude = '''
 (/(
     | venv
     | .venv
-    | marimapper/pycolmap_tools
 )/)
 '''

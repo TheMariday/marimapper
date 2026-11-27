@@ -31,8 +31,10 @@ class FCMega:
     def _get_port(self):
         for device in serial.tools.list_ports.comports():
             if device.serial_number and device.serial_number.startswith("FCM"):
-                logger.info(f"found port {device.name}")
-                return device.name
+                # the path, not the name: on Linux the name is ttyACM0, which
+                # serial cannot open; on Windows both are COM3
+                logger.info(f"found port {device.device}")
+                return device.device
 
         return None
 

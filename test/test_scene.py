@@ -606,6 +606,7 @@ def colours_drawn(**render) -> dict:
 
 
 def test_each_kind_of_camera_has_its_own_colour():
+    from marimapper.palette import GOOD_OVERLAP
     from marimapper.scene import (
         DISABLED_COLOR,
         PLACED_COLOR,
@@ -613,10 +614,14 @@ def test_each_kind_of_camera_has_its_own_colour():
         UNPLACEABLE_COLOR,
     )
 
+    # just enough overlap to be placed, and one short
     colours = colours_drawn(
         leds=a_map(),
         seen={3: UnplacedView(3)},
-        unplaced=[UnplacedView(9, overlap=10), UnplacedView(7, overlap=9)],
+        unplaced=[
+            UnplacedView(9, overlap=GOOD_OVERLAP),
+            UnplacedView(7, overlap=GOOD_OVERLAP - 1),
+        ],
         disabled=[UnplacedView(8, disabled=True)],
     )
 
@@ -729,3 +734,203 @@ def test_a_camera_the_map_moves_is_moved_not_made_again():
 
     assert "/map/0/views/3/camera" not in scene.sent
     assert ("position", (1.0, 2.0, 3.0)) in frames["/map/0/views/3"].moves
+
+
+# ---------------------------------------------- shadows: top, front or side
+
+
+class RecordingScene:
+    """Notes what is added and removed, by name."""
+
+    def __init__(self):
+        self.nodes = {}
+        self.removed = []
+
+    def __getattr__(self, name):
+        if not name.startswith("add_"):
+            raise AttributeError(name)
+
+        def add(path, **kwargs):
+            self.nodes[path] = (name, kwargs)
+
+        return add
+
+    def remove_by_name(self, path):
+        self.removed.append(path)
+        self.nodes.pop(path, None)
+
+
+def renderer():
+    from marimapper.scene import SceneRenderer
+
+    renderer = SceneRenderer.__new__(SceneRenderer)
+    renderer._scene = RecordingScene()
+    renderer._shadow_root = None
+    renderer._shadows_held = None
+    renderer._shadow_nodes = set()
+    renderer._drawn = {}
+    return renderer
+
+
+def a_strip():
+    return [led_at(0, (1, 2, 3)), led_at(1, (2, 2, 3)), led_at(2, (2, 3, 3))]
+
+
+def test_each_shadow_flattens_its_own_axis():
+    from marimapper.projection import flattened_axis
+    from marimapper.scene import WALLS, flattened, shadow_levels
+
+    points = np.array([[1.0, 2, 3], [2, 3, 4]])
+    levels = shadow_levels(points)
+
+    for view, wall in WALLS.items():
+        axis = flattened_axis(view)
+        flat = flattened(points, axis, levels[wall])
+        assert np.all(flat[:, axis] == levels[wall])
+        others = [a for a in range(3) if a != axis]
+        assert np.array_equal(flat[:, others], points[:, others])
+
+
+def test_walls_and_floor_stand_clear_of_the_map():
+    from marimapper.scene import SHADOW_MARGIN, shadow_levels
+
+    levels = shadow_levels(np.array([[1.0, 2, 3], [2, 3, 4]]))
+
+    assert levels["back"] == pytest.approx(3 - SHADOW_MARGIN)
+    assert levels["side"] == pytest.approx(1 - SHADOW_MARGIN)
+    assert levels["floor"] == pytest.approx(2 - SHADOW_MARGIN)
+
+
+def test_the_floor_moves_smoothly_as_the_map_crosses_y_0():
+    # it used to jump from the floor grid to a margin below the map
+    from marimapper.scene import shadow_levels
+
+    just_above = shadow_levels(np.array([[0.0, 0.001, 0], [0, 3, 0]]))["floor"]
+    just_below = shadow_levels(np.array([[0.0, -0.001, 0], [0, 3, 0]]))["floor"]
+
+    assert just_above - just_below == pytest.approx(0.002)
+
+
+@pytest.mark.parametrize("wall", ["floor", "back", "side"])
+def test_a_shadow_is_never_cut_to_the_floor_grid(wall):
+    """A map far bigger than the floor grid, dragged well away from the
+    origin: each wall's grid still covers its whole shadow."""
+    from marimapper.scene import GRID_SIZE, WALLS, flattened, shadow_levels, wall_grid
+    from marimapper.projection import flattened_axis
+
+    points = np.array([[100.0, 0, -80], [100 + 3 * GRID_SIZE, 50, -80 + 2 * GRID_SIZE]])
+    levels = shadow_levels(points)
+    view = next(v for v, w in WALLS.items() if w == wall)
+    flat = flattened(points, flattened_axis(view), levels[wall])
+
+    plane, width, height, centre = wall_grid(points, levels, wall)
+    first, second = ("xyz".index(plane[0]), "xyz".index(plane[1]))
+    for axis, size in ((first, width), (second, height)):
+        assert flat[:, axis].min() >= centre[axis] - size / 2
+        assert flat[:, axis].max() <= centre[axis] + size / 2
+
+
+def test_shadow_grids_do_not_fade_out():
+    from marimapper.scene import SHADOW_ROOT
+
+    shadows = renderer()
+    shadows.render_shadows(a_strip(), view="z")
+
+    _, grid = shadows._scene.nodes[f"{SHADOW_ROOT}/back/grid"]
+    assert grid["fade_distance"] >= 1000
+
+
+def test_the_walls_meet_in_a_corner():
+    from marimapper.scene import shadow_levels, wall_grid
+
+    points = np.array([[1.0, 2, 3], [2, 3, 4]])
+    levels = shadow_levels(points)
+    _, back_width, back_height, back_centre = wall_grid(points, levels, "back")
+    _, side_width, _, side_centre = wall_grid(points, levels, "side")
+
+    # the back wall's left edge is the side wall, its bottom the floor
+    assert back_centre[0] - back_width / 2 == pytest.approx(levels["side"])
+    assert back_centre[1] - back_height / 2 == pytest.approx(levels["floor"])
+    assert side_centre[2] - side_width / 2 == pytest.approx(levels["back"])
+
+
+def test_shadows_follow_the_handle():
+    from marimapper.scene import world_positions
+
+    turned = world_positions(
+        [[1.0, 0, 0]], position=(0, 0, 5), wxyz=(np.sqrt(0.5), 0, np.sqrt(0.5), 0)
+    )
+
+    # a quarter turn about y takes +x to -z, then it is moved 5 along z
+    assert turned[0] == pytest.approx([0, 0, 4])
+
+
+def test_only_the_chosen_shadow_is_drawn():
+    from marimapper.scene import SHADOW_ROOT
+
+    shadows = renderer()
+    shadows.render_shadows(a_strip(), view="z")
+
+    assert set(shadows._scene.nodes) == {
+        f"{SHADOW_ROOT}/back/leds",
+        f"{SHADOW_ROOT}/back/strips",
+        f"{SHADOW_ROOT}/back/grid",
+    }
+
+
+def test_choosing_another_view_moves_the_shadow():
+    from marimapper.scene import SHADOW_ROOT
+
+    shadows = renderer()
+    shadows.render_shadows(a_strip(), view="z")
+    shadows.render_shadows(a_strip(), view="x")
+
+    assert f"{SHADOW_ROOT}/side/leds" in shadows._scene.nodes
+    assert f"{SHADOW_ROOT}/back/leds" not in shadows._scene.nodes
+
+
+def test_none_chosen_takes_the_shadow_away():
+    shadows = renderer()
+    shadows.render_shadows(a_strip(), view="z")
+    shadows.render_shadows(a_strip(), view="none")
+
+    assert shadows._scene.nodes == {}
+
+
+def test_an_unchanged_map_is_not_sent_again():
+    from marimapper.ui.transform import Transform
+
+    shadows = renderer()
+    leds = a_strip()
+    shadows.render_shadows(leds, Transform())
+    shadows._scene.nodes.clear()
+
+    shadows.render_shadows(leds, Transform())
+    assert shadows._scene.nodes == {}
+
+    shadows.render_shadows(leds, Transform(position=(1, 0, 0)))
+    assert shadows._scene.nodes != {}
+
+
+def test_a_view_chosen_again_is_drawn_again():
+    # taken down when another was chosen, so it must not be thought still there
+    from marimapper.scene import SHADOW_ROOT
+
+    shadows = renderer()
+    leds = a_strip()
+    shadows.render_shadows(leds, view="z")
+    shadows.render_shadows(leds, view="none")
+    shadows.render_shadows(leds, view="z")
+
+    assert f"{SHADOW_ROOT}/back/leds" in shadows._scene.nodes
+
+
+def test_an_led_never_placed_casts_no_shadow():
+    from marimapper.scene import SHADOW_ROOT
+    from marimapper.led import LED3D
+
+    shadows = renderer()
+    shadows.render_shadows([led_at(0, (1, 2, 3)), LED3D(1)])
+
+    _, drawn = shadows._scene.nodes[f"{SHADOW_ROOT}/floor/leds"]
+    assert len(drawn["points"]) == 1

@@ -23,7 +23,6 @@ from marimapper.ui import exports, jobs, project
 from marimapper.ui.jobs import Busy
 from marimapper.ui.transform import Transform
 from marimapper.ui.commands import describe, wants_the_camera
-from marimapper.ui.app import MarimapperUI
 from marimapper.ui.pipeline_events import (
     Detected,
     PipelineError,
@@ -46,19 +45,6 @@ def placed_led(led_id: int) -> LED3D:
     led.point.set_position(1.0, 1.0, 1.0)
     led.point.normal = [0.0, 0.0, 1.0]
     return led
-
-
-@pytest.fixture
-def app():
-    ui = MarimapperUI(port=0)
-    try:
-        yield ui
-    finally:
-        # a camera job is a daemon thread opening cv2 captures; left running
-        # it lands in the next test's, and two at once corrupts the heap
-        ui.jobs.wait()
-        ui.camera_watcher.stop()
-        ui.server.stop()
 
 
 # a driver's own map download, as File -> Export offers it
@@ -2137,7 +2123,7 @@ def test_the_upload_folder_shows_only_for_a_driver_that_takes_a_map(app):
 
 
 def test_every_driver_download_has_a_button(app):
-    assert list(app.sidebar.export_driver_buttons) == ["PixelBlaze map"]
+    assert list(app.sidebar.export_driver_buttons) == ["PixelBlaze map", "FCMega map"]
 
 
 # ----------------------------------------- choosing the camera, and losing it

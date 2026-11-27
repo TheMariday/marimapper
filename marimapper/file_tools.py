@@ -56,7 +56,7 @@ def leds_2d_csv(leds: list[LED2D]) -> str:
 
 def leds_3d_ply(leds: list[LED3D]) -> str:
 
-    vertices = [(0.0, 0.0, 0.0) for i in range(max([l.led_id for l in leds]) + 1)]
+    vertices = [(0.0, 0.0, 0.0)] * (max(led.led_id for led in leds) + 1)
     for led in leds:
         vertices[led.led_id] = led.point.position
 

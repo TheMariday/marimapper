@@ -348,10 +348,11 @@ def test_the_status_ends_the_scan_s_name():
 
 
 def test_a_scan_left_out_despite_good_overlap_is_red():
+    from marimapper.palette import GOOD_OVERLAP
     from marimapper.ui.scan_list import UNRECONSTRUCTIBLE
 
     rows, _gui = a_list()
-    state = a_state(a_scan(0, found=10), a_scan(1, found=10))
+    state = a_state(a_scan(0, found=GOOD_OVERLAP), a_scan(1, found=GOOD_OVERLAP))
 
     rows.render(state, reconstructed={0}, left_out={1})
 

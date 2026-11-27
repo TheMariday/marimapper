@@ -60,6 +60,11 @@ class SceneFeed:
             self.scan_views(),
             disabled=self.disabled_views(),
         )
+        self._scene.render_shadows(
+            self._app.mapping.leds_3d,
+            self._state.map_transform,
+            view=self._state.chosen_view(),
+        )
 
     def seen(self) -> Seen:
         """Worked out again only when the map, the scans or the capture change."""

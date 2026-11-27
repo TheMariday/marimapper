@@ -24,3 +24,19 @@ def projects_go_nowhere_real(tmp_path):
     original = project.use_directory(tmp_path / "projects")
     yield
     project.use_directory(original)
+
+
+@pytest.fixture
+def app():
+    """The whole app, on a port the OS picks, with no hardware."""
+    from marimapper.ui.app import MarimapperUI
+
+    ui = MarimapperUI(port=0)
+    try:
+        yield ui
+    finally:
+        # a camera job is a daemon thread opening cv2 captures; left running
+        # it lands in the next test's, and two at once corrupts the heap
+        ui.jobs.wait()
+        ui.camera_watcher.stop()
+        ui.server.stop()
