@@ -46,9 +46,9 @@ def exposure_note(platform: str = sys.platform) -> str:
 FOCUS_AND_GAIN_NOTE = "Most webcams take 0 to 255 for both, often in steps of 5."
 
 NO_EXPOSURE_NOTE = (
-    "This camera doesn't let its exposure be set from here "
-    "Darken the picture in the "
-    "camera's own settings or app, or dim the room, until only the LED "
+    "This camera doesn't let its exposure be set from here. "
+    "Darken the picture in the camera's own settings or app, "
+    "or dim the room, until only the LED "
     "shows, then set the threshold below."
 )
 
