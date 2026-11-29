@@ -1,4 +1,9 @@
-"""What crosses the seam between the UI and the capture pipeline."""
+"""What crosses the seam between the UI and the capture pipeline.
+
+The camera thread puts these on its queue as they happen; the pipeline adds
+its own (a backend found dead, a reconstruction landing) and poll() hands
+them all to the loop.
+"""
 
 from dataclasses import dataclass
 from typing import Optional, Union
@@ -73,9 +78,16 @@ class PipelineStopped:
     message: str
 
 
+# what a scan that fails its first look says
+SOMETHING_LIT = (
+    "An LED was visible before the scan started. Turn the LEDs off, "
+    "or raise the detection threshold."
+)
+
+
 @dataclass
 class ScanFailed:
-    message: str
+    message: str = SOMETHING_LIT
 
 
 Event = Union[

@@ -6,8 +6,7 @@ import numpy as np
 import pycolmap
 import viser.transforms as viser_transforms
 
-from marimapper.led import LED3D, View
-from marimapper.led import remove_duplicates
+from marimapper.led import LedMap, View, merge_duplicates
 
 # colmap stores world-to-camera; the scene wants where the camera was
 WXYZ = [3, 0, 1, 2]  # pycolmap gives quaternions xyzw; viser wants wxyz
@@ -25,7 +24,7 @@ def view_for(image: pycolmap.Image) -> View:
     return View(
         image.image_id - 1,
         UPRIGHT.apply(np.asarray(world_from_camera.translation)),
-        (UPRIGHT @ rotation).wxyz,
+        tuple(float(w) for w in (UPRIGHT @ rotation).wxyz),
     )
 
 
@@ -45,22 +44,39 @@ def face_as_first_scan(reconstruction: pycolmap.Reconstruction) -> None:
     reconstruction.transform(pycolmap.Sim3d(1.0, pose.rotation, pose.translation))
 
 
-def binary_to_led_map_3d(path: Path) -> list[LED3D]:
+def binary_to_led_map_3d(path: Path) -> LedMap:
     reconstruction = pycolmap.Reconstruction(str(Path(path, "0")))
     face_as_first_scan(reconstruction)
-    views = {
-        image.image_id: view_for(image) for image in reconstruction.images.values()
+
+    points = list(reconstruction.points3D.values())
+    if not points:
+        return LedMap.empty()
+
+    # a keypoint is filed at its LED's index, so the index is the LED
+    ids = [int(point.track.elements[0].point2D_idx) for point in points]
+    positions = UPRIGHT.apply(np.array([point.xyz for point in points]))
+    errors = [float(point.error) for point in points]
+    seen_from = [
+        tuple(element.image_id - 1 for element in point.track.elements)
+        for point in points
+    ]
+    ids, positions, errors, kinds, seen_from = merge_duplicates(
+        ids, positions, errors, seen_from
+    )
+
+    # the cameras that placed something: colmap's image ids are view ids + 1
+    placed = {view for views in seen_from for view in views}
+    cameras = {
+        image.image_id - 1: view_for(image)
+        for image in reconstruction.images.values()
+        if image.image_id - 1 in placed
     }
-
-    leds = []
-    for point in reconstruction.points3D.values():
-        track = point.track.elements
-
-        led = LED3D(int(track[0].point2D_idx))
-        led.point.position = UPRIGHT.apply(np.asarray(point.xyz))
-        led.point.error = float(point.error)
-        led.views = [views[element.image_id] for element in track]
-
-        leds.append(led)
-
-    return remove_duplicates(leds)
+    return LedMap(
+        ids=ids,
+        positions=positions,
+        normals=np.zeros_like(positions),
+        errors=errors,
+        kinds=kinds,
+        cameras=cameras,
+        seen_from=seen_from,
+    )

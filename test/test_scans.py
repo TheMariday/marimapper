@@ -43,7 +43,7 @@ def test_a_scan_hands_out_its_detections_as_2d_leds():
 
     leds = scans.detections_for(scan)
 
-    assert [(led.led_id, led.point.u(), led.point.v()) for led in leds] == [
+    assert [(led.led_id, led.u, led.v) for led in leds] == [
         (0, 0.1, 0.2),
         (1, 0.3, 0.4),
     ]

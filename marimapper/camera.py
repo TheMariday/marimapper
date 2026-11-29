@@ -1,4 +1,3 @@
-from argparse import ArgumentTypeError
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -30,7 +29,7 @@ def parse_device(text: str):
     if is_network_stream(text) and urlsplit(text).hostname:
         return text
 
-    raise ArgumentTypeError(
+    raise ValueError(
         f"'{text}' is not a camera index or a stream URL like http://192.168.1.20:8080/video"
     )
 

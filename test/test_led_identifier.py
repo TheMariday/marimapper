@@ -20,8 +20,8 @@ def test_basic_image_loading():
     )
 
     detection = find_led_in_image(mock_camera.read())
-    assert detection.u() == pytest.approx(0.40294844632768356)
-    assert detection.v() == pytest.approx(0.40294844632768356)
+    assert detection.u == pytest.approx(0.40294844632768356)
+    assert detection.v == pytest.approx(0.40294844632768356)
 
 
 def test_none_found():
@@ -55,8 +55,8 @@ def test_detection_coordinates_preserve_geometry_at_capture_resolution(width, he
     center = (width // 3, height // 4)
     cv2.circle(image, center, 8, (255, 255, 255), -1)
     point = find_led_in_image(image)
-    assert point.u() == pytest.approx(center[0] / width)
-    assert point.v() == pytest.approx((center[1] + (width - height) / 2) / width)
+    assert point.u == pytest.approx(center[0] / width)
+    assert point.v == pytest.approx((center[1] + (width - height) / 2) / width)
 
     rendered = draw_led_detections(image, point)
     # The preview marker must land on the same sensor pixel as the detection.
@@ -90,7 +90,7 @@ def test_the_most_light_wins_not_the_brightest_pixel():
 
     point = find_led_in_image(image)
 
-    assert point.u() == pytest.approx(80 / 320, abs=0.01)
+    assert point.u == pytest.approx(80 / 320, abs=0.01)
 
 
 def full_frame_brightness(image, contour):

@@ -1,6 +1,7 @@
 import viser
 
 from marimapper.backends import backend_utils
+from marimapper.led import LedMap
 from marimapper.ui.commands import from_a_person
 
 from marimapper.ui import exports
@@ -166,7 +167,7 @@ class MarimapperSidebar:
         state: MMState,
         configuring: bool = False,
         capture=None,
-        leds_3d: list = (),
+        leds_3d=None,
     ):
         """Write the state out to the widgets: the only place that does.
 
@@ -181,7 +182,9 @@ class MarimapperSidebar:
 
         self.scan_control.render(state, capture)
         # as it is: the strip knows a map it has drawn by its id
-        self.reconstruction.render(state, leds_3d, capture)
+        self.reconstruction.render(
+            state, LedMap.empty() if leds_3d is None else leds_3d, capture
+        )
         self.export_view_picker.render(state)
 
         set_value(self.backend_dropdown, backends.chosen(state.backend))

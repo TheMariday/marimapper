@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 
 from marimapper import palette
-from marimapper.led import LED3D
+from marimapper.led import LEDInfo, LedMap
 from marimapper.ui.state import Detection, MMState, Scan
 from marimapper.ui.status_strip import StatusStrip
 
@@ -15,13 +15,6 @@ def a_scan(view_id, swept, seen, **changes):
     return replace(
         Scan(view_id=view_id, scan_range=swept, detections=detections), **changes
     )
-
-
-def placed(led_id, interpolated=False, merged=False):
-    led = LED3D(led_id)
-    led.point.set_position(1.0, 0.0, 0.0)
-    led.interpolated, led.merged = interpolated, merged
-    return led
 
 
 def shades(strip):
@@ -48,7 +41,10 @@ def shades(strip):
 def test_each_led_is_in_its_status_s_colour():
     state = MMState()
     state.scans = [a_scan(0, "0-7", [2, 3, 4, 5, 6]), a_scan(1, "0-7", [3, 5, 6])]
-    leds = [placed(4), placed(5, interpolated=True), placed(6, merged=True)]
+    leds = LedMap.of(
+        {4: (1, 0, 0), 5: (1, 0, 0), 6: (1, 0, 0)},
+        kinds={5: LEDInfo.INTERPOLATED, 6: LEDInfo.MERGED},
+    )
 
     drawn = shades(StatusStrip.draw(state, leds))
 
@@ -71,7 +67,7 @@ def test_leds_no_enabled_scan_swept_are_dark_and_disabled_scans_count_for_nothin
         a_scan(1, "0-3", [0, 3], enabled=False),
     ]
 
-    drawn = shades(StatusStrip.draw(state, []))
+    drawn = shades(StatusStrip.draw(state, LedMap.empty()))
 
     # the span still reaches the disabled scan's end, as the Scans tab's does
     assert drawn == [

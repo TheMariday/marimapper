@@ -14,6 +14,14 @@ WAIT_SECONDS = 30.0
 CAMERA = "camera"
 BACKEND = "backend"
 
+# what each job is called: shown while it runs, and what the session's busy
+# flags are read from (MarimapperUI.settle)
+OPENING_CAMERA = "Opening the camera"
+CLOSING_CAMERA = "Closing the camera"
+CONNECTING = "Connecting"
+DISCONNECTING = "Disconnecting"
+UPLOADING_MAP = "Uploading the map"
+
 
 class Busy(RuntimeError):
     """Something slow is already running."""

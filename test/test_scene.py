@@ -1,68 +1,68 @@
 import numpy as np
 import pytest
 
-from marimapper.led import LED3D, View
+from marimapper.led import LedMap, View
 from marimapper.scene import (
     MAX_STRIP_DISTANCE,
     PARKED_ROOT,
     UnplacedView,
-    get_all_views,
     strip_segments,
 )
 
 
-def led_at(led_id: int, position) -> LED3D:
-    led = LED3D(led_id)
-    led.point.position = np.array(position, dtype=float)
-    return led
+def at(*leds) -> LedMap:
+    """A map of (led id, position) pairs."""
+    return LedMap.of(dict(leds))
 
 
 def test_consecutive_leds_are_joined():
-    leds = [led_at(0, (0, 0, 0)), led_at(1, (1, 0, 0)), led_at(2, (2, 0, 0))]
+    leds = at((0, (0, 0, 0)), (1, (1, 0, 0)), (2, (2, 0, 0)))
 
     assert strip_segments(leds).tolist() == [[0, 1], [1, 2]]
 
 
 def test_a_gap_in_led_ids_is_not_joined():
-    leds = [led_at(0, (0, 0, 0)), led_at(5, (1, 0, 0))]
+    leds = at((0, (0, 0, 0)), (5, (1, 0, 0)))
 
     assert len(strip_segments(leds)) == 0
 
 
 def test_neighbours_too_far_apart_are_not_joined():
     # LEDs are rescaled to sit 1.0 apart, so this is a jump across the model
-    leds = [led_at(0, (0, 0, 0)), led_at(1, (MAX_STRIP_DISTANCE + 0.1, 0, 0))]
+    leds = at((0, (0, 0, 0)), (1, (MAX_STRIP_DISTANCE + 0.1, 0, 0)))
 
     assert len(strip_segments(leds)) == 0
 
 
 def test_segments_index_the_led_list_not_led_ids():
     # led_ids need not start at zero or match list positions
-    leds = [led_at(7, (0, 0, 0)), led_at(8, (1, 0, 0))]
+    leds = at((7, (0, 0, 0)), (8, (1, 0, 0)))
 
     assert strip_segments(leds).tolist() == [[0, 1]]
 
 
 def test_no_leds_gives_an_empty_segment_array():
-    segments = strip_segments([])
+    segments = strip_segments(LedMap.empty())
 
     assert len(segments) == 0
     assert segments.shape == (0, 2)
 
 
-def test_views_are_collected_once_each():
-    first = View(0, np.zeros(3), np.array([1.0, 0, 0, 0]))
-    second = View(1, np.ones(3), np.array([1.0, 0, 0, 0]))
+def test_a_map_keeps_each_camera_it_placed_once():
+    first = View(0, np.zeros(3))
+    second = View(1, np.ones(3))
 
-    a, b = led_at(0, (0, 0, 0)), led_at(1, (1, 0, 0))
-    a.views = [first, second]
-    b.views = [first]  # shared with a, and must not appear twice
+    led_map = LedMap.of(
+        {0: (0, 0, 0), 1: (1, 0, 0)},
+        [first, second],
+        seen_from={0: (0, 1), 1: (0,)},
+    )
 
-    assert [view.view_id for view in get_all_views([a, b])] == [0, 1]
+    assert list(led_map.cameras) == [0, 1]
 
 
-def test_no_leds_means_no_views():
-    assert get_all_views([]) == []
+def test_no_leds_means_no_cameras():
+    assert LedMap.empty().cameras == {}
 
 
 # ---------------------------------------------- scans with nowhere to be yet
@@ -90,11 +90,11 @@ def test_the_top_left_of_the_picture_is_the_top_left_of_the_plane():
 def test_the_dots_and_the_reconstruction_agree():
     """The one that matters: the dots say what the model was told."""
     from marimapper.database_populator import ARBITRARY_SCALE, keypoints_by_view
-    from marimapper.led import LED2D, Point2D
+    from marimapper.led import LED2D
     from marimapper.scene import dot_positions, image_plane
 
     seen = (0.8, 0.3)
-    led = LED2D(0, 0, Point2D(*seen))
+    led = LED2D(0, 0, *seen)
 
     keypoint = keypoints_by_view([led], {0})[0][0] / ARBITRARY_SCALE
     half_width, half_height, _ = image_plane()
@@ -362,11 +362,13 @@ class Scene:
         self.removed.append(name)
 
 
-def a_map():
-    led = LED3D(0)
-    led.point.set_position(0.0, 0.0, 0.0)
-    led.views = [View(3, np.zeros(3), (1.0, 0.0, 0.0, 0.0))]
-    return [led]
+def a_map(camera_at=(0.0, 0.0, 0.0)):
+    """One LED, seen by the camera of scan 3."""
+    return LedMap.of(
+        {0: (0.0, 0.0, 0.0)},
+        [View(3, np.array(camera_at, dtype=float))],
+        seen_from={0: (3,)},
+    )
 
 
 def test_everything_a_map_owns_hangs_under_its_gizmo():
@@ -447,14 +449,14 @@ def test_there_is_no_handle_until_there_is_a_map():
     scene = Scene()
     renderer = SceneRenderer(scene)
 
-    renderer.render([], unplaced=[UnplacedView(9, [(0.5, 0.5)])])
+    renderer.render(LedMap.empty(), unplaced=[UnplacedView(9, [(0.5, 0.5)])])
     (gizmo,) = scene.gizmos
     assert gizmo.disable_axes and gizmo.disable_sliders and gizmo.disable_rotations
 
     renderer.render(a_map())
     assert not (gizmo.disable_axes or gizmo.disable_sliders or gizmo.disable_rotations)
 
-    renderer.render([])
+    renderer.render(LedMap.empty())
     assert gizmo.disable_axes and gizmo.disable_sliders and gizmo.disable_rotations
 
 
@@ -463,7 +465,9 @@ def test_the_parked_cameras_are_not_hidden_with_the_handle():
     from marimapper.scene import SceneRenderer
 
     scene = Scene()
-    SceneRenderer(scene).render([], unplaced=[UnplacedView(9, [(0.5, 0.5)])])
+    SceneRenderer(scene).render(
+        LedMap.empty(), unplaced=[UnplacedView(9, [(0.5, 0.5)])]
+    )
 
     assert getattr(scene.gizmos[0], "visible", True)
     assert scene.paths, "the parked camera was not drawn"
@@ -527,9 +531,9 @@ def test_a_camera_s_dots_and_name_go_before_it_does():
 
     scene = Scene()
     renderer = SceneRenderer(scene)
-    renderer.render([], [UnplacedView(9, [(0.5, 0.5)], label="a")])
+    renderer.render(LedMap.empty(), [UnplacedView(9, [(0.5, 0.5)], label="a")])
 
-    renderer.render([], [])
+    renderer.render(LedMap.empty(), [])
 
     frame = f"{PARKED_ROOT}/unplaced/9"
     assert scene.removed[-1] == frame
@@ -559,11 +563,11 @@ def test_a_node_taken_away_and_brought_back_is_sent_again():
     scene = Counting()
     renderer = SceneRenderer(scene)
     parked = [UnplacedView(9, [(0.5, 0.5)])]
-    renderer.render([], parked)
-    renderer.render([], [])
+    renderer.render(LedMap.empty(), parked)
+    renderer.render(LedMap.empty(), [])
     scene.sent.clear()
 
-    renderer.render([], parked)
+    renderer.render(LedMap.empty(), parked)
 
     frame = f"{PARKED_ROOT}/unplaced/9"
     assert scene.sent == [f"{frame}/camera", f"{frame}/dots"]
@@ -667,7 +671,8 @@ def test_a_camera_s_dots_take_the_colours_given():
     scene = Scene()
     colours = np.array([[1, 2, 3], [4, 5, 6]], dtype=np.uint8)
     SceneRenderer(scene).render(
-        [], unplaced=[UnplacedView(9, [(0.1, 0.1), (0.2, 0.2)], dot_colors=colours)]
+        LedMap.empty(),
+        unplaced=[UnplacedView(9, [(0.1, 0.1), (0.2, 0.2)], dot_colors=colours)],
     )
 
     drawn = scene.made["/parked/unplaced/9/dots"]["colors"]
@@ -700,7 +705,9 @@ def test_a_camera_is_made_inside_a_frame_already_in_place():
     from marimapper.scene import ROW_ROTATION, SceneRenderer, row_position, row_spacing
 
     scene = Scene()
-    SceneRenderer(scene).render([], unplaced=[UnplacedView(9, [(0.5, 0.5)])])
+    SceneRenderer(scene).render(
+        LedMap.empty(), unplaced=[UnplacedView(9, [(0.5, 0.5)])]
+    )
 
     frame = "/parked/unplaced/9"
     assert scene.paths.index(frame) < scene.paths.index(f"{frame}/camera")
@@ -728,8 +735,7 @@ def test_a_camera_the_map_moves_is_moved_not_made_again():
     renderer.render(a_map(), seen=seen)
     scene.sent.clear()
 
-    moved = a_map()
-    moved[0].views = [View(3, np.array([1.0, 2.0, 3.0]), (1.0, 0.0, 0.0, 0.0))]
+    moved = a_map(camera_at=(1.0, 2.0, 3.0))
     renderer.render(moved, seen=seen)
 
     assert "/map/0/views/3/camera" not in scene.sent
@@ -773,7 +779,7 @@ def renderer():
 
 
 def a_strip():
-    return [led_at(0, (1, 2, 3)), led_at(1, (2, 2, 3)), led_at(2, (2, 3, 3))]
+    return at((0, (1, 2, 3)), (1, (2, 2, 3)), (2, (2, 3, 3)))
 
 
 def test_each_shadow_flattens_its_own_axis():
@@ -925,12 +931,11 @@ def test_a_view_chosen_again_is_drawn_again():
     assert f"{SHADOW_ROOT}/back/leds" in shadows._scene.nodes
 
 
-def test_an_led_never_placed_casts_no_shadow():
+def test_every_placed_led_casts_a_shadow():
     from marimapper.scene import SHADOW_ROOT
-    from marimapper.led import LED3D
 
     shadows = renderer()
-    shadows.render_shadows([led_at(0, (1, 2, 3)), LED3D(1)])
+    shadows.render_shadows(at((0, (1, 2, 3)), (4, (2, 2, 2))))
 
     _, drawn = shadows._scene.nodes[f"{SHADOW_ROOT}/floor/leds"]
-    assert len(drawn["points"]) == 1
+    assert len(drawn["points"]) == 2

@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 import pycolmap
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL, populate_database
-from marimapper.led import LED3D, LED2D, get_view_ids
+from marimapper.led import LED2D, LedMap, get_view_ids
 from marimapper.model import binary_to_led_map_3d
 from marimapper.utils import SupressLogging
 from multiprocessing import get_logger
@@ -18,17 +18,17 @@ def sfm(
     leds_2d: list[LED2D],
     camera_model: str = DEFAULT_CAMERA_MODEL,
     camera_fov: int = 60,
-) -> list[LED3D]:
+) -> LedMap:
     """Reconstruct a 3D map from 2D detections, all views sharing one camera."""
     if len(leds_2d) == 0:
         logger.debug("no leds :(")
-        return []
+        return LedMap.empty()
 
     logger.debug("Reconstructing science...")
 
     if len(get_view_ids(leds_2d)) <= 1:
         logger.debug("<= 1 view :(")
-        return []
+        return LedMap.empty()
 
     with TemporaryDirectory() as temp_dir:
         database_path = Path(temp_dir, "database.db")
@@ -61,7 +61,7 @@ def sfm(
         # others have no transform relative to it, so can't be drawn with it
         if not Path(temp_dir, "0", "points3D.bin").exists():
             logger.debug("sfm could not reconstruct anything")
-            return []
+            return LedMap.empty()
 
         leds_3d = binary_to_led_map_3d(Path(temp_dir))
         logger.debug(f"sfm managed to reconstruct {len(leds_3d)} leds")

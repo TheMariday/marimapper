@@ -6,10 +6,8 @@ and what ends up in the scene -- which is exactly what a narrower test
 would have to fake away.
 """
 
-import numpy as np
-
-from marimapper.led import LED3D, View
-from marimapper.ui.pipeline_events import Detected, ScanFinished
+from marimapper.led import LedMap, View
+from marimapper.events import Detected, ScanFinished
 from marimapper.ui.state import Scan
 
 
@@ -24,10 +22,11 @@ def capturing(app, view_id=0, leds="0-10", **more):
     return app.capture
 
 
-def placed(view_id: int) -> LED3D:
-    led = LED3D(0)
-    led.views = [View(view_id, [0, 0, 0], [1, 0, 0, 0])]
-    return led
+def placing(*view_ids, at=(0.0, 0.0, 0.0)) -> LedMap:
+    """A map of LED 0, which these scans' cameras saw and so placed."""
+    return LedMap.of(
+        {0: at}, [View(view_id) for view_id in view_ids], seen_from={0: view_ids}
+    )
 
 
 def test_a_browser_starts_on_the_whole_grid(app):
@@ -90,7 +89,7 @@ def test_a_discarded_scan_leaves_no_camera_behind(app):
 
 def test_a_scan_the_reconstruction_placed_leaves_the_row(app):
     app.state.scans = [Scan(view_id=0)]
-    app.mapping.leds_3d = [placed(0)]
+    app.mapping.leds_3d = placing(0)
 
     assert app.scene_feed.unplaced_views() == []
 
@@ -139,10 +138,8 @@ def test_each_dot_is_in_its_led_s_colour(app):
     """Reconstructed green; seen by two cameras red; by one, yellow."""
     from marimapper import palette
 
-    reconstructed = placed(0)
-    reconstructed.point.set_position(1.0, 0.0, 0.0)
     app.state.scans = [seeing(0, [0, 1, 2]), seeing(1, [1])]
-    app.mapping.leds_3d = [reconstructed]
+    app.mapping.leds_3d = placing(0, at=(1.0, 0.0, 0.0))
 
     colours = app.scene_feed.scan_views()[0].dot_colors.tolist()
 
@@ -153,7 +150,7 @@ def test_a_scan_in_flight_shows_its_dots_once_a_live_map_places_it(app):
     """Its camera used to stay empty until the scan was kept."""
     capturing(app, view_id=0)
     app.handle(Detected(4, found=True, view_id=0, point=(0.2, 0.3)))
-    app.mapping.leds_3d = [placed(0)]
+    app.mapping.leds_3d = placing(0)
 
     seen = app.scene_feed.scan_views()
 
@@ -173,7 +170,7 @@ def test_each_scan_says_whether_it_was_reconstructed(app):
     from marimapper.ui.scan_list import POOR_OVERLAP, RECONSTRUCTED, UNRECONSTRUCTIBLE
 
     app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
-    app.mapping.leds_3d = [placed(0)]
+    app.mapping.leds_3d = placing(0)
     app.render()
 
     assert statuses(app) == {0: RECONSTRUCTED, 1: POOR_OVERLAP}
@@ -193,7 +190,7 @@ def test_a_status_changes_in_place_without_moving_the_list(app):
     assert statuses(app) == {0: NOT_YET, 1: NOT_YET}
     built = [row.title for row in app.scan_list._rows.values()]
 
-    app.mapping.leds_3d = [placed(0), placed(1)]
+    app.mapping.leds_3d = placing(0, 1)
     app.render()
 
     assert statuses(app) == {0: RECONSTRUCTED, 1: RECONSTRUCTED}
@@ -204,11 +201,11 @@ def test_statuses_hold_while_the_next_map_is_built(app):
     from marimapper.ui.scan_list import RECONSTRUCTED
 
     app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
-    app.mapping.leds_3d = [placed(0), placed(1)]
+    app.mapping.leds_3d = placing(0, 1)
     app.render()
 
-    app.state.reconstructing = True
-    app.mapping.leds_3d = [placed(0)]  # a live map, mid-rebuild
+    app.pipeline.reconstructing = lambda: True
+    app.mapping.leds_3d = placing(0)  # a live map, mid-rebuild
     app.render()
 
     assert statuses(app) == {0: RECONSTRUCTED, 1: RECONSTRUCTED}
@@ -261,15 +258,10 @@ def test_a_new_detection_resends_only_the_camera_in_flight(app):
 
 def test_a_reconstruction_resends_the_map(app):
     """A new map is a new list, which the scene notices for itself."""
-    import numpy as np
 
     drawn_again(app)
     names = sent(app)
-    led = LED3D(0)
-    led.point.set_position(1.0, 2.0, 3.0)
-    led.views = [View(0, np.zeros(3), np.array([1.0, 0.0, 0.0, 0.0]))]
-
-    app.mapping.show_map([led])
+    app.mapping.show_map(placing(0, at=(1.0, 2.0, 3.0)))
     drawn_again(app)
 
     assert "/map/0/leds" in names
@@ -307,7 +299,7 @@ def test_the_scene_is_not_redrawn_on_every_tick_of_a_scan(app):
 
 
 def test_a_failed_scan_leaves_no_camera_behind(app):
-    from marimapper.ui.pipeline_events import ScanFailed
+    from marimapper.events import ScanFailed
 
     capturing(app)
     app.handle(Detected(4, found=True, view_id=0, point=(0.2, 0.3)))
@@ -320,7 +312,7 @@ def test_a_failed_scan_leaves_no_camera_behind(app):
 
 def test_opening_a_project_does_not_leave_the_last_ones_map_up(app):
     """Both start at view 0, so the old map would claim the new scans."""
-    app.mapping.leds_3d = [placed(0)]
+    app.mapping.leds_3d = placing(0)
     app.state.name = "second"
     app.state.scans = [Scan(view_id=0)]
 
@@ -335,7 +327,7 @@ def test_opening_a_project_does_not_leave_the_last_ones_map_up(app):
 def test_scanning_with_no_camera_says_so_rather_than_saying_disconnected(app):
     import pytest
 
-    from marimapper.ui.pipeline_events import PipelineError
+    from marimapper.events import PipelineError
 
     app.state.name = "proj"
     app.pipeline.connected = lambda: True
@@ -349,7 +341,7 @@ def test_scanning_with_no_camera_says_so_rather_than_saying_disconnected(app):
 def test_scanning_with_no_backend_still_says_to_connect(app):
     import pytest
 
-    from marimapper.ui.pipeline_events import PipelineError
+    from marimapper.events import PipelineError
 
     with pytest.raises(PipelineError, match="Connect to a backend"):
         app.scanning.begin()
@@ -519,14 +511,13 @@ def test_scans_turned_off_are_parked_with_what_they_saw(app):
 # ---------------------------------------------- the chosen view's shadow
 
 
-def strip_of(count: int) -> list:
-    leds = []
-    for led_id in range(count):
-        led = placed(0)
-        led.led_id = led_id
-        led.point.position = np.array([float(led_id), 1.0, 2.0])
-        leds.append(led)
-    return leds
+def strip_of(count: int) -> LedMap:
+    """LEDs along x, all seen by scan 0's camera."""
+    return LedMap.of(
+        {led_id: (float(led_id), 1.0, 2.0) for led_id in range(count)},
+        [View(0)],
+        seen_from={led_id: (0,) for led_id in range(count)},
+    )
 
 
 def test_the_app_draws_the_chosen_view_s_shadow(app):

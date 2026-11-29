@@ -61,10 +61,7 @@ omit = [
 # what black formatted to; long strings and comments may run to the lint limit
 line-length = 88
 target-version = "py312"
-extend-exclude = [
-    "marimapper/backends/fadecandy/opc.py",  # vendored: left as it came
-    "test/MariMapper-Test-Data",
-]
+extend-exclude = ["test/MariMapper-Test-Data"]
 
 [tool.ruff.lint]
 # flake8's pycodestyle and pyflakes checks, and bugbear, as before

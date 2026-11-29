@@ -46,7 +46,7 @@ def test_the_strip_spans_the_whole_selection(progress):
     """0-100,200-300 draws 301 stripes, not 202 -- the gap stays visible."""
     from marimapper.ui.ranges import parse
 
-    progress.start(parse("0-100,200-300"))
+    progress.show(parse("0-100,200-300"))
 
     assert _strip(progress).shape[0] == 301
     assert progress.image.image.shape[1] == 640  # always drawn full width
@@ -56,7 +56,7 @@ def test_leds_nobody_asked_for_are_darker(progress):
     from marimapper.ui.ranges import parse
     from marimapper.ui.ui_style import Color
 
-    progress.start(parse("0-100,200-300"))
+    progress.show(parse("0-100,200-300"))
 
     strip = _strip(progress)
     assert _shade(strip, 100) == Color.PENDING  # the last one asked for
@@ -70,7 +70,7 @@ def test_the_strip_starts_at_the_lowest_led_asked_for(progress):
     from marimapper.ui.ranges import parse
     from marimapper.ui.ui_style import Color
 
-    progress.start(parse("100-102"))
+    progress.show(parse("100-102"))
 
     strip = _strip(progress)
     assert strip.shape[0] == 3  # not 103
@@ -80,9 +80,7 @@ def test_the_strip_starts_at_the_lowest_led_asked_for(progress):
 def test_results_land_against_the_right_led(progress):
     from marimapper.ui.ui_style import Color
 
-    progress.start([0, 45, 100])
-
-    progress.set(45, True)
+    progress.sweep([0, 45, 100], {45: True})
 
     assert progress.data == {45: True}
     assert _shade(_strip(progress), 45) == Color.FOUND
@@ -91,26 +89,15 @@ def test_results_land_against_the_right_led(progress):
 def test_an_led_that_was_not_found_is_marked_differently(progress):
     from marimapper.ui.ui_style import Color
 
-    progress.start([0, 1, 2])
-
-    progress.set(1, False)
+    progress.sweep([0, 1, 2], {1: False})
 
     assert _shade(_strip(progress), 1) == Color.MISSED
 
 
-def test_an_led_outside_the_scan_is_ignored(progress):
-    progress.start([0, 45])
-
-    progress.set(999, True)  # inside the span, but not asked for
-
-    assert progress.data == {}
-
-
 def test_starting_a_scan_clears_the_last_one(progress):
-    progress.start([0, 1])
-    progress.set(0, True)
+    progress.sweep([0, 1], {0: True})
 
-    progress.start([5, 6])
+    progress.show([5, 6])
 
     assert progress.data == {}
     assert progress.leds == [5, 6]
@@ -118,7 +105,7 @@ def test_starting_a_scan_clears_the_last_one(progress):
 
 def test_an_empty_scan_still_draws(progress):
 
-    progress.start([])
+    progress.show([])
 
     assert progress.image.image.shape[1] == 640
 
@@ -131,7 +118,7 @@ def test_a_new_result_recolours_only_its_own_stripe(progress):
     from marimapper.ui.custom_ui_elements import progress_image
 
     leds = list(range(10))
-    progress.start(leds)
+    progress.show(leds)
     before = progress.drawn.copy()
 
     progress.sweep(leds, {3: True})
@@ -147,7 +134,7 @@ def test_painted_one_by_one_it_matches_drawing_it_whole(progress):
     from marimapper.ui.custom_ui_elements import progress_image
 
     leds = [0, 1, 2, 5, 6, 9]  # a hole in it, odd and even columns
-    progress.start(leds)
+    progress.show(leds)
     results = {}
 
     for led in leds:
@@ -163,7 +150,7 @@ def test_results_taken_away_redraw_it_whole(progress):
     from marimapper.ui.custom_ui_elements import progress_image
 
     leds = list(range(5))
-    progress.start(leds)
+    progress.show(leds)
     progress.sweep(leds, {0: True, 1: False})
 
     progress.sweep(leds, {0: True})

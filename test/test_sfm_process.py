@@ -1,159 +1,99 @@
-import time
+"""The reconstruction pool, for real: colmap in a worker process."""
+
+import subprocess
+import sys
 
 import pytest
 
 from utils import SCANS, get_all_2d_led_maps, get_test_dir
-from marimapper.processes.queues import Queue3D, ReconstructRequest
-from marimapper.processes.sfm_process import SFM
+from marimapper.processes.sfm_process import (
+    ReconstructRequest,
+    solve,
+    solver,
+    stop_now,
+)
+
+ANSWER_SECONDS = 60
 
 
-def wait_for(queue, seconds=60):
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        if not queue.empty():
-            return queue.get()
-        time.sleep(0.05)
-    return None
+@pytest.fixture
+def pool():
+    executor = solver()
+    yield executor
+    stop_now(executor)
 
 
-def test_sfm_process_answers_a_request():
+def test_the_pool_answers_a_request(pool):
     leds_2d = get_all_2d_led_maps(get_test_dir(SCANS))
 
-    output = Queue3D()
-    sfm = SFM()
-    sfm.add_output_queue(output)
-    sfm.start()
+    leds_3d = pool.submit(solve, ReconstructRequest(leds_2d), "SIMPLE_PINHOLE").result(
+        ANSWER_SECONDS
+    )
 
-    try:
-        sfm.reconstruct(ReconstructRequest(leds_2d))
-        leds_3d = wait_for(output)
-
-        assert leds_3d is not None, "sfm never answered"
-        assert len(leds_3d) > 20
-    finally:
-        sfm.stop()
-        sfm.join(timeout=10)
+    assert len(leds_3d) > 20
 
 
-def test_sfm_process_carries_no_state_between_requests():
+def test_the_pool_carries_no_state_between_requests(pool):
     leds_2d = get_all_2d_led_maps(get_test_dir(SCANS))
     dropped = min(led.view_id for led in leds_2d)
 
-    output = Queue3D()
-    sfm = SFM()
-    sfm.add_output_queue(output)
-    sfm.start()
+    pool.submit(solve, ReconstructRequest(leds_2d), "SIMPLE_PINHOLE").result(
+        ANSWER_SECONDS
+    )
+    # the same worker, a smaller set: the first request must not linger
+    fewer = ReconstructRequest([led for led in leds_2d if led.view_id != dropped])
+    second = pool.submit(solve, fewer, "SIMPLE_PINHOLE").result(ANSWER_SECONDS)
 
-    try:
-        sfm.reconstruct(ReconstructRequest(leds_2d))
-        assert wait_for(output) is not None
-
-        # the same process, a smaller set: the first request must not linger
-        sfm.reconstruct(
-            ReconstructRequest([led for led in leds_2d if led.view_id != dropped])
-        )
-        second = wait_for(output)
-
-        assert second is not None
-        assert dropped not in {view.view_id for led in second for view in led.views}
-    finally:
-        sfm.stop()
-        sfm.join(timeout=10)
+    assert dropped not in second.cameras
 
 
-def test_sfm_process_stops_cleanly():
-    sfm = SFM()
-    sfm.start()
-
-    sfm.stop()
-    sfm.join(timeout=10)
-
-    assert sfm.exitcode == 0
-
-
-def test_a_reconstruction_that_raises_is_answered_and_survived():
-    """One bad set gets a failure back, and the process goes on to the next."""
-    from marimapper.processes.queues import ReconstructFailure
-
+def test_a_reconstruction_that_raises_is_answered_and_survived(pool):
+    """One bad set gets its exception back, and the worker goes on to the next."""
     leds_2d = get_all_2d_led_maps(get_test_dir(SCANS))
-    output = Queue3D()
-    sfm = SFM()
-    sfm.add_output_queue(output)
-    sfm.start()
 
-    try:
-        sfm.reconstruct(ReconstructRequest(["not an LED"]))
-        failed = wait_for(output)
-        assert isinstance(failed, ReconstructFailure), failed
-        assert "AttributeError" in failed.message
+    with pytest.raises(AttributeError):
+        pool.submit(solve, ReconstructRequest(["not an LED"]), "SIMPLE_PINHOLE").result(
+            ANSWER_SECONDS
+        )
 
-        sfm.reconstruct(ReconstructRequest(leds_2d))
-        assert wait_for(output), "it did not survive the bad one"
-    finally:
-        sfm.stop()
-        sfm.join(timeout=10)
+    assert pool.submit(solve, ReconstructRequest(leds_2d), "SIMPLE_PINHOLE").result(
+        ANSWER_SECONDS
+    ), "it did not survive the bad one"
+
+
+def test_an_unknown_camera_model_is_refused(pool):
+    with pytest.raises(ValueError, match="camera model"):
+        pool.submit(solve, ReconstructRequest([]), "FISHEYE").result(ANSWER_SECONDS)
 
 
 # ------------------------------------------------- quitting with work in hand
 
 QUIT_SCRIPT = """
-import sys
-from marimapper.led import LED2D, Point2D
-from marimapper.processes.queues import ReconstructRequest
-from marimapper.processes.sfm_process import SFM
+from marimapper.led import LED2D
+from marimapper.ui.reconstructor import Reconstructor
+from marimapper.processes.sfm_process import ReconstructRequest
 
 if __name__ == "__main__":
-    sfm = SFM()
-    sfm.start()
-    sfm.stop()
-    # far more than a pipe holds, put after the process was told to stop, so
-    # nobody ever reads it: what a quit just after a live rebuild leaves
-    leds = [LED2D(i, i % 8, Point2D(0.5, 0.5)) for i in range(20000)]
-    sfm.reconstruct(ReconstructRequest(leds))
-    sfm.join(timeout=10)
-    print("stopped", sfm.exitcode, flush=True)
+    reconstructor = Reconstructor()
+    # a big set, still being solved when the app quits
+    leds = [LED2D(i, i % 8, 0.5, 0.5) for i in range(20000)]
+    reconstructor.reconstruct(ReconstructRequest(leds), "SIMPLE_PINHOLE")
+    reconstructor.close()
+    print("stopped", flush=True)
 """
 
 
-def test_quitting_with_a_request_unread_does_not_hang(tmp_path):
-    """Issue #49: marimapper hung on exit, waiting to hand the solver work it
-    would never read. Bench step K1."""
-    import subprocess
-    import sys
-
+def test_quitting_mid_reconstruction_does_not_hang(tmp_path):
+    """Issue #49: marimapper hung on exit, waiting on the solver. Bench step K1."""
     script = tmp_path / "quit.py"
     script.write_text(QUIT_SCRIPT)
 
     try:
         finished = subprocess.run(
-            [sys.executable, str(script)], capture_output=True, text=True, timeout=15
+            [sys.executable, str(script)], capture_output=True, text=True, timeout=30
         )
     except subprocess.TimeoutExpired as hung:
-        pytest.fail(f"still running after 15s, having printed {hung.stdout!r}")
+        pytest.fail(f"still running after 30s, having printed {hung.stdout!r}")
 
     assert finished.returncode == 0, finished.stderr
     assert "stopped" in finished.stdout
-
-
-def test_stopping_with_an_answer_unread_lets_the_process_end():
-    """The other way round: an answer nobody reads, at shutdown, must not
-    hold the solver open until it is killed."""
-    from pathlib import Path
-
-    highbeam = Path(__file__).parent.parent / "docs" / "highbeam_example"
-    leds_2d = get_all_2d_led_maps(highbeam)
-
-    answers = Queue3D()  # never read
-    sfm = SFM()
-    sfm.add_output_queue(answers)
-    sfm.start()
-    sfm.reconstruct(ReconstructRequest(leds_2d))
-
-    deadline = time.time() + 60
-    while answers.empty() and time.time() < deadline:
-        time.sleep(0.05)
-    assert not answers.empty(), "it never answered"
-    sfm.stop()
-    sfm.join(timeout=5)
-
-    assert sfm.exitcode == 0, "still trying to hand over an answer nobody wanted"

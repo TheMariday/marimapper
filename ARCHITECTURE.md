@@ -54,16 +54,16 @@ default), and the scan has found something new.
 One reconstruction at a time is the pipeline's job (its `Reconstructor`,
 `ui/reconstructor.py`), not the app's: a request
 while one is in flight waits as the single pending one, the newest replacing
-it, and goes when the result lands. Every request is answered -- the SFM
-process sends a `ReconstructFailure` when colmap raises, and the pipeline
-reports `ReconstructFailed` when the process dies -- so nothing is ever left
-waiting on a map that will not come. A failure keeps the last map and says
-so. Changing the lens model puts the solver down without waiting for it --
-colmap finishes the set it has first -- and gives the next one a fresh
-queue, so the old model's answer can never land as the new one's. `forget_reconstruction` drops whatever is on its way, for a project that
-has just closed or a set with fewer than two views; `clear_map` does that
-and empties the scene. The app's `reconstructing` flag is set from the
-pipeline's whenever a result or failure arrives. Every reconstruction while a scan is in flight -- live, or because a
+it, and goes when the result lands. Each request is a submit to a
+one-worker `ProcessPoolExecutor` (`sfm_process.solver()`), so every one is
+answered through its Future: colmap raising comes back as the exception,
+and the worker dying as `BrokenProcessPool` -- both become `ReconstructFailed`,
+and nothing is ever left waiting on a map that will not come. A failure
+keeps the last map and says so. The lens model goes with each request, so
+changing it needs no new process: the answer in flight, made through the
+old lens, is dropped when it lands. `forget_reconstruction` drops whatever is
+on its way, for a project that has just closed or a set with fewer than two
+views; `clear_map` does that and empties the scene. Every reconstruction while a scan is in flight -- live, or because a
 setting changed -- includes what it has found so far
 (`leds_to_reconstruct`). Kept, it gets one last full reconstruction;
 discarded, the map is rebuilt without it. Fewer
@@ -134,8 +134,8 @@ different speeds, so they run in three places.
     │    → pipeline.poll() → draw → render   │   and every widget
     └──┬──────────────┬──────────────┬───────┘
        │              │              │
-   CameraLoop ──▶ BackendLoop       SFM
-   (thread)       (thread)       (process)
+   CameraLoop ──▶ BackendLoop     colmap
+   (thread)       (thread)     (process pool)
    drives a scan:  owns the        colmap
    asks for each   driver; does
    LED, waits      what it's asked
@@ -148,8 +148,9 @@ widgets. It does one pass every ~33ms and never blocks.
 that cannot be opened twice. Everything they block on — OpenCV, serial, the
 network — releases the GIL, so a thread each is enough.
 
-**SFM** (`processes/sfm_process.py`) is a real process. colmap is the one
-genuinely CPU-bound part, and it is not worth taking the UI down with.
+**colmap** (`processes/sfm_process.py`) runs in a one-worker process pool.
+It is the one genuinely CPU-bound part, and not worth taking the UI down
+with.
 
 **A scan is one loop on the camera's thread** (`CameraLoop.run_scan`): ask
 the backend to go dark, check nothing is lit, then for each LED ask for it
@@ -166,7 +167,7 @@ Configure LED; it logs it once and tries again.
 
 ## The layout
 
-About 9,300 lines of production code in three groups, and 14,900 lines of
+About 9,300 lines of production code in three groups, and 15,200 lines of
 tests. The split is the point: `ui/` is where the thinking is, `processes/`
 is where the waiting is, and the root is the maths and the hardware.
 
@@ -177,32 +178,29 @@ is where the waiting is, and the root is the maths and the hardware.
 | `app.py` | The loop. Every verb the sidebar and dialogs can ask for is a one-line method here, grouped under the module that does the work. Events from the pipeline go through `_handlers` to the part they are about. |
 | `mapping.py` | The map on show, and when to ask for another: auto, live, delay, fewer than two views. Moving it (the transform handle) too. |
 | `led_backend.py` | The backend's lifecycle, the counterpart of `cameras.py`: choosing a driver, connecting, the LED lit by hand, uploading. What is typed into a driver's settings is kept per driver in `Project.backend_settings` and filled back in when it is chosen again. |
-| `pipeline.py` | The seam to capture: opens the camera and the backend, runs scans across both, polls them for events. `translate()` is what each camera-loop message means, on its own. |
-| `pipeline_events.py` | What crosses that seam: `CameraSpec`, `PipelineError`, and every event `poll()` returns (`Event`). Imported from here, never through `pipeline.py`. |
-| `reconstructor.py` | The solver process, one request in flight and the newest waiting. |
+| `pipeline.py` | The seam to capture: opens the camera and the backend, runs scans across both, polls them for events. |
+| `reconstructor.py` | The solver pool, one request in flight and the newest waiting. |
 | `state.py` | `MMState` = `Project` (saved: the project file) + `Session` (what the app is doing now, never saved). Also `why_not_scan` / `why_not_configure` / `why_not_upload` / `why_not_export_2d`: when an action is allowed. `chosen_view()` is the flat view to draw and export: `flat_view` if it is an axis, else none. |
 | `sidebar.py` | Builds the tabs and writes the state back out to them: `render()` draws its panels too, so there is one drawing path. |
 | `scan_control.py` | The Scan Control folder: Start/Stop, the LEDs box, the scan strip and speed, movement tolerance. |
 | `reconstruction_panel.py` | The Reconstruction tab: auto and delay, statistics and the status strip, post-processing, lens distortion, orientation. |
 | `dialogs.py` | The splash and the naming dialogue, built per client. |
-| `custom_ui_elements.py` | Progress strips, confirmations, notifications. |
+| `custom_ui_elements.py` | Progress strips, confirmations, notifications, and `PerBrowser`: a dialog, and the browsers it is up in. |
 | `ranges.py` | `0-600,45` ↔ a list of LED ids, with a ceiling on how far it reaches. |
 | `configure.py` | The dark-exposure dialogue: its widgets, what opening, Done and Cancel do, and what its LED, exposure and threshold boxes change. Its widgets queue its own methods. |
 | `camera_panel.py` | Which camera, and what it can see. |
 | `cameras.py` | The camera's lifecycle, as the UI sees it: choosing, opening, exposure, threshold, dark, what is plugged in, reopening a project's saved camera, and losing it. |
 | `scene_feed.py` | What the 3D scene is drawn from, gathered from `Mapping` and `Scanning`, at most ten times a second: the shadow of the view chosen too. |
 | `flat_views.py` | The View dropdown under Export: none, X, Y or Z, and the name the 2D map button gives it. |
-| `projects.py` | The open project's life: opening, starting, switching, importing, renaming, and when to save. |
+| `projects.py` | The open project's life: opening, starting, switching, importing somebody else's 2D CSVs as scans, renaming, and when to save. |
 | `controls.py` | Every button, wired to the command queue and nothing else. |
 | `scan_list.py` | One row per scan, rebuilt only when the scans change. |
 | `exports.py` | Project → zip, CSV, pixel map, flat 2D map. In memory; nothing is written. `build(kind, …)` picks the builder a button names; `strip_length` is how many LEDs a driver's file must have room for. |
 | `scans.py` | What a scan is and which LEDs it saw. |
 | `capture.py` | The scan in flight, from Start Scan until it is kept or let go. |
 | `scanning.py` | What happens to it: started, fed detections, kept, discarded, or asked about. Editing and deleting kept scans too. |
-| `per_browser.py` | A dialog, and the browsers it is up in. |
 | `transform.py` | Where somebody has put the map, and applying it to one. |
-| `jobs.py` | Runs one slow thing at a time, off the loop. |
-| `imports.py` | Somebody else's 2D CSVs → scans. |
+| `jobs.py` | Runs one slow thing at a time per device, off the loop; the job names the session's busy flags are read from. |
 | `project.py` | Projects on disk: where they live, saving, renaming, deleting. |
 | `ui_style.py` | Colours and theme. |
 | `commands.py` | `later(verb, args)` → a queue the loop drains. |
@@ -214,14 +212,15 @@ is where the waiting is, and the root is the maths and the hardware.
 |---|---|
 | `camera_loop.py` | Owns the camera, and drives a scan start to finish: `sweep_order()`, `run_scan()`. A thread. |
 | `backend_loop.py` | Owns the LED driver; does what it is asked, one thing at a time (`call()`, `light()`, `put_out()`, `go_dark()`). A thread. |
-| `sfm_process.py` | Runs colmap. A real process — it is the CPU-bound part. |
-| `queues.py` | The queues those three talk through. |
+| `sfm_process.py` | `reconstruct()`, the pure function a map is made by, and the process pool it runs in. |
+| `queues.py` | The queues the two threads report through: frames, and events. |
 
 ### The root — maths, hardware, files
 
 | file | |
 |---|---|
-| `led.py` | `LED2D`, `LED3D`, `View`, and rescaling a solved map. |
+| `led.py` | `Detection` and `LED2D`, what a camera saw; `LedMap`, a solved map as arrays, and the steps that make one: merging, rescaling, gap filling, recentring, normals. |
+| `events.py` | What crosses the seam to capture: `CameraSpec`, `PipelineError`, and every event `poll()` returns (`Event`). The camera thread makes them. |
 | `scene.py` | Draws a map into viser: points, frustums, grid, the handle, and the chosen view's shadow. |
 | `projection.py` | The map flattened to 2D along an axis, and scaled to 0 to 1. |
 | `detector.py` | Finds the bright spot in a frame. |
@@ -230,7 +229,7 @@ is where the waiting is, and the root is the maths and the hardware.
 | `camera_list.py` | The cameras plugged in right now, asked of the system, and a thread that keeps asking. |
 | `file_tools.py` | Reading and writing 2D and 3D CSVs. |
 | `sfm.py` | The colmap call itself. |
-| `utils.py` | Odds and ends. |
+| `utils.py` | Odds and ends; `Same`, a cache key that is one particular object. |
 | `model.py` | Reading back what colmap solved. |
 | `timeout_controller.py` | How long to wait for an LED to appear: learned from how fast they have been, never below `MIN_TIMEOUT_SECONDS` (0.25s). |
 
@@ -380,7 +379,9 @@ worked out once a map, in the app and in the scene alike.
 Inside `render`, each node is sent only when what it is drawn from has
 changed: `SceneRenderer._put(path, key, draw)` keeps the key it was last
 drawn with. A camera's key is its pose, label and how many detections it
-carries; the map's is the reconstruction list itself, a new one each time.
+carries; the map's is the map itself (`Same(map)`), a new one each time.
+A key on an object rather than its contents is always a `Same`: it holds
+the object, so its id can't be reused by another while it is cached.
 During a scan that means only the camera in flight is re-sent -- redrawing
 every picture and the whole map per detection cost 33ms on eight scans, now
 about 3. **Something new drawn needs a key that changes whenever it should**:
@@ -458,15 +459,20 @@ a new step should leave it passing.
 
 ### A new thing the capture side reports
 
-1. Emit a `DetectionControlEnum` from `CameraLoop.emit` onto `Queue2D`.
-2. Translate it to an event dataclass in `Pipeline.poll`.
-3. Handle it in `MarimapperUI.handle`.
+1. Add an event dataclass to `events.py` and to its `Event` union.
+2. `CameraLoop.emit` it.
+3. Handle it in `MarimapperUI._handlers`; a test asserts every event has one.
 
 The UI never touches a queue; `poll()` is the whole surface.
 
 `Pipeline` keeps no record of what the app believes -- whether a scan is
 running, whether the backend counts as connected. Those live on `Session`,
-each with one writer, set from the events `poll()` returns; the pipeline
+each with one writer, set from the events `poll()` returns. Four only mirror
+what the pipeline and the jobs know -- `reconstructing`, `connecting`,
+`uploading_map`, `camera_closing` -- and `MarimapperUI.settle` copies them in
+once a tick, when they change: copies, so a change asks for a redraw like any
+other assignment, and with one writer, so they can't disagree. Logic that
+needs the truth mid-tick asks the pipeline, not the state. The pipeline
 only knows what its threads are doing. It is built from `camera_loop`,
 `backend_loop` and `solver`, so a test hands it stand-ins instead of
 patching modules or filling its queues.
@@ -509,7 +515,7 @@ re-run.
 
 ## Testing
 
-`pytest test/`. About 1,100 tests, a little over a minute. No hardware
+`pytest test/`. About 1,170 tests, a little over a minute. No hardware
 needed: the real `ViserServer` starts on port 0 (the `app` fixture in
 `conftest.py`, shared by every test that wants the whole app), and the dummy
 backend pretends to have however many LEDs you ask for.
@@ -525,7 +531,8 @@ Patterns worth copying:
 - `test_app_events.py` — the loop: every panel it owns gets drawn, every
   callback it relies on is actually subscribed. Panel tests drive `render()`
   themselves and so cannot notice that the app never does
-- `test_ui_pipeline.py` — fake loops, asserting what was built and asked for
+- `test_ui_pipeline.py` — fake loops and a fake solver pool whose Futures
+  the test resolves, asserting what was built and asked for
 - `test_reconstruction.py` — real colmap on real fixtures, 1% accuracy
 
 Before committing: `pytest test/`, `ruff check .` and `ruff format .` --
@@ -539,7 +546,7 @@ which is how work is logged, how a test says what a click asked for, and how
 `needs_the_camera` works.
 
 **`camera_loop.py` and `backend_loop.py` are threads.** The package is still
-called `processes` because SFM is one. A thread cannot be killed — `stop()`
+called `processes` because the reconstruction runs in one. A thread cannot be killed — `stop()`
 sets an Event and `join()` waits.
 
 **A crash in a driver takes the session with it.** That is the price of
@@ -587,7 +594,7 @@ keeps them. Any other close (the hardware going) keeps them too.
 **A dialog shown per browser keeps a `PerBrowser`.** Modals are built in
 one browser at a time, but the loop has to know where each of its dialogs
 is up: to take them all down, to not show one twice in a browser, and to
-forget one whose browser has gone. `ui/per_browser.py` does that once --
+forget one whose browser has gone. `PerBrowser` does that once --
 Configure keeps one limited to a single browser, the Save / Discard question
 one with no limit -- so a new dialog gets the same behaviour by keeping one
 rather than its own idea of who has it open.
@@ -635,10 +642,12 @@ exposure and threshold, so a camera reopened on a corrected device number
 comes back the way it went rather than quietly light while the state still
 says dark.
 
-**A `View` is shared by every LED that camera saw.** `led.views` is full of
-repeats, so anything that moves a camera walks `get_all_views(leds)` instead
--- moving it once per LED referencing it reaches infinity by about the
-hundredth, and takes every camera in the scene with it.
+**A map is never changed in place.** Each step -- rescale, fill, recentre,
+normals, the handle's transform -- returns a new `LedMap`, so the map on
+show is never moved under the scene, and an export can't move the map it
+came from. Its rows are LED ids ascending and unique, so the next LED on
+the strip is the next row; its cameras are one `View` each, in `cameras`,
+moved once with the map rather than once per LED that saw them.
 
 **Imported scans are numbered by order, not by filename.** `led_map_2d_5.csv`
 and `led_map_2d_9.csv` come in as views 0 and 1, counting only the files that
@@ -724,4 +733,3 @@ every way of recognising a camera had a platform it fails on.
 - Nothing stops a driver except the loop that owns it. If a driver is ever
   built somewhere other than `pipeline.start_backend`, it needs a
   `backend_close` on the way out or it keeps its port and its thread.
-- `backends/fadecandy/opc.py` is vendored third-party code. Leave it alone.

@@ -70,9 +70,7 @@ def keypoints_by_view(leds: list[LED2D], views: set) -> np.ndarray:
     features = np.zeros((max(views) + 1, widest, 2))
 
     for led in leds:
-        features[led.view_id][led.led_id] = (
-            np.array((led.point.u(), led.point.v())) * ARBITRARY_SCALE
-        )
+        features[led.view_id][led.led_id] = np.array((led.u, led.v)) * ARBITRARY_SCALE
 
     return features
 

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from marimapper.ui.capture import Capture
-from marimapper.ui.pipeline_events import PipelineError, ScanFinished
+from marimapper.events import PipelineError, ScanFinished
 from marimapper.ui.scanning import Scanning
 from marimapper.ui.state import MMState, Scan
 
@@ -130,7 +130,7 @@ def test_finding_nothing_is_let_go_and_waits_for_ok(scanning):
 
 
 def test_a_scan_that_fails_waits_for_ok(scanning):
-    from marimapper.ui.pipeline_events import ScanFailed
+    from marimapper.events import ScanFailed
 
     scanning.capture = Capture(view_id=0, name="x", led_ids=[0])
     scanning._state.scanning = True

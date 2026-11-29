@@ -3,20 +3,12 @@
 from dataclasses import dataclass, field, fields, asdict, replace
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL
+from marimapper.led import Detection
 from marimapper.projection import AXIS_VIEWS
 from marimapper.ui import movement
 
 from marimapper.ui import ranges
 from marimapper.ui.transform import Transform
-
-
-@dataclass
-class Detection:
-    """One LED where one scan saw it, normalised to the image."""
-
-    led_id: int
-    u: float
-    v: float
 
 
 # Project.flat_view: "none", or the axis flattened ("x", "y", "z")
@@ -171,6 +163,8 @@ class Session:
     scanning: bool = False
     # the chosen driver's name if it takes a map upload, else empty
     upload_to: str = ""
+    # these four are the loop's to write (MarimapperUI.settle), from the
+    # pipeline and the jobs: copies, kept so a change asks for a redraw
     uploading_map: bool = False
     scan_undecided: bool = False  # stopped or moved, waiting on Save or Discard
     scan_stopping: bool = False  # Stop pressed; ends after the LED in hand

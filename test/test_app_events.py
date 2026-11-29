@@ -23,7 +23,7 @@ from marimapper.ui import exports, jobs, project
 from marimapper.ui.jobs import Busy
 from marimapper.ui.transform import Transform
 from marimapper.ui.commands import describe, wants_the_camera
-from marimapper.ui.pipeline_events import (
+from marimapper.events import (
     Detected,
     PipelineError,
     Reconstructed,
@@ -37,14 +37,12 @@ from marimapper.ui.state import (
     MMState,
     Scan,
 )
-from marimapper.led import LED3D, MAX_LED_ID
+from marimapper.led import MAX_LED_ID, LEDInfo, LedMap, View
 
 
-def placed_led(led_id: int) -> LED3D:
-    led = LED3D(led_id)
-    led.point.set_position(1.0, 1.0, 1.0)
-    led.point.normal = [0.0, 0.0, 1.0]
-    return led
+def placed_led(led_id: int) -> LedMap:
+    """A map of one LED, facing +z."""
+    return LedMap.of({led_id: (1.0, 1.0, 1.0)}, normals={led_id: (0.0, 0.0, 1.0)})
 
 
 # a driver's own map download, as File -> Export offers it
@@ -213,7 +211,7 @@ def test_scanning_waits_for_an_answer(app, questions):
 @pytest.mark.parametrize("failure", ["stopped", "failed"])
 def test_the_hardware_going_does_not_take_an_undecided_scan(app, questions, failure):
     """It finished before the fall; everything it found is already here."""
-    from marimapper.ui.pipeline_events import PipelineStopped, ScanFailed
+    from marimapper.events import PipelineStopped, ScanFailed
 
     a_scan_that_ended(app, stopped=True)
 
@@ -224,7 +222,7 @@ def test_the_hardware_going_does_not_take_an_undecided_scan(app, questions, fail
 
 
 def hardware_going(failure: str):
-    from marimapper.ui.pipeline_events import CameraLost, PipelineStopped, ScanFailed
+    from marimapper.events import CameraLost, PipelineStopped, ScanFailed
 
     return {
         "backend": PipelineStopped("gone"),
@@ -443,7 +441,7 @@ def test_the_pixelblaze_map_covers_every_led_a_scan_saw(app):
     """The strip is at least as long as the highest LED anything found."""
     app.state.name = "proj"
     app.state.scans = [Scan(view_id=0, detections=[Detection(5, 0.1, 0.1)])]
-    app.mapping.leds_3d = [placed_led(0)]
+    app.mapping.leds_3d = placed_led(0)
     browser = Browser()
 
     app.apply(partial(app.export, PIXELBLAZE, browser))
@@ -497,6 +495,8 @@ def test_putting_the_backend_down_does_not_wait_for_the_camera(app):
         app.apply(
             partial(app.led_backend.disconnect)
         )  # refused before the lanes existed
+
+        app.settle()  # as the loop does, once a tick
 
         assert app.state.connecting is True, "the button does not say it is busy"
     finally:
@@ -802,7 +802,7 @@ def test_losing_the_backend_closes_the_dialogue(app):
 def test_a_pipeline_that_falls_over_closes_the_dialogue(app):
     """Otherwise it sits open over a camera that has gone, and so does the
     flag that disables the button for the rest of the session."""
-    from marimapper.ui.pipeline_events import PipelineStopped
+    from marimapper.events import PipelineStopped
 
     configurable(app)
     app.configure.start(a_browser())
@@ -840,7 +840,7 @@ def test_losing_the_backend_does_not_count_either(app):
 
 
 def test_a_pipeline_falling_over_does_not_count_either(app):
-    from marimapper.ui.pipeline_events import PipelineStopped
+    from marimapper.events import PipelineStopped
 
     configurable(app)
     app.configure.start(a_browser())
@@ -1260,13 +1260,10 @@ def test_a_broken_project_leaves_the_open_one_alone(app):
 
 def a_moved_map(app, led_id=0, position=(1.0, 2.0, 3.0)):
     """One reconstructed LED, and a handle pushed ten along x."""
-    from marimapper.led import LED3D
-
-    led = LED3D(led_id)
-    led.point.position = np.array(position, dtype=float)
-    app.mapping.leds_3d = [led]
+    led_map = LedMap.of({led_id: position})
+    app.mapping.leds_3d = led_map
     app.state.map_transform = Transform(position=(10.0, 0.0, 0.0))
-    return led
+    return led_map
 
 
 def test_moving_the_map_is_saved_with_the_project(app):
@@ -1355,7 +1352,7 @@ def test_exporting_does_not_move_the_map_it_came_from(app):
 
     app.export(exports.MAP_3D_KIND, Browser())
 
-    assert np.allclose(led.point.position, [1.0, 2.0, 3.0])
+    assert np.allclose(led.positions[0], [1.0, 2.0, 3.0])
 
 
 def test_the_2d_export_is_not_a_map_and_is_not_moved(app):
@@ -1494,6 +1491,31 @@ def test_a_scan_keeps_the_size_and_format_it_was_taken_at(app):
 # ------------------------------------------------------ auto-reconstruct
 
 
+def solving_by_hand(app, record) -> list:
+    """The pipeline's reconstructions, stood in for: one is on its way from
+    being asked for until a result is handled. record(request, camera_model)
+    is what is written down for each."""
+    from marimapper.events import ReconstructFailed
+
+    sent, in_flight = [], [False]
+
+    def reconstruct(request, camera_model=None):
+        sent.append(record(request, camera_model))
+        in_flight[0] = True
+
+    handle = app.handle
+
+    def handled(event):
+        if isinstance(event, (Reconstructed, ReconstructFailed)):
+            in_flight[0] = False
+        handle(event)
+
+    app.pipeline.reconstruct = reconstruct
+    app.pipeline.reconstructing = lambda: in_flight[0]
+    app.handle = handled
+    return sent
+
+
 def a_project_with_two_scans(app) -> list:
     """Every reconstruction asked of the pipeline, by its camera model."""
     app.state.name = "proj"
@@ -1501,11 +1523,7 @@ def a_project_with_two_scans(app) -> list:
         Scan(view_id=0, detections=[Detection(0, 0.1, 0.2)]),
         Scan(view_id=1, detections=[Detection(0, 0.3, 0.4)]),
     ]
-    sent = []
-    app.pipeline.reconstruct = lambda request, camera_model=None: sent.append(
-        camera_model
-    )
-    return sent
+    return solving_by_hand(app, lambda _request, camera_model: camera_model)
 
 
 def test_auto_reconstruct_is_on_by_default():
@@ -1518,6 +1536,7 @@ def test_with_auto_on_a_change_rebuilds_the_map(app):
     app.scanning.update(0, enabled=True)
 
     assert len(sent) == 1
+    app.settle()  # as the loop does, once a tick
     assert app.state.reconstructing is True
 
 
@@ -1529,6 +1548,7 @@ def test_with_auto_off_a_change_leaves_the_map_alone(app):
     app.mapping.request_reconstruction()
 
     assert sent == []
+    app.settle()  # as the loop does, once a tick
     assert app.state.reconstructing is False
 
 
@@ -1610,10 +1630,9 @@ def test_reconstruct_now_only_appears_with_auto_off(app):
 
 def scanning_live(app, view_id=2) -> list:
     """A project with two kept scans and a third being scanned."""
-    sent = []
     a_project_with_two_scans(app)
-    app.pipeline.reconstruct = lambda request, camera_model=None: sent.append(
-        sorted({led.view_id for led in request.leds_2d})
+    sent = solving_by_hand(
+        app, lambda request, _model: sorted({led.view_id for led in request.leds_2d})
     )
     app.state.scanning = True
     app.state.reconstruct_delay = 0  # each test that wants one sets it
@@ -1651,7 +1670,7 @@ def test_the_next_goes_once_the_last_has_landed(app):
     app.mapping.reconstruct_live()
     found(app, 1)
 
-    app.handle(Reconstructed([]))  # the result lands
+    app.handle(Reconstructed(LedMap.empty()))  # the result lands
     app.mapping.reconstruct_live()
 
     assert len(sent) == 2
@@ -1661,7 +1680,7 @@ def test_nothing_new_found_means_nothing_new_to_solve(app):
     sent = scanning_live(app)
     found(app, 0)
     app.mapping.reconstruct_live()
-    app.handle(Reconstructed([]))
+    app.handle(Reconstructed(LedMap.empty()))
 
     app.mapping.reconstruct_live()
 
@@ -1672,7 +1691,7 @@ def test_the_delay_holds_the_next_one_back(app):
     sent = scanning_live(app)
     app.state.reconstruct_delay = 60
     found(app, 0)
-    app.handle(Reconstructed([]))  # just landed
+    app.handle(Reconstructed(LedMap.empty()))  # just landed
 
     app.mapping.reconstruct_live()
 
@@ -1701,6 +1720,7 @@ def test_one_view_is_not_handed_to_colmap(app):
     app.mapping.reconstruct_live()
 
     assert sent == []
+    app.settle()  # as the loop does, once a tick
     assert app.state.reconstructing is False
 
 
@@ -1718,7 +1738,7 @@ def test_a_kept_scan_gets_one_last_reconstruction(app):
     sent = scanning_live(app)
     found(app, 0)
     app.mapping.reconstruct_live()
-    app.handle(Reconstructed([]))
+    app.handle(Reconstructed(LedMap.empty()))
 
     app.handle(ScanFinished(view_id=2, kept=True))
 
@@ -1730,7 +1750,7 @@ def test_a_discarded_scan_is_taken_back_out_of_the_map(app, questions):
     sent = scanning_live(app)
     found(app, 0)
     app.mapping.reconstruct_live()
-    app.handle(Reconstructed([]))
+    app.handle(Reconstructed(LedMap.empty()))
     app.handle(ScanFinished(view_id=2, kept=True, stopped=True))
 
     app.scanning.decide(2, save=False)
@@ -1739,12 +1759,12 @@ def test_a_discarded_scan_is_taken_back_out_of_the_map(app, questions):
 
 
 def test_a_scan_lost_to_the_hardware_is_taken_back_out(app, questions):
-    from marimapper.ui.pipeline_events import PipelineStopped
+    from marimapper.events import PipelineStopped
 
     sent = scanning_live(app)
     found(app, 0)
     app.mapping.reconstruct_live()
-    app.handle(Reconstructed([]))
+    app.handle(Reconstructed(LedMap.empty()))
 
     app.handle(PipelineStopped("gone"))
     app.scanning.decide(2, save=False)
@@ -1755,12 +1775,13 @@ def test_a_scan_lost_to_the_hardware_is_taken_back_out(app, questions):
 # ------------------------------------------------- a camera the map left out
 
 
-def a_map_placing(*view_ids) -> list:
-    from marimapper.led import LED3D, View
-
-    led = LED3D(0)
-    led.views = [View(view_id, None, None) for view_id in view_ids]
-    return [led]
+def a_map_placing(*view_ids) -> LedMap:
+    """One LED, seen by these scans' cameras: the map places them."""
+    return LedMap.of(
+        {0: (0.0, 0.0, 0.0)},
+        [View(view_id) for view_id in view_ids],
+        seen_from={0: view_ids},
+    )
 
 
 def kept_and_rebuilding(app) -> list:
@@ -2022,18 +2043,19 @@ def test_a_detection_asks_for_a_redraw(app):
 
 def test_a_failed_reconstruction_keeps_the_last_map_and_says_so(app):
     """It used to leave the status on Reconstructing for good."""
-    from marimapper.ui.pipeline_events import ReconstructFailed
+    from marimapper.events import ReconstructFailed
 
     said = []
     app.notify_all = lambda message, error=False: said.append((message, error))
     sent = scanning_live(app)
     found(app, 0)
     app.mapping.reconstruct_live()
-    app.mapping.leds_3d = ["the last map"]
+    last = app.mapping.leds_3d = placed_led(0)
 
     app.handle(ReconstructFailed("ValueError: no"))
 
-    assert app.mapping.leds_3d == ["the last map"]
+    assert app.mapping.leds_3d is last
+    app.settle()  # as the loop does, once a tick
     assert app.state.reconstructing is False
     assert said == [("Reconstruction failed: ValueError: no", True)]
 
@@ -2087,9 +2109,7 @@ def ready_to_upload(app, **controller):
     app.projects.started("upload")
     app.pipeline = Controller(**controller)
     app.state.backend_connected = app.pipeline.connected()
-    led = LED3D(0)
-    led.point.set_position(1.0, 2.0, 3.0)
-    app.mapping.show_map([led])
+    app.mapping.show_map(LedMap.of({0: (1.0, 2.0, 3.0)}))
     return app.pipeline
 
 
@@ -2107,6 +2127,7 @@ def test_the_map_is_uploaded_as_shown(app):
     app.state.map_transform = Transform(position=(10.0, 0.0, 0.0))
 
     app.led_backend.upload_map()
+    app.settle()  # as the loop does, once a tick
     assert app.state.uploading_map is True, "the button says it is busy"
     app.jobs.wait()
 
@@ -2130,7 +2151,7 @@ def test_an_upload_is_refused_with_nothing_connected(app):
 
 def test_an_upload_is_refused_with_no_map(app):
     ready_to_upload(app)
-    app.mapping.show_map([])
+    app.mapping.show_map(LedMap.empty())
 
     with pytest.raises(PipelineError, match="reconstructed"):
         app.led_backend.upload_map()
@@ -2155,6 +2176,7 @@ def test_the_controllers_answer_frees_the_button_and_says_so(app):
     app.led_backend.upload_map()
     app.jobs.wait()
     app.tick()
+    app.settle()  # as the loop does, once a tick
     assert app.state.uploading_map is False
 
     def refuses(_positions):
@@ -2164,6 +2186,7 @@ def test_the_controllers_answer_frees_the_button_and_says_so(app):
     app.led_backend.upload_map()
     app.jobs.wait()
     app.tick()
+    app.settle()  # as the loop does, once a tick
     assert app.state.uploading_map is False
     assert said[-1] == "Map upload failed: no epe"
 
@@ -2258,7 +2281,7 @@ def test_a_frame_after_disconnect_leaves_the_preview_grey(app):
     import cv2
 
     from marimapper.ui.camera_panel import placeholder
-    from marimapper.ui.pipeline_events import Frame
+    from marimapper.events import Frame
 
     app.tick()
     app.state.camera_connected = False  # Disconnect pressed; the close under way
@@ -2374,7 +2397,7 @@ def test_a_new_project_starts_with_no_camera(app):
 
 
 def test_losing_the_camera_stops_the_scan_and_asks_for_one(app):
-    from marimapper.ui.pipeline_events import CameraLost
+    from marimapper.events import CameraLost
 
     said = []
     app.notify_all = lambda message, error=False: said.append((message, error))
@@ -2496,7 +2519,7 @@ def test_every_event_the_pipeline_sends_has_somewhere_to_go(app):
     """A new event type with no handler would raise on the loop."""
     import typing
 
-    from marimapper.ui import pipeline_events
+    from marimapper import events as pipeline_events
 
     assert set(typing.get_args(pipeline_events.Event)) == set(app._handlers)
 
@@ -2768,11 +2791,13 @@ def test_connecting_brings_a_real_driver_up_and_down(app):
     count.value = 50
     try:
         app.led_backend.connect()
+        app.settle()  # as the loop does, once a tick
         assert app.state.connecting is True, "the button says it is busy"
         app.jobs.wait()
         app.tick()
 
         assert app.state.backend_connected is True
+        app.settle()  # as the loop does, once a tick
         assert app.state.connecting is False
         assert app.pipeline.led_count() == 50
         assert "50 LEDs" in said[-1][0]
@@ -2805,6 +2830,7 @@ def test_a_setting_the_driver_refuses_reaches_the_browser(app):
             True,
         )
     ]
+    app.settle()  # as the loop does, once a tick
     assert app.state.connecting is False, "the button is not left saying busy"
     assert app.state.backend_connected is False
 
@@ -2844,7 +2870,7 @@ def test_a_new_project_saves_this_one_then_starts_once_down(app, monkeypatch):
 def test_a_frame_from_the_camera_reaches_the_preview_as_rgb(app):
     import cv2
 
-    from marimapper.ui.pipeline_events import Frame
+    from marimapper.events import Frame
 
     app.tick()  # the panel is built on the first draw
     app.state.camera_connected = True
@@ -2859,7 +2885,7 @@ def test_a_frame_from_the_camera_reaches_the_preview_as_rgb(app):
 
 
 def test_a_frame_that_will_not_decode_is_dropped(app):
-    from marimapper.ui.pipeline_events import Frame
+    from marimapper.events import Frame
 
     app.tick()
     before = app.camera_panel._preview.image
@@ -2912,6 +2938,8 @@ def test_an_upload_refused_as_busy_does_not_leave_the_button_saying_uploading(ap
 
     with pytest.raises(Busy):
         app.led_backend.upload_map()
+
+    app.settle()  # as the loop does, once a tick
 
     assert app.state.uploading_map is False
     app.jobs.wait()
@@ -2977,7 +3005,7 @@ def test_opening_a_project_does_not_write_it_straight_back(app, monkeypatch):
 
 def test_a_scan_stopped_before_any_led_lit_says_so(app):
     """Not "found nothing": it never looked."""
-    from marimapper.ui.pipeline_events import ScanFinished
+    from marimapper.events import ScanFinished
 
     said = said_by(app)
     app.pipeline.abort_scan = lambda: None
@@ -3034,7 +3062,6 @@ def test_the_capture_tab_is_opened_once_per_project_not_every_redraw(app):
 
 def test_the_statistics_count_gap_filled_and_merged_leds(app):
     """How much of the map was filled in or worked out from disagreeing cameras."""
-    from marimapper.led import LED3D
     from marimapper.ui.ui_style import (
         GAP_FILLED_TEXT,
         MERGED_TEXT,
@@ -3042,12 +3069,14 @@ def test_the_statistics_count_gap_filled_and_merged_leds(app):
         colored_number,
     )
 
-    plain, filled, merged = LED3D(0), LED3D(1), LED3D(2)
-    filled.interpolated = True
-    merged.merged = True
     app.state.scans = [Scan(view_id=0), Scan(view_id=1)]
 
-    app.mapping.show_map([plain, filled, merged])
+    app.mapping.show_map(
+        LedMap.of(
+            {0: (0, 0, 0), 1: (1, 0, 0), 2: (2, 0, 0)},
+            kinds={1: LEDInfo.INTERPOLATED, 2: LEDInfo.MERGED},
+        )
+    )
     app.render()
 
     said = app.sidebar.reconstruction.statistics.content
@@ -3058,11 +3087,7 @@ def test_the_statistics_count_gap_filled_and_merged_leds(app):
 
 
 def test_no_map_counts_nothing_filled_or_merged(app):
-    from marimapper.led import LED3D
-
-    filled = LED3D(1)
-    filled.interpolated = True
-    app.mapping.show_map([filled])
+    app.mapping.show_map(LedMap.of({1: (0, 0, 0)}, kinds={1: LEDInfo.INTERPOLATED}))
 
     app.mapping.clear_map()
 

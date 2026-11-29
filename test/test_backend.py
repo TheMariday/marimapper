@@ -70,40 +70,79 @@ class Backend:
         load_custom_backend(Path(temp_backend_file.name))
 
 
-def test_fadecandy(monkeypatch):
+class OpcServer:
+    """A pretend fcserver on a free local port, keeping every byte it is sent."""
 
-    from marimapper.backends.fadecandy import opc
+    def __init__(self):
+        import socket
+        import threading
 
-    def get_client_patch(uri):
-        class ClientPatch:
-            def put_pixels(self, _):
-                return True
+        self.listening = socket.create_server(("127.0.0.1", 0))
+        self.address = "127.0.0.1:%d" % self.listening.getsockname()[1]
+        self.received = bytearray()
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
 
-        return ClientPatch()
+    def serve(self):
+        connection, _ = self.listening.accept()
+        with connection:
+            while chunk := connection.recv(65536):
+                self.received += chunk
 
-    monkeypatch.setattr(opc, "Client", get_client_patch)
+    def close(self):
+        self.listening.close()
+
+
+def test_fadecandy_sends_open_pixel_control_frames():
+    import time
 
     from marimapper.backends.fadecandy import fadecandy_backend
 
-    assert fadecandy_backend.Backend("1.2.3.4").get_led_count() == 64
-    assert fadecandy_backend.Backend("1.2.3.4", 512).get_led_count() == 512
+    server = OpcServer()
+    try:
+        backend = fadecandy_backend.Backend(server.address, 2)
+        backend.set_led(1, True)
+        backend.close()
+        server.thread.join(timeout=5)
+    finally:
+        server.close()
+    time.sleep(0)
+
+    dark = bytes([0, 0, 0, 6]) + bytes(6)
+    lit = bytes([0, 0, 0, 6]) + bytes(3) + bytes([255, 255, 255])
+    # dark on connecting, then the LED lit, sent twice
+    assert bytes(server.received) == dark + lit + lit
+    assert backend.get_led_count() == 2
 
 
-def test_a_fadecandy_server_that_is_not_there_is_said_so(monkeypatch):
-    """The client answers False rather than raising, and was never asked."""
-    from marimapper.backends.fadecandy import fadecandy_backend, opc
+def test_fadecandy_counts_64_leds_unless_told():
+    from marimapper.backends.fadecandy import fadecandy_backend
 
-    class Nobody:
-        def __init__(self, _uri):
-            pass
+    server = OpcServer()
+    try:
+        assert fadecandy_backend.Backend(server.address).get_led_count() == 64
+    finally:
+        server.close()
 
-        def put_pixels(self, _):
-            return False
 
-    monkeypatch.setattr(opc, "Client", Nobody)
+def test_a_fadecandy_server_that_is_not_there_is_said_so():
+    import socket
+
+    from marimapper.backends.fadecandy import fadecandy_backend
+
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        free = taken.getsockname()[1]  # nothing listens once it is closed
 
     with pytest.raises(ConnectionError, match="fcserver"):
-        fadecandy_backend.Backend("localhost:7890")
+        fadecandy_backend.Backend(f"127.0.0.1:{free}")
+
+
+@pytest.mark.parametrize("address", ["localhost", ":7890", "localhost:port"])
+def test_a_fadecandy_address_needs_a_host_and_a_port(address):
+    from marimapper.backends.fadecandy import fadecandy_backend
+
+    with pytest.raises(RuntimeError, match="host:port"):
+        fadecandy_backend.Backend(address)
 
 
 def test_a_fadecandy_count_nobody_could_have_is_refused():

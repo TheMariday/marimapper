@@ -426,8 +426,7 @@ def test_the_strip_is_grey_again_once_a_scan_ends(wired, sidebar):
 def test_retyping_the_range_drops_results_outside_it(wired, sidebar):
     controls, state, _commands = wired
     progress = sidebar.scan_control.scan_progress
-    progress.start([0, 1, 2])
-    progress.set(2, True)
+    progress.sweep([0, 1, 2], {2: True})
 
     state.scan_range = "0-1"
     sidebar.render(state)
@@ -706,6 +705,6 @@ def test_the_sidebar_draws_the_reconstruction_strip(wired, sidebar):
     assert strip.image.visible is False
 
     state.scans = [Scan(view_id=0, detections=[])]
-    sidebar.render(state, leds_3d=[])
+    sidebar.render(state)  # no map yet
 
     assert strip.image.visible is True

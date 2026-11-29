@@ -2,7 +2,7 @@
 
 import pytest
 
-from marimapper.ui import imports
+from marimapper.ui import projects as imports
 
 
 def a_map(path, rows):
@@ -140,7 +140,7 @@ def test_a_project_s_exported_scans_import_back_as_the_same_scans(tmp_path):
         Scan(
             view_id=view_id,
             detections=[
-                Detection(led.led_id, led.point.u(), led.point.v())
+                Detection(led.led_id, led.u, led.v)
                 for led in leds
                 if led.view_id == view_id
             ],

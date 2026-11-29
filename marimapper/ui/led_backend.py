@@ -9,7 +9,7 @@ from functools import partial
 from marimapper.backends import backend_utils
 from marimapper.ui import exports, jobs
 from marimapper.ui.backends import BackendUI
-from marimapper.ui.pipeline_events import PipelineError, PipelineStopped
+from marimapper.events import PipelineError, PipelineStopped
 
 
 class LedBackend:
@@ -73,10 +73,8 @@ class LedBackend:
             ) from failure
         start = partial(self._pipeline.start, backend_factory=factory)
 
-        self._state.connecting = True
-
         self._app.jobs.start(
-            "Connecting",
+            jobs.CONNECTING,
             start,
             lambda led_count, error: self.connected(
                 self._app.cameras.live(), led_count, error
@@ -86,8 +84,6 @@ class LedBackend:
 
     def connected(self, has_camera: bool, led_count, error) -> None:
         state = self._state
-        state.connecting = False
-
         if error is not None:
             raise error
 
@@ -110,17 +106,14 @@ class LedBackend:
 
     def disconnect(self, then=None) -> None:
         """Put the LED backend down, as a job, then carry on with `then`."""
-        self._state.connecting = True
-
         self._app.jobs.start(
-            "Disconnecting",
+            jobs.DISCONNECTING,
             self._pipeline.stop_backend,
             lambda _result, error: self.disconnected(error, then),
             lane=jobs.BACKEND,
         )
 
     def disconnected(self, error, then=None) -> None:
-        self._state.connecting = False
         self.gone()
 
         if error is not None:
@@ -139,7 +132,6 @@ class LedBackend:
         """Whichever way it went, nothing that needed it carries on."""
         # closing Configure puts out its LED, so before forgetting which
         self._app.hardware_lost(reason)
-        self._state.uploading_map = False
         self._state.backend_connected = False
         self._state.backend_leds = 0
         self._test_led_lit = None
@@ -159,7 +151,7 @@ class LedBackend:
     def upload_map(self) -> None:
         """Send the map to the controller as a background job."""
         state = self._state
-        if state.uploading_map:
+        if self._app.jobs.running_in(jobs.BACKEND) == jobs.UPLOADING_MAP:
             return  # a second click while the first is on its way
         reason = state.why_not_upload()
         if reason:
@@ -169,18 +161,15 @@ class LedBackend:
         if not positions:
             raise PipelineError("Nothing has been reconstructed yet.")
 
-        # Busy raises here, before the flag is set
         self._app.jobs.start(
-            "Uploading the map",
+            jobs.UPLOADING_MAP,
             partial(self._pipeline.upload_map, positions),
             self.uploaded,
             lane=jobs.BACKEND,
         )
-        state.uploading_map = True
 
     def uploaded(self, _result, error) -> None:
         state = self._state
-        state.uploading_map = False
         if error is not None:
             self._app.notify_all(f"Map upload failed: {error}", error=True)
             return

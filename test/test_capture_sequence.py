@@ -20,7 +20,7 @@ def detected(view_index: int) -> list:
     for led_id in range(24):
         point = find_led(cam, display=False)
         if point:
-            leds.append(LED2D(led_id, 0, point))
+            leds.append(LED2D(led_id, 0, point.u, point.v))
     return leds
 
 

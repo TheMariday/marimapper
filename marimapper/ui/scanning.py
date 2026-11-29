@@ -5,8 +5,9 @@ from typing import Optional
 from marimapper.ui.commands import needs_the_camera
 from marimapper.ui import dialogs, movement, ranges, scans
 from marimapper.ui.capture import Capture
-from marimapper.ui.per_browser import PerBrowser
-from marimapper.ui.pipeline_events import PipelineError, ScanFailed, ScanFinished
+from marimapper.ui.custom_ui_elements import PerBrowser
+from marimapper.utils import Same, same_each
+from marimapper.events import PipelineError, ScanFailed, ScanFinished
 
 
 class Scanning:
@@ -15,8 +16,7 @@ class Scanning:
         self._state = app.state
         self._capture: Optional[Capture] = None
         self._asking = PerBrowser()
-        # id(scan) -> (scan, its points): a kept scan never changes, so they are
-        # worked out once. The scan is held so its id cannot be reused meanwhile.
+        # Same(scan) -> its points: a kept scan never changes, so once each
         self._kept_points: dict = {}
 
     @property
@@ -52,19 +52,21 @@ class Scanning:
 
     def kept_points(self, scan) -> list:
         """A kept scan's points, worked out once."""
-        found = self._kept_points.get(id(scan))
-        if found is not None and found[0] is scan:
-            return found[1]
+        key = Same(scan)
+        found = self._kept_points.get(key)
+        if found is not None:
+            return found
 
         if len(self._kept_points) > 2 * len(self._state.scans) + 8:
             # scans replaced or deleted leave theirs behind
-            live = {id(kept) for kept in self._state.scans}
+            live = set(same_each(self._state.scans))
             self._kept_points = {
-                key: entry for key, entry in self._kept_points.items() if key in live
+                kept: points
+                for kept, points in self._kept_points.items()
+                if kept in live
             }
 
-        points = scans.points_for(scan)
-        self._kept_points[id(scan)] = (scan, points)
+        points = self._kept_points[key] = scans.points_for(scan)
         return points
 
     @needs_the_camera

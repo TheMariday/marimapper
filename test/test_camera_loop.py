@@ -12,6 +12,8 @@ import time
 
 import pytest
 
+from marimapper.events import CameraLost, Detected, ScanFailed, ScanFinished
+
 from marimapper.processes.camera_loop import CameraLoop
 from marimapper.processes.queues import FrameQueue
 
@@ -232,8 +234,29 @@ class Said:
     def __init__(self):
         self.said = []
 
-    def put(self, control, data):
-        self.said.append((control, data))
+    def put(self, event):
+        self.said.append(event)
+
+
+def kinds(said: Said) -> list:
+    """What happened, by kind: a hit, a miss, or how it ended."""
+    names = []
+    for event in said.said:
+        if isinstance(event, Detected):
+            names.append("found" if event.found else "missed")
+        elif isinstance(event, ScanFinished):
+            names.append(
+                "moved"
+                if event.moved
+                else "stopped"
+                if event.stopped
+                else "done"
+                if event.kept
+                else "discarded"
+            )
+        else:
+            names.append(type(event).__name__)
+    return names
 
 
 def a_loop():
@@ -247,55 +270,46 @@ def a_loop():
 
 
 def a_stopped_scan(finds_it: bool) -> list:
-    from marimapper.led import Point2D
+    from marimapper.detector import Spot
 
     loop, said = a_loop()
-    loop.look = lambda *_: Point2D(0.5, 0.5) if finds_it else None
+    loop.look = lambda *_: Spot(0.5, 0.5) if finds_it else None
     # Stop pressed while the first LED is lit
     backend = Backend(on_light=lambda led_id: loop.stop_scan())
 
     loop.run_scan(loop._camera, None, None, [0, 1, 2], 7, False, backend)
 
-    return [control for control, _ in said.said]
+    return kinds(said)
 
 
 def test_a_stopped_scan_is_kept_with_what_it_found():
-    from marimapper.processes.queues import DetectionControlEnum as Control
-
-    assert a_stopped_scan(finds_it=True) == [Control.DETECT, Control.STOPPED]
+    assert a_stopped_scan(finds_it=True) == ["found", "stopped"]
 
 
 def test_a_stopped_scan_that_found_nothing_is_still_discarded():
-    from marimapper.processes.queues import DetectionControlEnum as Control
-
-    assert a_stopped_scan(finds_it=False) == [Control.SKIP, Control.DELETE]
+    assert a_stopped_scan(finds_it=False) == ["missed", "discarded"]
 
 
 def test_a_scan_whose_camera_moved_is_kept_to_be_asked_about():
     """Not discarded out of hand: whoever is scanning decides."""
-    from marimapper.led import Point2D
-    from marimapper.processes.queues import DetectionControlEnum as Control
+    from marimapper.detector import Spot
 
     loop, said = a_loop()
     # the first LED seen at one side of the frame, then the other
-    seen = iter([Point2D(0.1, 0.1), Point2D(0.5, 0.5), Point2D(0.9, 0.9)])
+    seen = iter([Spot(0.1, 0.1), Spot(0.5, 0.5), Spot(0.9, 0.9)])
     loop.look = lambda *_: next(seen)
 
     loop.run_scan(loop._camera, None, None, [0, 1], 7, True, Backend())
 
-    assert [control for control, _ in said.said] == [
-        Control.DETECT,
-        Control.DETECT,
-        Control.MOVED,
-    ]
+    assert kinds(said) == ["found", "found", "moved"]
 
 
 def a_scan_whose_first_led_moved(by: float, **tolerance) -> list:
     """Two LEDs found, then the first seen again, by along the picture."""
-    from marimapper.led import Point2D
+    from marimapper.detector import Spot
 
     loop, said = a_loop()
-    seen = iter([Point2D(0.5, 0.5), Point2D(0.2, 0.2), Point2D(0.5 + by, 0.5)])
+    seen = iter([Spot(0.5, 0.5), Spot(0.2, 0.2), Spot(0.5 + by, 0.5)])
     loop.look = lambda *_: next(seen)
 
     loop.run_scan(loop._camera, None, None, [0, 1], 7, True, Backend(), **tolerance)
@@ -304,30 +318,27 @@ def a_scan_whose_first_led_moved(by: float, **tolerance) -> list:
 
 
 def test_a_moved_scan_says_how_far_its_first_led_went():
-    from marimapper.processes.queues import DetectionControlEnum as Control
 
-    control, moved = a_scan_whose_first_led_moved(by=0.015)[-1]
+    moved = a_scan_whose_first_led_moved(by=0.015)[-1]
 
-    assert control == Control.MOVED
-    assert moved.view_id == 7
-    assert moved.distance == pytest.approx(0.015)
+    assert moved.moved and moved.view_id == 7
+    assert moved.moved_by == pytest.approx(0.015)
 
 
 def test_a_move_within_the_tolerance_given_is_not_one():
-    from marimapper.processes.queues import DetectionControlEnum as Control
 
     said = a_scan_whose_first_led_moved(by=0.015, movement_tolerance=0.02)
 
-    assert said[-1] == (Control.DONE, 7)
+    assert said[-1] == ScanFinished(7, kept=True)
 
 
 def test_each_led_is_lit_before_it_is_looked_for_and_out_before_the_next():
     """The order the whole scan depends on, now in one place."""
-    from marimapper.led import Point2D
+    from marimapper.detector import Spot
 
     loop, _said = a_loop()
     backend = Backend()
-    loop.look = lambda *_: backend.asked.append("look") or Point2D(0.5, 0.5)
+    loop.look = lambda *_: backend.asked.append("look") or Spot(0.5, 0.5)
 
     loop.run_scan(loop._camera, None, None, [4, 5], 7, False, backend)
 
@@ -344,11 +355,11 @@ def test_each_led_is_lit_before_it_is_looked_for_and_out_before_the_next():
 
 
 def test_the_movement_check_lights_the_first_led_again_at_the_end():
-    from marimapper.led import Point2D
+    from marimapper.detector import Spot
 
     loop, _said = a_loop()
     backend = Backend()
-    loop.look = lambda *_: Point2D(0.5, 0.5)
+    loop.look = lambda *_: Spot(0.5, 0.5)
 
     loop.run_scan(loop._camera, None, None, [4, 5], 7, True, backend)
 
@@ -357,42 +368,37 @@ def test_the_movement_check_lights_the_first_led_again_at_the_end():
 
 
 def test_a_backend_gone_mid_scan_ends_it_saying_why():
-    from marimapper.led import Point2D
+    from marimapper.detector import Spot
     from marimapper.processes.backend_loop import BackendGone
-    from marimapper.processes.queues import DetectionControlEnum as Control
 
     def goes(led_id):
         if led_id == 1:
             raise BackendGone("no answer within 5s")
 
     loop, said = a_loop()
-    loop.look = lambda *_: Point2D(0.5, 0.5)
+    loop.look = lambda *_: Spot(0.5, 0.5)
     backend = Backend(on_light=goes)
 
     loop.run_scan(loop._camera, None, None, [0, 1, 2], 7, False, backend)
 
-    assert [control for control, _ in said.said] == [
-        Control.DETECT,
-        Control.UNANSWERED,
-    ]
-    assert said.said[-1][1] == "no answer within 5s"
+    assert kinds(said) == ["found", "PipelineStopped"]
+    assert said.said[-1].message.endswith("no answer within 5s.")
     # and it does not ask a backend that has stopped answering to go dark
     assert backend.asked[-1] == ("on", 1)
 
 
 def test_a_stray_led_fails_the_scan_before_anything_is_lit(monkeypatch):
     """A lit pixel with the strip dark is not an LED: say so, light nothing."""
-    from marimapper.led import Point2D
+    from marimapper.detector import Spot
     from marimapper.processes import camera_loop
-    from marimapper.processes.queues import DetectionControlEnum as Control
 
-    monkeypatch.setattr(camera_loop, "find_led", lambda *_: Point2D(0.5, 0.5))
+    monkeypatch.setattr(camera_loop, "find_led", lambda *_: Spot(0.5, 0.5))
     loop, said = a_loop()
     backend = Backend()
 
     loop.run_scan(loop._camera, None, None, [0, 1], 7, False, backend)
 
-    assert said.said == [(Control.FAIL, None)]
+    assert said.said == [ScanFailed()]
     assert backend.asked == ["dark", "dark"], "it lit LEDs anyway"
 
 
@@ -475,7 +481,6 @@ class Unplugged(FakeCamera):
 
 
 def test_a_camera_that_stops_answering_says_so():
-    from marimapper.processes.queues import DetectionControlEnum as Control
 
     loop = CameraLoop(
         Unplugged(),
@@ -490,7 +495,7 @@ def test_a_camera_that_stops_answering_says_so():
     loop.join(timeout=PATIENCE)
 
     assert not loop.is_alive()
-    assert said.said == [(Control.LOST, "Failed to read image")]
+    assert said.said == [CameraLost("Failed to read image")]
 
 
 def test_a_camera_that_stops_answering_is_still_let_go():
@@ -553,7 +558,6 @@ def test_opening_asks_the_camera_for_its_size_and_format(monkeypatch):
 
 def test_one_lost_mid_scan_still_puts_the_leds_out():
     """The camera going is no reason to leave an LED lit."""
-    from marimapper.processes.queues import DetectionControlEnum as Control
 
     loop = CameraLoop(
         Unplugged(), dark_exposure=-8, threshold=128, frame_queue=FrameQueue()
@@ -567,7 +571,7 @@ def test_one_lost_mid_scan_still_puts_the_leds_out():
     loop.join(timeout=PATIENCE)
 
     assert backend.asked[-1] == "dark"
-    assert said.said == [(Control.LOST, "Failed to read image")]
+    assert said.said == [CameraLost("Failed to read image")]
 
 
 # ------------------------------------------------ a preview no bigger than shown
@@ -596,7 +600,6 @@ def test_a_preview_is_shrunk_to_fit_and_keeps_its_shape(size, expected):
 
 def test_a_stop_pressed_before_the_first_led_lights_nothing():
     """Bench step S8: Stop pressed straight after Start still lit the first LED."""
-    from marimapper.processes.queues import DetectionControlEnum as Control
 
     loop, said = a_loop()
     backend = Backend()
@@ -605,7 +608,7 @@ def test_a_stop_pressed_before_the_first_led_lights_nothing():
     loop.run_scan(loop._camera, None, None, [4, 5], 7, False, backend)
 
     assert not [step for step in backend.asked if step != "dark"], "an LED was lit"
-    assert said.said == [(Control.DELETE, 7)]
+    assert said.said == [ScanFinished(7, kept=False)]
 
 
 def test_focus_and_gain_change_what_the_dark_picture_is_held_at():

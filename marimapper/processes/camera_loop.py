@@ -5,6 +5,7 @@ go dark, record. A thread: OpenCV releases the GIL while it waits.
 """
 
 import logging
+import math
 import time
 from queue import Queue
 from threading import Event, Thread
@@ -18,15 +19,17 @@ from marimapper.detector import (
     set_cam_dark,
     set_cam_default,
 )
-from marimapper.led import LED2D, get_distance
+from marimapper.led import LED2D
 from marimapper.timeout_controller import TimeoutController
 from marimapper.processes.backend_loop import BackendGone
-from marimapper.processes.queues import (
-    DetectionControlEnum,
-    FrameQueue,
-    Moved,
-    Queue2D,
+from marimapper.events import (
+    CameraLost,
+    Detected,
+    PipelineStopped,
+    ScanFailed,
+    ScanFinished,
 )
+from marimapper.processes.queues import EventQueue, FrameQueue
 
 logger = logging.getLogger(__name__)
 
@@ -112,14 +115,14 @@ class CameraLoop(Thread):
         self._gain = gain
         self.controls_exposure = True
 
-        self._output_queues: list[Queue2D] = []
+        self._output_queues: list[EventQueue] = []
         self._request: Queue = Queue()
         self._settings: Queue = Queue()
         self._exit_event = Event()
         self._stop_scan = Event()
         self.daemon = True
 
-    def add_output_queue(self, output: Queue2D) -> None:
+    def add_output_queue(self, output: EventQueue) -> None:
         self._output_queues.append(output)
 
     def scan(
@@ -160,9 +163,9 @@ class CameraLoop(Thread):
     def stop(self) -> None:
         self._exit_event.set()
 
-    def emit(self, control: DetectionControlEnum, data) -> None:
+    def emit(self, event) -> None:
         for output in self._output_queues:
-            output.put(control, data)
+            output.put(event)
 
     def make_display(self):
         """Where annotated frames go, at most PREVIEW_FPS a second."""
@@ -250,7 +253,7 @@ class CameraLoop(Thread):
                     self.read_settings()
         except Exception as failure:  # unplugged, or a stream that stopped
             logger.error("the camera stopped answering: %s", failure)
-            self.emit(DetectionControlEnum.LOST, str(failure) or type(failure).__name__)
+            self.emit(CameraLost(str(failure) or type(failure).__name__))
         finally:
             logger.info("camera closing, resetting")
             let_go(cam)
@@ -279,7 +282,7 @@ class CameraLoop(Thread):
             # the strip is out, so a lit pixel now is not an LED
             if find_led(cam, self._threshold, display) is not None:
                 logger.error("an LED is visible when none should be")
-                self.emit(DetectionControlEnum.FAIL, None)
+                self.emit(ScanFailed())
                 return
 
             for led_id in led_ids:
@@ -291,11 +294,17 @@ class CameraLoop(Thread):
                     cam, display, timeout_controller, backend, led_id
                 )
                 if point is not None:
-                    led = LED2D(led_id, view_id, point)
-                    leds.append(led)
-                    self.emit(DetectionControlEnum.DETECT, led)
+                    leds.append(LED2D(led_id, view_id, point.u, point.v))
+                    self.emit(
+                        Detected(
+                            led_id,
+                            found=True,
+                            view_id=view_id,
+                            point=(point.u, point.v),
+                        )
+                    )
                 else:
-                    self.emit(DetectionControlEnum.SKIP, led_id)
+                    self.emit(Detected(led_id, found=False))
 
             # the first LED found, not the first asked for: that one may be
             # out of sight, and then there would be nothing to compare
@@ -309,12 +318,14 @@ class CameraLoop(Thread):
         except BackendGone as gone:
             answering = False
             logger.error("the LED backend stopped answering mid-scan: %s", gone)
-            self.emit(DetectionControlEnum.UNANSWERED, str(gone))
+            self.emit(
+                PipelineStopped(f"The LED backend stopped answering mid-scan: {gone}.")
+            )
             return
 
         except StillLit as lit:
             logger.error(str(lit))
-            self.emit(DetectionControlEnum.FAIL, str(lit))
+            self.emit(ScanFailed(str(lit)))
             return
 
         finally:
@@ -336,13 +347,13 @@ class CameraLoop(Thread):
             )
 
         if not leds:
-            self.emit(DetectionControlEnum.DELETE, view_id)
+            self.emit(ScanFinished(view_id, kept=False))
         elif moved:
-            self.emit(DetectionControlEnum.MOVED, Moved(view_id, moved_by))
+            self.emit(ScanFinished(view_id, kept=True, moved=True, moved_by=moved_by))
         elif self._stop_scan.is_set():
-            self.emit(DetectionControlEnum.STOPPED, view_id)
+            self.emit(ScanFinished(view_id, kept=True, stopped=True))
         else:
-            self.emit(DetectionControlEnum.DONE, view_id)
+            self.emit(ScanFinished(view_id, kept=True))
 
     def look(self, cam, display, timeout_controller):
         start = time.time()
@@ -397,4 +408,4 @@ class CameraLoop(Thread):
             )
             return None
 
-        return float(get_distance(LED2D(first.led_id, first.view_id, point), first))
+        return math.hypot(point.u - first.u, point.v - first.v)

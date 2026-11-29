@@ -1,90 +1,53 @@
 import numpy as np
 
-from marimapper.led import LED3D, View, get_all_views, recenter, rescale
+from marimapper.led import LedMap, View, recenter, rescale
 
 
-def test_rescale_basic():
-
-    led_0 = LED3D(0)
-    led_1 = LED3D(1)
-    led_2 = LED3D(2)
-
-    led_0.point.position[0] = 0
-    led_1.point.position[0] = 2
-    led_2.point.position[0] = 4
-
-    scale = rescale([led_0, led_1, led_2])
-
-    assert scale == 0.5
-
-    assert led_0.point.position[0] == 0
-    assert led_1.point.position[0] == 1
-    assert led_2.point.position[0] == 2
+def a_strip(spacing, cameras=()):
+    """Five LEDs along x, every one seen by all of these cameras."""
+    return LedMap.of(
+        {index: (index * spacing, 0, 0) for index in range(5)},
+        cameras,
+        seen_from={index: tuple(c.view_id for c in cameras) for index in range(5)},
+    )
 
 
-# ------------------------------- the cameras move with the LEDs, once each
+def camera(view_id, position) -> View:
+    return View(view_id, np.array(position, dtype=float))
 
 
-class Camera(View):
-    """A view, built so a test can say which one it is."""
+def test_neighbours_end_up_one_apart():
+    led_map = rescale(LedMap.of({0: (0, 0, 0), 1: (2, 0, 0), 2: (4, 0, 0)}))
 
-    def __init__(self, view_id, position):
-        super().__init__(view_id, np.array(position, dtype=float), (1.0, 0, 0, 0))
-
-
-def a_strip(spacing, cameras):
-    """LEDs along x, every one of them seen by all of these cameras."""
-    leds = []
-    for index in range(5):
-        led = LED3D(index)
-        led.point.position[0] = index * spacing
-        led.views = list(cameras)
-        leds.append(led)
-    return leds
+    assert list(led_map.positions[:, 0]) == [0, 1, 2]
 
 
-def test_a_camera_moves_once_however_many_leds_saw_it():
-    """Walking led.views scales a camera once per LED that references it.
+def test_every_camera_moves_with_the_map_once():
+    """Moved once per LED that saw it, a camera reached infinity on a real
+    strip; every camera in the 3D scene went with it."""
+    cameras = [camera(i, [float(i), 0.0, 10.0]) for i in range(3)]
 
-    On a real strip that is hundreds of times, and the position overflows
-    to infinity. Every camera in the 3D scene went with it.
-    """
-    camera = Camera(0, [0.0, 0.0, 10.0])
-    leds = a_strip(spacing=2.0, cameras=[camera])
+    led_map = rescale(a_strip(spacing=2.0, cameras=cameras))
 
-    scale = rescale(leds)
-
-    assert scale == 0.5
-    assert list(camera.position) == [0.0, 0.0, 5.0]
-
-
-def test_every_camera_moves_and_none_twice():
-    cameras = [Camera(i, [float(i), 0.0, 10.0]) for i in range(3)]
-    leds = a_strip(spacing=2.0, cameras=cameras)
-
-    rescale(leds)
-
-    assert [list(c.position) for c in cameras] == [
+    assert [list(view.position) for view in led_map.cameras.values()] == [
         [0.0, 0.0, 5.0],
         [0.5, 0.0, 5.0],
         [1.0, 0.0, 5.0],
     ]
 
 
-def test_recentering_moves_a_camera_once_too():
-    camera = Camera(0, [0.0, 0.0, 10.0])
-    leds = a_strip(spacing=1.0, cameras=[camera])  # centre is x=2
+def test_recentering_moves_the_cameras_too():
+    led_map = recenter(a_strip(spacing=1.0, cameras=[camera(0, [0.0, 0.0, 10.0])]))
 
-    recenter(leds)
-
-    assert list(camera.position) == [-2.0, 0.0, 10.0]
+    assert list(led_map.positions[:, 0]) == [-2, -1, 0, 1, 2]
+    assert list(led_map.cameras[0].position) == [-2.0, 0.0, 10.0]
 
 
-def test_a_shared_camera_is_one_object_not_a_copy():
-    """The fix rests on this: if they were copies, scaling each would be fine
-    and the LEDs would disagree about where the camera was."""
-    camera = Camera(0, [0.0, 0.0, 10.0])
-    leds = a_strip(spacing=2.0, cameras=[camera])
+def test_the_map_it_was_made_from_is_left_alone():
+    before = a_strip(spacing=2.0, cameras=[camera(0, [0.0, 0.0, 10.0])])
 
-    assert len({id(view) for led in leds for view in led.views}) == 1
-    assert len(get_all_views(leds)) == 1
+    rescale(before)
+    recenter(before)
+
+    assert list(before.positions[:, 0]) == [0, 2, 4, 6, 8]
+    assert list(before.cameras[0].position) == [0.0, 0.0, 10.0]

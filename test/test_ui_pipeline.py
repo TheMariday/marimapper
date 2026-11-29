@@ -1,25 +1,24 @@
 """Tests for the UI/pipeline seam that need no camera.
 
-What a camera-loop message means is translate()'s, tested on its own. The
-pipeline is built from stand-in loops handed to it, so what it does with
-them is tested without starting anything real.
+The pipeline is built from stand-in loops handed to it, so what it does
+with them is tested without starting anything real. What each way a scan
+ends is said as is the camera loop's, in test_camera_loop.py.
 """
 
 import time
+from concurrent.futures import Future
 
 import pytest
 
-from marimapper.led import LED2D, Point2D
-from marimapper.processes.queues import DetectionControlEnum, FrameQueue, Moved
+from marimapper.processes.queues import FrameQueue
 from marimapper.ui.commands import CommandQueue, describe
-from marimapper.ui.pipeline import Pipeline, translate
-from marimapper.ui.pipeline_events import (
+from marimapper.ui.pipeline import Pipeline
+from marimapper.events import (
     Reconstructed,
     CameraSpec,
     Detected,
     Frame,
     PipelineError,
-    ScanFailed,
     ScanFinished,
 )
 
@@ -55,65 +54,6 @@ def test_command_queue_drains_in_order():
     assert commands.drain() == []
 
 
-def test_a_hit_carries_where_it_was_seen():
-    """The scene draws the scan as it happens, so the point has to survive."""
-    found = translate(
-        DetectionControlEnum.DETECT,
-        LED2D(led_id=4, view_id=2, point=Point2D(0.25, 0.75)),
-    )
-
-    assert found == Detected(4, found=True, view_id=2, point=(0.25, 0.75))
-
-
-def test_a_miss_has_no_point_to_carry():
-    assert translate(DetectionControlEnum.SKIP, 5) == Detected(5, found=False)
-
-
-@pytest.mark.parametrize(
-    "control, data, finished",
-    [
-        (DetectionControlEnum.DONE, 2, ScanFinished(view_id=2, kept=True)),
-        (DetectionControlEnum.DELETE, 2, ScanFinished(view_id=2, kept=False)),
-        (DetectionControlEnum.STOPPED, 2, ScanFinished(2, kept=True, stopped=True)),
-        (
-            DetectionControlEnum.MOVED,
-            Moved(2, distance=0.03),
-            ScanFinished(2, kept=True, moved=True, moved_by=0.03),
-        ),
-    ],
-)
-def test_every_way_a_scan_ends_is_told_apart(control, data, finished):
-    assert translate(control, data) == finished
-
-
-def test_a_failure_comes_with_a_message():
-    failed = translate(DetectionControlEnum.FAIL, None)
-
-    assert isinstance(failed, ScanFailed)
-    assert failed.message
-
-
-def test_a_failure_part_way_through_says_why():
-    """An LED that would not go out names itself, rather than the check before
-    the scan."""
-    why = "LED 4 was still lit after being turned off 3 times, so the scan stopped."
-
-    assert translate(DetectionControlEnum.FAIL, why).message == why
-
-
-def test_a_lost_camera_says_why():
-    from marimapper.ui.pipeline_events import CameraLost
-
-    lost = translate(DetectionControlEnum.LOST, "Failed to read image")
-
-    assert lost == CameraLost("Failed to read image")
-
-
-def test_a_message_nobody_knows_is_not_quietly_dropped():
-    with pytest.raises(ValueError):
-        translate("something new", None)
-
-
 class Speaks:
     """A camera loop that hands back the queue it was told to report into."""
 
@@ -143,8 +83,8 @@ def test_what_the_camera_reports_comes_out_of_poll_in_order():
     pipeline = Pipeline(camera_loop=Speaks)
     pipeline.open_camera(CameraSpec(device=0))
 
-    Speaks.output.put(DetectionControlEnum.SKIP, 5)
-    Speaks.output.put(DetectionControlEnum.DONE, 0)
+    Speaks.output.put(Detected(5, found=False))
+    Speaks.output.put(ScanFinished(view_id=0, kept=True))
 
     assert poll_until(pipeline, count=2) == [
         Detected(5, found=False),
@@ -268,7 +208,7 @@ def test_a_closed_camera_takes_its_unread_detections_with_it():
     """One arriving late would be filed against whichever view scans next."""
     pipeline = Pipeline(camera_loop=Speaks)
     pipeline.open_camera(CameraSpec(device=0))
-    Speaks.output.put(DetectionControlEnum.DETECT, LED2D(0, 0, Point2D(0.5, 0.5)))
+    Speaks.output.put(Detected(0, found=True, view_id=0, point=(0.5, 0.5)))
 
     pipeline.stop_camera()
 
@@ -395,7 +335,7 @@ def test_stop_scan_with_no_camera_is_quiet():
 
 def test_a_backend_that_stops_answering_mid_scan_is_put_down_without_waiting():
     """It may be stuck in its driver for good; joining it would hang the UI."""
-    from marimapper.ui.pipeline_events import PipelineStopped
+    from marimapper.events import PipelineStopped
 
     class Stuck:
         """A backend loop whose driver never comes back."""
@@ -420,7 +360,11 @@ def test_a_backend_that_stops_answering_mid_scan_is_put_down_without_waiting():
     pipeline.start(backend_factory=FakeDriver)
     stuck = pipeline._backend
 
-    Speaks.output.put(DetectionControlEnum.UNANSWERED, "no answer within 5s")
+    Speaks.output.put(
+        PipelineStopped(
+            "The LED backend stopped answering mid-scan: no answer within 5s."
+        )
+    )
     events = poll_until(pipeline)
 
     assert events == [
@@ -598,123 +542,45 @@ def test_a_scan_keeps_the_last_answer_when_not_told(fakes):
     assert pipeline._camera.requests[-1][2] is False
 
 
-def test_changing_the_camera_model_puts_the_old_reconstruction_down(fakes):
-    """The model is fixed when the process is spawned, so it has to go."""
-
-    class FakeSFM:
-        stopped = False
-        alive = True
-
-        def __init__(self, **kwargs):
-            FakeSFM.built.append(kwargs.get("camera_model"))
-
-        built: list = []
-
-        def add_output_queue(self, _q):
-            pass
-
-        def start(self):
-            pass
-
-        def is_alive(self):
-            return FakeSFM.alive
-
-        def stop(self):
-            FakeSFM.stopped = True
-
-        def join(self, timeout=None):
-            pass
-
-        def reconstruct(self, _request):
-            pass
-
-    pipeline = piped(fakes, solver=FakeSFM)
-    pipeline.reconstruct(request=object(), camera_model="SIMPLE_RADIAL")
-    assert FakeSFM.built == ["SIMPLE_RADIAL"]
-
-    pipeline.reconstruct(request=object(), camera_model="OPENCV")
-
-    assert FakeSFM.stopped, "the old process was left running the old model"
-    assert FakeSFM.built == ["SIMPLE_RADIAL", "OPENCV"]
-
-
-def test_reconstructing_again_with_the_same_model_keeps_the_process(fakes):
-    """Respawning colmap for every scan would be minutes of nothing."""
-
-    class FakeSFM:
-        built: list = []
-
-        def __init__(self, **kwargs):
-            FakeSFM.built.append(kwargs.get("camera_model"))
-
-        def add_output_queue(self, _q):
-            pass
-
-        def start(self):
-            pass
-
-        def is_alive(self):
-            return True
-
-        def stop(self):
-            raise AssertionError("it put down a process it could have kept")
-
-        def reconstruct(self, _request):
-            pass
-
-    pipeline = piped(fakes, solver=FakeSFM)
-    pipeline.reconstruct(request=object(), camera_model="OPENCV")
-    pipeline.reconstruct(request=object(), camera_model="OPENCV")
-
-    assert FakeSFM.built == ["OPENCV"]
-
-
-# ------------------------------------------ one reconstruction at a time
-
-
-class Solver:
-    """A stand-in reconstruction process: records requests, answers none."""
+class Pool:
+    """A stand-in solver pool: records what was submitted, answers when told."""
 
     instances: list = []
 
-    def __init__(self, **kwargs):
-        self.sent = []
-        self.alive = True
-        Solver.instances.append(self)
+    def __init__(self):
+        self.sent = []  # (request, camera model)
+        self.futures = []
+        self.shut = False
+        Pool.instances.append(self)
 
-    def add_output_queue(self, _queue):
-        pass
+    def submit(self, _fn, request, camera_model, _fov=None):
+        future = Future()
+        self.sent.append((request, camera_model))
+        self.futures.append(future)
+        return future
 
-    def start(self):
-        pass
+    def shutdown(self, wait=True, cancel_futures=False):
+        self.shut = True
 
-    def is_alive(self):
-        return self.alive
 
-    def stop(self):
-        self.alive = False
-
-    def join(self, timeout=None):
-        pass
-
-    def reconstruct(self, request):
-        self.sent.append(request)
+def requests(pool) -> list:
+    return [request for request, _model in pool.sent]
 
 
 @pytest.fixture
 def solving():
-    Solver.instances = []
-    return Pipeline(solver=Solver)
+    Pool.instances = []
+    return Pipeline(solver=Pool)
 
 
-def answer(pipeline, result, timeout=5.0):
-    """The solver sends a result back, and the pipeline is polled for it.
-
-    A shorter timeout for an answer that should come to nothing: waiting
-    the full five seconds to see nothing arrive proves no more than half one.
-    """
-    pipeline._reconstructor._leds_3d.put(result)
-    return poll_until(pipeline, timeout=timeout)
+def answer(pipeline, result) -> list:
+    """The one in flight lands with this result (or exception), and is polled."""
+    future = Pool.instances[-1].futures[-1]
+    if isinstance(result, BaseException):
+        future.set_exception(result)
+    else:
+        future.set_result(result)
+    return pipeline.poll()
 
 
 def test_a_request_while_one_is_in_flight_waits(solving):
@@ -722,7 +588,7 @@ def test_a_request_while_one_is_in_flight_waits(solving):
     solving.reconstruct("second")
     solving.reconstruct("third")
 
-    assert Solver.instances[0].sent == ["first"]
+    assert requests(Pool.instances[0]) == ["first"]
     assert solving.reconstructing()
 
 
@@ -732,43 +598,67 @@ def test_the_newest_waiting_one_goes_when_the_last_lands(solving):
     solving.reconstruct("third")
 
     assert answer(solving, []) == [Reconstructed([])]
-    assert Solver.instances[0].sent == ["first", "third"], "second was out of date"
+    assert requests(Pool.instances[0]) == ["first", "third"], "second was out of date"
     assert solving.reconstructing()
 
 
+def test_one_pool_serves_every_request(solving):
+    """Starting colmap's process for every scan would be seconds of nothing."""
+    solving.reconstruct("first", camera_model="OPENCV")
+    answer(solving, [])
+    solving.reconstruct("second", camera_model="SIMPLE_PINHOLE")
+
+    assert len(Pool.instances) == 1
+
+
+def test_each_request_goes_with_its_camera_model(solving):
+    solving.reconstruct("first", camera_model="SIMPLE_RADIAL")
+
+    assert Pool.instances[0].sent == [("first", "SIMPLE_RADIAL")]
+
+
+def test_changing_the_camera_model_drops_the_old_models_map(solving):
+    """Landing late, the old lens's map would be shown as the new one's."""
+    solving.reconstruct("first", camera_model="SIMPLE_RADIAL")
+    solving.reconstruct("second", camera_model="OPENCV")
+
+    assert answer(solving, ["old lens"]) == []
+    assert Pool.instances[0].sent[-1] == ("second", "OPENCV")
+    assert answer(solving, ["new lens"]) == [Reconstructed(["new lens"])]
+
+
 def test_a_failure_is_reported_rather_than_waited_on_forever(solving):
-    from marimapper.processes.queues import ReconstructFailure
-    from marimapper.ui.pipeline_events import ReconstructFailed
+    from marimapper.events import ReconstructFailed
 
     solving.reconstruct("first")
 
-    assert answer(solving, ReconstructFailure("ValueError: no")) == [
-        ReconstructFailed("ValueError: no")
-    ]
+    assert answer(solving, ValueError("no")) == [ReconstructFailed("ValueError: no")]
     assert not solving.reconstructing()
 
 
 def test_a_process_that_dies_mid_reconstruction_is_reported(solving):
-    from marimapper.ui.pipeline_events import ReconstructFailed
+    from concurrent.futures.process import BrokenProcessPool
+
+    from marimapper.events import ReconstructFailed
 
     solving.reconstruct("first")
-    Solver.instances[0].alive = False
 
-    (event,) = solving.poll()
+    (event,) = answer(solving, BrokenProcessPool("killed"))
 
     assert isinstance(event, ReconstructFailed)
     assert not solving.reconstructing()
 
 
-def test_the_next_request_after_a_death_gets_a_new_process(solving):
+def test_the_next_request_after_a_death_gets_a_new_pool(solving):
+    from concurrent.futures.process import BrokenProcessPool
+
     solving.reconstruct("first")
-    Solver.instances[0].alive = False
-    solving.poll()
+    answer(solving, BrokenProcessPool("killed"))
 
     solving.reconstruct("second")
 
-    assert len(Solver.instances) == 2
-    assert Solver.instances[1].sent == ["second"]
+    assert len(Pool.instances) == 2
+    assert requests(Pool.instances[1]) == ["second"]
 
 
 def test_a_reconstruction_nobody_wants_any_more_is_dropped(solving):
@@ -778,10 +668,8 @@ def test_a_reconstruction_nobody_wants_any_more_is_dropped(solving):
     solving.forget_reconstruction()
 
     assert not solving.reconstructing()
-    solving._reconstructor._leds_3d.put([])
-    time.sleep(0.2)  # the feeder thread
-    assert solving.poll() == [], "an unwanted map was handed on"
-    assert Solver.instances[0].sent == ["first"], "the forgotten one was sent"
+    assert answer(solving, []) == [], "an unwanted map was handed on"
+    assert requests(Pool.instances[0]) == ["first"], "the forgotten one was sent"
 
 
 def test_asking_again_after_forgetting_sends_once_it_lands(solving):
@@ -790,8 +678,16 @@ def test_asking_again_after_forgetting_sends_once_it_lands(solving):
     solving.reconstruct("fresh")
 
     assert solving.reconstructing()
-    assert answer(solving, [], timeout=0.5) == [], "first was still out of date"
-    assert Solver.instances[0].sent == ["first", "fresh"]
+    assert answer(solving, []) == [], "first was still out of date"
+    assert requests(Pool.instances[0]) == ["first", "fresh"]
+
+
+def test_closing_puts_the_pool_down(solving):
+    solving.reconstruct("first")
+
+    solving.close()
+
+    assert Pool.instances[0].shut
 
 
 # --------------------------------------------- a map, sent to the controller
@@ -862,7 +758,7 @@ class DiedOnItsOwn(Dead):
 
 
 def test_a_backend_that_dies_on_its_own_is_reported_once():
-    from marimapper.ui.pipeline_events import PipelineStopped
+    from marimapper.events import PipelineStopped
 
     pipeline = Pipeline()
     backend = pipeline._backend = DiedOnItsOwn()

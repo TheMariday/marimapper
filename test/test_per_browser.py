@@ -1,6 +1,6 @@
 """A dialog, and the browsers it is up in."""
 
-from marimapper.ui.per_browser import PerBrowser
+from marimapper.ui.custom_ui_elements import PerBrowser
 
 
 class Modal:

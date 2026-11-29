@@ -5,7 +5,6 @@ The same shape as the backend's panel: choose a camera, fill in what it needs
 Connect. Built once and updated in place, so the preview and list survive.
 """
 
-from argparse import ArgumentTypeError
 from typing import Optional, Union
 
 import numpy as np
@@ -71,7 +70,7 @@ def device_from(text: str) -> Optional[Union[int, str]]:
     """A camera number or a stream URL, or None while it isn't one yet."""
     try:
         return parse_device(text)
-    except ArgumentTypeError:
+    except ValueError:
         return None
 
 

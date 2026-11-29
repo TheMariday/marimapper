@@ -1,12 +1,11 @@
 """Where somebody has dragged the map: saved, and applied to exports."""
 
-from copy import copy
 from dataclasses import dataclass
 
 import numpy as np
 import viser.transforms as viser_transforms
 
-from marimapper.led import LED3D
+from marimapper.led import LedMap
 
 ORIGIN = (0.0, 0.0, 0.0)
 IDENTITY_WXYZ = (1.0, 0.0, 0.0, 0.0)
@@ -42,28 +41,13 @@ def identity() -> Transform:
     return Transform()
 
 
-def applied(leds: list, transform: Transform) -> list:
-    """Transformed copies of the LEDs; the originals are left alone."""
+def applied(led_map: LedMap, transform: Transform) -> LedMap:
+    """The map turned and moved as the handle has it; the original is left alone."""
     if transform is None or transform.is_identity():
-        return leds
+        return led_map
 
-    rotation = viser_transforms.SO3(np.array(transform.wxyz))
-    offset = np.array(transform.position)
-
-    moved = []
-    for led in leds:
-        carried = LED3D(led.led_id)
-        carried.views = led.views
-        carried.detections = led.detections
-        carried.merged = led.merged
-        carried.interpolated = led.interpolated
-        carried.point = copy(led.point)
-
-        # an LED never placed sits at the origin; moving it would invent a position
-        if led.has_position():
-            carried.point.position = rotation.apply(led.point.position) + offset
-            carried.point.normal = rotation.apply(led.point.normal)
-
-        moved.append(carried)
-
-    return moved
+    rotation = viser_transforms.SO3(np.array(transform.wxyz)).as_matrix()
+    return led_map.changed(
+        positions=led_map.positions @ rotation.T + np.array(transform.position),
+        normals=led_map.normals @ rotation.T,
+    )

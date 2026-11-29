@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import cv2
 import logging
 from typing import Callable, Optional
@@ -5,7 +7,6 @@ import numpy as np
 
 from marimapper import palette
 from marimapper.camera import Camera
-from marimapper.led import Point2D
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +15,16 @@ logger = logging.getLogger(__name__)
 # line on a 1080p frame all but vanished.
 MARK_WIDTH = 640
 MARKER_SIZE = 100
+
+
+@dataclass(frozen=True)
+class Spot:
+    """The brightest thing in a frame: where it is, as a Detection's u and v,
+    and the outlines found, for marking the preview."""
+
+    u: float
+    v: float
+    contours: tuple = ()
 
 
 def contour_brightness(image: np.ndarray, contour: np.ndarray) -> tuple:
@@ -26,7 +37,7 @@ def contour_brightness(image: np.ndarray, contour: np.ndarray) -> tuple:
     return cv2.sumElems(masked_image)  # per channel: only the first is used
 
 
-def find_led_in_image(image: np.ndarray, threshold: int = 128) -> Optional[Point2D]:
+def find_led_in_image(image: np.ndarray, threshold: int = 128) -> Optional[Spot]:
 
     if len(image.shape) > 2:
         image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
@@ -58,10 +69,10 @@ def find_led_in_image(image: np.ndarray, threshold: int = 128) -> Optional[Point
     v_offset = (img_width - img_height) / 2.0
     center_v = (center_v + v_offset) / img_width
 
-    return Point2D(center_u, center_v, contours)  # todo, normalise contours
+    return Spot(float(center_u), float(center_v), tuple(contours))
 
 
-def draw_led_detections(image: cv2.Mat, led_detection: Optional[Point2D]) -> np.ndarray:
+def draw_led_detections(image: cv2.Mat, led_detection: Optional[Spot]) -> np.ndarray:
     render_image = (
         image if len(image.shape) == 3 else cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
     )
@@ -75,15 +86,13 @@ def draw_led_detections(image: cv2.Mat, led_detection: Optional[Point2D]) -> np.
     thickness = max(1, round(scale))
 
     # the LED lit now, white as its stripe; grey, so BGR or RGB alike
-    cv2.drawContours(
-        render_image, led_detection.contours, -1, palette.LIT, thickness
-    )  # TODO, de-normalise contours once normalised
+    cv2.drawContours(render_image, led_detection.contours, -1, palette.LIT, thickness)
 
-    u_abs = int(led_detection.u() * img_width)
+    u_abs = int(led_detection.u * img_width)
 
     v_offset = (img_width - img_height) / 2.0
 
-    v_abs = int(led_detection.v() * img_width - v_offset)
+    v_abs = int(led_detection.v * img_width - v_offset)
 
     cv2.drawMarker(
         render_image,
@@ -144,7 +153,7 @@ def set_cam_dark(cam: Camera, exposure: int, focus: int = 0, gain: int = 0) -> b
 
 def find_led(
     cam: Camera, threshold: int = 128, display: Optional[Callable] = None
-) -> Optional[Point2D]:
+) -> Optional[Spot]:
     """Read a frame and look for an LED in it; display gets the annotated frame."""
     image = cam.read()
     results = find_led_in_image(image, threshold)

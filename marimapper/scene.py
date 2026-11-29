@@ -15,8 +15,9 @@ import viser
 import viser.transforms
 
 from marimapper import palette
-from marimapper.led import LED3D, get_all_views, get_distance
+from marimapper.led import LedMap
 from marimapper.projection import ALONG_X, ALONG_Y, ALONG_Z, flattened_axis
+from marimapper.utils import Same
 
 LED_COLOR_GREY = (204, 204, 204)
 NORMAL_LENGTH = 0.2
@@ -191,19 +192,13 @@ def side_position(index: int, spacing: float) -> tuple:
     )
 
 
-def strip_segments(leds: list[LED3D]) -> np.ndarray:
-    """Index pairs joining each LED to its neighbour on the strip, in linear time."""
-    index_of = {led.led_id: index for index, led in enumerate(leds)}
-
-    segments = []
-    for index, led in enumerate(leds):
-        neighbour = index_of.get(led.led_id + 1)
-        if neighbour is None:
-            continue
-        if get_distance(led, leds[neighbour]) < MAX_STRIP_DISTANCE:
-            segments.append((index, neighbour))
-
-    return np.array(segments) if segments else np.empty((0, 2), dtype=int)
+def strip_segments(led_map: LedMap) -> np.ndarray:
+    """Row pairs joining each LED to the next on the strip, where they are
+    close enough to be a run of strip rather than a jump across the model."""
+    rows = led_map.neighbours()
+    steps = led_map.positions[rows + 1] - led_map.positions[rows]
+    rows = rows[np.linalg.norm(steps, axis=1) < MAX_STRIP_DISTANCE]
+    return np.column_stack((rows, rows + 1)).astype(int)
 
 
 def world_positions(local: np.ndarray, position=None, wxyz=None) -> np.ndarray:
@@ -277,14 +272,10 @@ class SceneRenderer:
         self._drawn: dict = {}
         # path -> the frame a camera hangs in, moved rather than made again
         self._frames: dict = {}
-        self._map_shown = None
         self._map_nodes: set = set()  # what draw_map last put up
-        self._views_for = None
-        self._views: list = []
         self._gizmos: dict = {}
         self._handle_shown: dict = {}  # map index -> whether its handle shows
         self._shadow_root = None  # where the shadow on show is drawn under
-        self._shadows_held = None  # its map, so the id in its key cannot be reused
         self._shadow_nodes: set = set()  # its parts, to take down
 
         scene.set_up_direction("+y")
@@ -338,8 +329,8 @@ class SceneRenderer:
 
     def clear(self):
         """Forget the map, and the way anyone had turned it."""
-        self.render([])
-        self.render_shadows([])
+        self.render(LedMap.empty())
+        self.render_shadows(LedMap.empty())
         for gizmo in self._gizmos.values():
             gizmo.remove()
         self._gizmos = {}
@@ -356,7 +347,7 @@ class SceneRenderer:
 
     def render(
         self,
-        leds: list[LED3D],
+        leds: LedMap,
         unplaced=(),
         seen=None,
         map_index: int = 0,
@@ -370,12 +361,9 @@ class SceneRenderer:
         """
         wanted: set = set()
         root = map_path(map_index)
-        self.show_handle(bool(leds), map_index)
+        self.show_handle(bool(len(leds)), map_index)
 
-        if self._views_for is not leds:
-            self._views_for, self._views = leds, get_all_views(leds)
-
-        for view in self._views:
+        for view in leds.cameras.values():
             scan = seen.get(view.view_id) if seen is not None else None
             if seen is not None and scan is None:
                 continue  # turned off since this map was built
@@ -405,11 +393,9 @@ class SceneRenderer:
                 DISABLED_COLOR,
             )
 
-        if leds:
-            # a reconstruction is a new list each time, so its id says whether the map
-            # changed; held, so the id cannot be reused
-            self._map_shown = leds
-            self._put(f"{root}/map", id(leds), lambda: self.draw_map(leds, root))
+        if len(leds):
+            # a reconstruction is a new list each time: which list says if it changed
+            self._put(f"{root}/map", Same(leds), lambda: self.draw_map(leds, root))
             wanted.update(self._map_nodes)
 
         # a camera's dots and name before the camera, and it before its frame
@@ -417,12 +403,12 @@ class SceneRenderer:
             self._scene.remove_by_name(path)
             self._drawn.pop(path, None)
             self._frames.pop(path, None)
-        if not leds:
+        if not len(leds):
             self._drawn.pop(f"{root}/map", None)
 
         self._paths = wanted
 
-    def render_shadows(self, leds: list, transform=None, view: str = ALONG_Y) -> None:
+    def render_shadows(self, leds: LedMap, transform=None, view: str = ALONG_Y) -> None:
         """The chosen view's shadow on its wall, as the handle has the map now.
         Nothing for any other view (none), or with no map.
 
@@ -430,15 +416,15 @@ class SceneRenderer:
         is the map and the handle.
         """
         root = key = None
-        if leds and view in WALLS:
+        if len(leds) and view in WALLS:
             moved = None if transform is None else (transform.position, transform.wxyz)
-            root, key = f"{SHADOW_ROOT}/{WALLS[view]}", (id(leds), moved)
+            root, key = f"{SHADOW_ROOT}/{WALLS[view]}", (Same(leds), moved)
 
         if root != self._shadow_root:
             self.take_shadow_down()
         if root is None:
             return
-        self._shadow_root, self._shadows_held = root, leds
+        self._shadow_root = root
         self._put(root, key, lambda: self.cast_shadow(leds, transform, view))
 
     def take_shadow_down(self) -> None:
@@ -450,25 +436,22 @@ class SceneRenderer:
             self._drawn.pop(self._shadow_root, None)
         self._shadow_root = None
 
-    def cast_shadow(self, leds: list, transform, view: str) -> None:
+    def cast_shadow(self, leds: LedMap, transform, view: str) -> None:
         """Draw the shadow, and take down any part of the last one it lacks."""
-        placed = [led for led in leds if led.has_position()]
-        wanted = self.draw_shadow(placed, view, transform) if placed else set()
+        wanted = self.draw_shadow(leds, view, transform) if len(leds) else set()
 
         for path in self._shadow_nodes - wanted:
             self._scene.remove_by_name(path)
         self._shadow_nodes = wanted
 
-    def draw_shadow(self, leds: list, view: str, transform=None) -> set:
+    def draw_shadow(self, leds: LedMap, view: str, transform=None) -> set:
         """One view's dots, strips and wall grid. Returns their paths."""
         points = world_positions(
-            [led.point.position for led in leds],
+            leds.positions,
             None if transform is None else transform.position,
             None if transform is None else transform.wxyz,
         )
-        colors = (
-            np.array([led.get_color() for led in leds], dtype=float) * SHADOW_BRIGHTNESS
-        ).astype(np.uint8)
+        colors = (leds.colors().astype(float) * SHADOW_BRIGHTNESS).astype(np.uint8)
         segments = strip_segments(leds)
         levels = shadow_levels(points)
 
@@ -588,17 +571,17 @@ class SceneRenderer:
 
         return paths
 
-    def draw_map(self, leds: list, root: str) -> None:
-        positions = np.array([led.point.position for led in leds])
+    def draw_map(self, leds: LedMap, root: str) -> None:
+        positions = leds.positions
 
         self._scene.add_point_cloud(
             f"{root}/leds",
             points=positions,
-            colors=np.array([led.get_color() for led in leds]),
+            colors=leds.colors(),
             point_size=POINT_SIZE,
         )
 
-        normals = np.array([led.point.normal for led in leds]) * NORMAL_LENGTH
+        normals = leds.normals * NORMAL_LENGTH
         self._scene.add_line_segments(
             f"{root}/normals",
             points=np.stack([positions, positions + normals], axis=1),

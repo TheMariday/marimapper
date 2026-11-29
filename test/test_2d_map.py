@@ -21,10 +21,10 @@ bananas,apples,grapes
 
     assert len(led_map) == 2
 
-    assert get_led(led_map, 0).point.position[0] == 0.379490
-    assert get_led(led_map, 0).point.position[1] == 0.407710
-    assert get_led(led_map, 2).point.position[0] == 0
-    assert get_led(led_map, 2).point.position[1] == 0
+    assert get_led(led_map, 0).u == 0.379490
+    assert get_led(led_map, 0).v == 0.407710
+    assert get_led(led_map, 2).u == 0
+    assert get_led(led_map, 2).v == 0
 
 
 def test_missing_headers():

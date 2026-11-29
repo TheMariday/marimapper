@@ -1,42 +1,26 @@
-import tempfile
-import numpy as np
-from marimapper.led import LED3D
-from marimapper.file_tools import leds_3d_csv
-from pathlib import Path
+from marimapper.file_tools import leds_3d_csv, leds_3d_ply
+from marimapper.led import LedMap
 
 
-def test_file_write():
+def test_a_3d_csv_has_a_row_per_led_with_its_normal_and_error():
+    led_map = LedMap.of(
+        {0: (0, 0, 0), 3: (1, 2, 3)}, normals={3: (1, 1, 1)}, errors={3: 1.0}
+    )
 
-    led_id = 0
-    led_x = 0
-    led_y = 0
-    led_z = 0
-    led_x_normal = 1
-    led_y_normal = 1
-    led_z_normal = 1
-    led_error = 1
+    lines = leds_3d_csv(led_map).splitlines()
 
-    led = LED3D(led_id)
-    led.point.position = np.array([led_x, led_y, led_z])
-    led.point.normal = np.array([led_x_normal, led_y_normal, led_z_normal])
-    led.point.error = led_error
+    assert lines[0].split(",") == ["index", "x", "y", "z", "xn", "yn", "zn", "error"]
+    assert [float(v) for v in lines[2].split(",")] == [3, 1, 2, 3, 1, 1, 1, 1]
+    assert len(lines) == 3
 
-    output_file = tempfile.NamedTemporaryFile(delete=False)
 
-    Path(output_file.name).write_text(leds_3d_csv([led]))
+def test_a_ply_has_a_vertex_per_index_with_the_unplaced_at_the_origin():
+    lines = leds_3d_ply(LedMap.of({0: (1, 1, 1), 2: (2, 2, 2)})).splitlines()
 
-    with open(output_file.name) as f:
-        lines = f.readlines()
-
-        headings = ["index", "x", "y", "z", "xn", "yn", "zn", "error"]
-
-        assert lines[0].strip().split(",") == headings
-        data_line = lines[1].strip().split(",")
-        assert int(data_line[headings.index("index")]) == led_id
-        assert float(data_line[headings.index("x")]) == led_x
-        assert float(data_line[headings.index("y")]) == led_y
-        assert float(data_line[headings.index("z")]) == led_z
-        assert float(data_line[headings.index("xn")]) == led_x_normal
-        assert float(data_line[headings.index("yn")]) == led_y_normal
-        assert float(data_line[headings.index("zn")]) == led_z_normal
-        assert float(data_line[headings.index("error")]) == led_error
+    assert "element vertex 3" in lines
+    vertices = lines[lines.index("end_header") + 1 :]
+    assert [[float(v) for v in vertex.split()] for vertex in vertices] == [
+        [1, 1, 1],
+        [0, 0, 0],
+        [2, 2, 2],
+    ]

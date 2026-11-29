@@ -15,12 +15,17 @@ import pytest
 
 from marimapper.processes.backend_loop import BackendLoop
 from marimapper.processes.camera_loop import CameraLoop
-from marimapper.processes.queues import DetectionControlEnum as Control
+from marimapper.events import (
+    Detected,
+    PipelineStopped,
+    ScanFailed,
+    ScanFinished,
+)
 from marimapper.processes.queues import FrameQueue
 
 SIZE = 64  # square, so u and v are both pixels / SIZE
 PATIENCE = 20.0
-FINISHED = {Control.DONE, Control.MOVED, Control.STOPPED, Control.DELETE}
+DONE = ScanFinished(3, kept=True)
 
 
 class World:
@@ -124,13 +129,13 @@ class Said:
         self.said = []
         self.lock = threading.Lock()
 
-    def put(self, control, data):
+    def put(self, event):
         with self.lock:
-            self.said.append((control, data))
+            self.said.append(event)
 
     def finished(self) -> bool:
         with self.lock:
-            return any(control in FINISHED for control, _ in self.said)
+            return any(isinstance(event, ScanFinished) for event in self.said)
 
     def all(self) -> list:
         with self.lock:
@@ -182,7 +187,10 @@ def sweep_until(
         deadline = time.time() + PATIENCE
 
         def over():
-            return said.finished() or any(c == also_stop_at for c, _ in said.all())
+            return said.finished() or any(
+                also_stop_at is not None and isinstance(event, also_stop_at)
+                for event in said.all()
+            )
 
         while not over() and time.time() < deadline:
             time.sleep(0.01)
@@ -199,9 +207,9 @@ def sweep_until(
 
 def found(said: list) -> dict:
     return {
-        led.led_id: (led.point.u(), led.point.v())
-        for control, led in said
-        if control == Control.DETECT
+        event.led_id: event.point
+        for event in said
+        if isinstance(event, Detected) and event.found
     }
 
 
@@ -215,7 +223,7 @@ def test_every_lit_led_is_found_where_it_is():
     assert sorted(seen) == [0, 1, 2]
     for led_id, (u, v) in POSITIONS.items():
         assert seen[led_id] == pytest.approx((u, v), abs=2 / SIZE)
-    assert said[-1] == (Control.DONE, 3)
+    assert said[-1] == DONE
 
 
 def test_an_led_that_never_lights_is_given_up_on_and_the_rest_carry_on():
@@ -223,26 +231,26 @@ def test_an_led_that_never_lights_is_given_up_on_and_the_rest_carry_on():
     said = sweep(World(POSITIONS, dead={1}), [0, 1, 2])
 
     assert sorted(found(said)) == [0, 2]
-    assert (Control.SKIP, 1) in said
-    assert said[-1] == (Control.DONE, 3)
+    assert Detected(1, found=False) in said
+    assert said[-1] == DONE
 
 
 def test_a_camera_that_stayed_put_passes_the_movement_check():
     said = sweep(World(POSITIONS), [0, 1, 2], check_movement=True)
 
-    assert said[-1] == (Control.DONE, 3)
+    assert said[-1] == DONE
     # the second look at the first LED is the check, not another detection
-    assert [led.led_id for c, led in said if c == Control.DETECT] == [0, 1, 2]
+    assert sorted(found(said)) == [0, 1, 2]
+    assert len([e for e in said if isinstance(e, Detected)]) == 3
 
 
 def test_a_camera_knocked_during_the_sweep_is_caught_by_the_movement_check():
     """The first LED is looked at again at the end, and it is not where it was."""
     said = sweep(World(POSITIONS), [0, 1, 2], check_movement=True, move_after=2)
 
-    control, moved = said[-1]
-    assert control == Control.MOVED
-    assert moved.view_id == 3
-    assert moved.distance > 0.01, "how far, of the picture's width"
+    moved = said[-1]
+    assert moved.moved and moved.view_id == 3
+    assert moved.moved_by > 0.01, "how far, of the picture's width"
 
 
 def test_a_knock_is_caught_even_when_the_first_led_asked_for_is_hidden():
@@ -252,8 +260,8 @@ def test_a_knock_is_caught_even_when_the_first_led_asked_for_is_hidden():
         World(POSITIONS, dead={0}), [0, 1, 2], check_movement=True, move_after=2
     )
 
-    assert said[-1][0] == Control.MOVED
-    assert said[-1][1].view_id == 3
+    assert said[-1].moved
+    assert said[-1].view_id == 3
 
 
 def test_a_first_led_missed_at_the_start_is_not_taken_for_a_knock():
@@ -271,13 +279,13 @@ def test_a_first_led_missed_at_the_start_is_not_taken_for_a_knock():
         when_lit=lambda _camera: hidden_once,
     )
 
-    assert said[-1] == (Control.DONE, 3)
+    assert said[-1] == DONE
 
 
 def test_a_sweep_that_finds_nothing_is_discarded():
     said = sweep(World(POSITIONS, dead={0, 1, 2}), [0, 1, 2])
 
-    assert said[-1] == (Control.DELETE, 3)
+    assert said[-1] == ScanFinished(3, kept=False)
 
 
 def test_something_bright_before_the_scan_starts_stops_it_failing_loudly():
@@ -285,9 +293,9 @@ def test_something_bright_before_the_scan_starts_stops_it_failing_loudly():
     world = World(POSITIONS)
     world.glare = (0.1, 0.9)
 
-    said = sweep_until(world, [0, 1, 2], Control.FAIL)
+    said = sweep_until(world, [0, 1, 2], ScanFailed)
 
-    assert (Control.FAIL, None) in said
+    assert ScanFailed() in said
 
 
 def test_an_led_that_stays_lit_is_given_up_on_rather_than_waited_for(monkeypatch):
@@ -316,7 +324,7 @@ def test_an_led_still_lit_is_put_out_again_before_the_next_is_looked_for(
     said = sweep_until(World(POSITIONS, dead={2}), [0, 1, 2], None, lose_off={1})
 
     assert sorted(found(said)) == [0, 1], "LED 2 was found where LED 1 was"
-    assert (Control.SKIP, 2) in said
+    assert Detected(2, found=False) in said
 
 
 def test_an_led_that_will_not_go_out_stops_the_scan_saying_which(monkeypatch):
@@ -329,12 +337,13 @@ def test_an_led_that_will_not_go_out_stops_the_scan_saying_which(monkeypatch):
     # something bright appears where LED 1 is, and stays
     stays = {1: lambda: setattr(world, "glare", POSITIONS[1])}
 
-    said = sweep_until(world, [0, 1, 2], Control.FAIL, when_lit=lambda _c: stays)
+    said = sweep_until(world, [0, 1, 2], ScanFailed, when_lit=lambda _c: stays)
 
     assert sorted(found(said)) == [0]
-    control, why = said[-1]
-    assert control == Control.FAIL
-    assert why.startswith("LED 1 was still lit after being turned off 3 times")
+    assert isinstance(said[-1], ScanFailed)
+    assert said[-1].message.startswith(
+        "LED 1 was still lit after being turned off 3 times"
+    )
 
 
 def test_an_led_that_goes_out_is_seen_to_go_out():
@@ -360,7 +369,7 @@ def test_stop_ends_the_scan_after_the_led_in_hand_keeping_what_it_found():
     )
 
     assert sorted(found(said)) == [0, 1], "it carried on past the stop"
-    assert said[-1] == (Control.STOPPED, 3)
+    assert said[-1] == ScanFinished(3, kept=True, stopped=True)
 
 
 def test_a_backend_that_stops_answering_ends_the_scan_rather_than_hanging_it(
@@ -378,16 +387,15 @@ def test_a_backend_that_stops_answering_ends_the_scan_rather_than_hanging_it(
     said = sweep_until(
         World(POSITIONS),
         [0, 1, 2],
-        Control.UNANSWERED,
+        PipelineStopped,
         when_lit=lambda _camera: {1: lambda: stuck.wait(PATIENCE)},
         afterwards=stuck.set,
     )
 
     assert time.time() - started < 5, "it sat out more than the timeout"
     assert sorted(found(said)) == [0]
-    control, why = said[-1]
-    assert control == Control.UNANSWERED
-    assert "0.3s" in why
+    assert isinstance(said[-1], PipelineStopped)
+    assert "0.3s" in said[-1].message
 
 
 def test_a_driver_that_fails_mid_scan_ends_it_with_the_driver_s_reason():
@@ -397,12 +405,14 @@ def test_a_driver_that_fails_mid_scan_ends_it_with_the_driver_s_reason():
     said = sweep_until(
         World(POSITIONS),
         [0, 1, 2],
-        Control.UNANSWERED,
+        PipelineStopped,
         when_lit=lambda _camera: {2: refuses},
     )
 
     assert sorted(found(said)) == [0, 1]
-    assert said[-1] == (Control.UNANSWERED, "the controller hung up")
+    assert said[-1] == PipelineStopped(
+        "The LED backend stopped answering mid-scan: the controller hung up."
+    )
 
 
 def test_a_long_sweep_on_a_camera_that_answers_at_once_finds_every_led():
@@ -417,4 +427,4 @@ def test_a_long_sweep_on_a_camera_that_answers_at_once_finds_every_led():
     said = sweep(World(positions), list(range(count)))
 
     assert sorted(found(said)) == list(range(count))
-    assert said[-1] == (Control.DONE, 3)
+    assert said[-1] == DONE

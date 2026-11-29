@@ -61,3 +61,32 @@ class SupressLogging(object):
 
         self.outnull_file.close()
         self.errnull_file.close()
+
+
+class Same:
+    """A cache key that is this very object, for things rebuilt rather than
+    changed in place: a reconstruction, a kept scan.
+
+    Equal only to a key for the same object, and holding it, so that while it
+    is cached its id can't be handed to another object -- which an id() key
+    alone allows, and then a new map looks already drawn.
+    """
+
+    __slots__ = ("obj",)
+
+    def __init__(self, obj):
+        self.obj = obj
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Same) and other.obj is self.obj
+
+    def __hash__(self) -> int:
+        return id(self.obj)
+
+    def __repr__(self) -> str:
+        return f"Same({type(self.obj).__name__} at {id(self.obj):#x})"
+
+
+def same_each(objects) -> tuple:
+    """A key for each of these objects, in order."""
+    return tuple(Same(obj) for obj in objects)

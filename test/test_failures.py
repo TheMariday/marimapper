@@ -8,72 +8,53 @@ import time
 import numpy as np
 import pytest
 
-from marimapper.led import LED3D, fill_gaps, get_next, neighbour_pairs, rescale
+from marimapper.led import LedMap, fill_gaps, rescale
 from marimapper.processes.backend_loop import BackendLoop
-from marimapper.processes.queues import (
-    DetectionControlEnum,
-    Queue2D,
-    Queue3D,
-    ReconstructRequest,
-)
+from marimapper.processes.queues import EventQueue
 from marimapper.ui.pipeline import Pipeline
-from marimapper.ui.pipeline_events import PipelineError, PipelineStopped, Reconstructed
+from marimapper.events import PipelineError, PipelineStopped
 
 # ---------------------------------------------------------------- the map
 
 
-def placed(led_id, x, y=0.0, z=0.0) -> LED3D:
-    led = LED3D(led_id)
-    led.point.position = np.array([x, y, z], dtype=float)
-    return led
+def along_x(*ids) -> LedMap:
+    """These LEDs, each at x = its id."""
+    return LedMap.of({led_id: (float(led_id), 0.0, 0.0) for led_id in ids})
 
 
 def test_a_map_with_no_neighbours_keeps_its_scale_rather_than_going_nan():
-    leds = [placed(0, 0.0), placed(2, 1.0), placed(4, 2.0)]
+    led_map = LedMap.of({0: (0, 0, 0), 2: (1, 0, 0), 4: (2, 0, 0)})
 
-    assert rescale(leds) == 1.0
-    assert all(np.isfinite(led.point.position).all() for led in leds)
+    rescaled = rescale(led_map)
+
+    assert rescaled is led_map
+    assert np.isfinite(rescaled.positions).all()
 
 
 def test_neighbours_at_the_same_spot_are_not_a_spacing():
     """A spacing of nothing would scale the map to infinity."""
-    leds = [placed(0, 1.0), placed(1, 1.0)]
+    led_map = LedMap.of({0: (1, 0, 0), 1: (1, 0, 0)})
 
-    assert rescale(leds) == 1.0
-
-
-def test_neighbour_pairs_pair_as_get_next_does():
-    leds = [placed(i, float(i)) for i in (7, 0, 3, 3, 1, 12)]
-
-    paired = {(id(a), id(b)) for a, b in neighbour_pairs(leds)}
-    expected = {
-        (id(led), id(get_next(led, leds)))
-        for led in leds
-        if get_next(led, leds) is not None
-    }
-
-    assert paired == expected
+    assert led_map.spacing() is None
+    assert rescale(led_map) is led_map
 
 
-def test_neighbour_pairs_skip_duplicates_to_the_next_id_up():
-    a, b, c = placed(1, 0.0), placed(1, 0.0), placed(2, 1.0)
+def test_the_next_led_up_the_strip_is_the_next_row():
+    led_map = along_x(7, 0, 3, 1, 12)
 
-    assert [(x.led_id, y.led_id) for x, y in neighbour_pairs([a, b, c])] == [
-        (1, 2),
-        (1, 2),
-    ]
+    assert list(led_map.ids) == [0, 1, 3, 7, 12]
+    assert list(led_map.neighbours()) == [0], "only 0 and 1 are next to each other"
 
 
 def test_gap_filling_a_long_strip_is_quick():
     """Quadratic, ten thousand LEDs took seconds a rebuild."""
-    leds = [placed(i, float(i)) for i in range(10_001) if i % 7 != 3]
+    led_map = along_x(*(i for i in range(10_001) if i % 7 != 3))
 
     start = time.time()
-    rescale(leds)
-    fill_gaps(leds)
+    filled = fill_gaps(rescale(led_map))
 
     assert time.time() - start < 2.0
-    assert len(leds) == 10_001, "every gap between neighbours filled"
+    assert len(filled) == 10_001, "every gap between neighbours filled"
 
 
 # ---------------------------------------------------------- the backend thread
@@ -150,7 +131,7 @@ def test_a_backend_dying_mid_scan_is_reported_once():
     """Found dead, and the scan finding it gone: the same news, said once."""
     pipeline = Pipeline()
     pipeline._backend = DeadBackend()
-    pipeline._updates.put(DetectionControlEnum.UNANSWERED, "it has stopped")
+    pipeline._updates.put(PipelineStopped("The LED backend stopped answering."))
 
     events = pipeline.poll()
 
@@ -158,72 +139,12 @@ def test_a_backend_dying_mid_scan_is_reported_once():
 
 
 def test_draining_a_queue_never_waits():
-    queue = Queue2D()
-    queue.put(DetectionControlEnum.SKIP, 1)
-    queue.put(DetectionControlEnum.SKIP, 2)
+    queue = EventQueue()
+    queue.put(1)
+    queue.put(2)
 
-    assert [data for _, data in queue.drain()] == [1, 2]
+    assert queue.drain() == [1, 2]
     assert queue.drain() == []
-
-
-# ------------------------------------------------------------ the solver
-
-
-class Solver:
-    """Records what it was built for; answers only when a test says so."""
-
-    built: list = []
-
-    def __init__(self, camera_model=None, **_kwargs):
-        self.model = camera_model
-        self.outputs = []
-        self.joined = False
-        Solver.built.append(self)
-
-    def add_output_queue(self, queue):
-        self.outputs.append(queue)
-
-    def start(self):
-        pass
-
-    def is_alive(self):
-        return True
-
-    def stop(self):
-        pass
-
-    def join(self, timeout=None):
-        self.joined = True
-
-    def reconstruct(self, _request):
-        pass
-
-
-def test_changing_the_lens_model_neither_waits_nor_takes_the_old_answer():
-    Solver.built = []
-    pipeline = Pipeline(solver=Solver)
-
-    pipeline.reconstruct(ReconstructRequest([]), camera_model="SIMPLE_PINHOLE")
-    pipeline.reconstruct(ReconstructRequest([]), camera_model="OPENCV")
-    old, new = Solver.built
-
-    assert not old.joined, "the loop waited on colmap to finish"
-
-    old.outputs[0].put([LED3D(0)])  # the old model's map, arriving late
-    time.sleep(0.2)
-    assert pipeline.poll() == []
-
-    new.outputs[0].put([LED3D(1)])
-    deadline, events = time.time() + 5, []
-    while not events and time.time() < deadline:
-        events = pipeline.poll()
-        time.sleep(0.01)
-    assert [type(event) for event in events] == [Reconstructed]
-    assert events[0].leds_3d[0].led_id == 1
-
-
-def test_queue3d_is_its_own_each_time():
-    assert Queue3D()._queue is not Queue3D()._queue
 
 
 # --------------------------------------------------------------- the loop
@@ -322,7 +243,7 @@ def test_a_csv_saved_by_a_spreadsheet_still_reads(tmp_path):
 
 
 def test_a_csv_that_is_not_text_is_skipped_on_import(tmp_path):
-    from marimapper.ui import imports
+    from marimapper.ui import projects as imports
 
     (tmp_path / "a.csv").write_bytes(b"\xff\xfe\x00garbage")
     (tmp_path / "b.csv").write_text("index,u,v\n0,0.1,0.2\n")

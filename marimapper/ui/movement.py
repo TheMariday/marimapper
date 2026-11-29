@@ -36,21 +36,20 @@ def label(check: bool, tolerance: float) -> str:
     return tolerance_label(tolerance) if check else OFF
 
 
+def offered(tolerance: float) -> dict:
+    """Each dropdown entry -> the tolerance it stands for, None for off: the
+    levels, and a saved tolerance that is none of them, so a project file
+    edited by hand still shows what it holds."""
+    entries = {OFF: None}
+    entries.update({tolerance_label(level): level for level in sorted(LEVELS)})
+    entries.setdefault(tolerance_label(tolerance), tolerance)
+    return entries
+
+
 def choices(tolerance: float) -> tuple:
-    """What the dropdown offers: off and the levels, and a saved tolerance that
-    is none of them, so a project file edited by hand still shows what it holds."""
-    offered = [OFF] + [tolerance_label(level) for level in sorted(LEVELS)]
-    if tolerance not in LEVELS:
-        offered.append(tolerance_label(tolerance))
-    return tuple(offered)
+    return tuple(offered(tolerance))
 
 
-def tolerance_from(chosen: str):
-    """The tolerance a dropdown entry stands for; None for off."""
-    if chosen == OFF:
-        return None
-    for level in LEVELS:
-        if tolerance_label(level) == chosen:
-            return level
-    # "3%", or "Normal (1%)": the number in it
-    return float(chosen.rstrip(")").split("(")[-1].removesuffix("%")) / 100
+def tolerance_from(chosen: str, tolerance: float):
+    """What an entry offered beside this tolerance stands for; None for off."""
+    return offered(tolerance).get(chosen)

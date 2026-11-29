@@ -10,8 +10,8 @@ from typing import Optional
 import viser
 
 from marimapper.ui.commands import from_a_person
-from marimapper.ui.per_browser import PerBrowser
-from marimapper.ui.pipeline_events import PipelineError
+from marimapper.ui.custom_ui_elements import PerBrowser
+from marimapper.events import PipelineError
 from marimapper.ui.state import MMState
 
 PREVIEW_SIZE = (480, 640, 3)

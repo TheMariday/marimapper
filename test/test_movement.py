@@ -29,7 +29,7 @@ def test_each_level_is_named_with_its_number():
 
 @pytest.mark.parametrize("chosen", movement.choices(0.03))
 def test_every_entry_turns_back_into_what_it_stands_for(chosen):
-    tolerance = movement.tolerance_from(chosen)
+    tolerance = movement.tolerance_from(chosen, 0.03)
 
     if chosen == movement.OFF:
         assert tolerance is None
@@ -49,7 +49,7 @@ def test_the_levels_are_offered_tightest_first_after_off():
 
 def test_a_tolerance_none_of_the_levels_is_offered_last():
     assert movement.choices(0.03)[-1] == "3%"
-    assert movement.tolerance_from("3%") == pytest.approx(0.03)
+    assert movement.tolerance_from("3%", 0.03) == pytest.approx(0.03)
 
 
 def test_a_new_project_s_tolerance_is_the_camera_loop_s_fallback():

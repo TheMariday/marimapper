@@ -11,7 +11,7 @@ import pytest
 
 from marimapper.ui.cameras import Cameras
 from marimapper.ui.jobs import Jobs
-from marimapper.ui.pipeline_events import PipelineError
+from marimapper.events import PipelineError
 from marimapper.ui.state import (
     STREAM,
     WEBCAM,

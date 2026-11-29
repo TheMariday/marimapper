@@ -4,7 +4,7 @@ import time
 from collections import Counter
 from dataclasses import replace
 
-from marimapper.led import LED2D, Point2D
+from marimapper.led import LED2D
 from marimapper.ui import ranges
 from marimapper.ui.state import MMState, Scan
 
@@ -45,7 +45,7 @@ def unplaced(state: MMState, placed: set, capturing=None) -> list:
 
 
 def detections_for(scan: Scan) -> list:
-    return [LED2D(d.led_id, scan.view_id, Point2D(d.u, d.v)) for d in scan.detections]
+    return [LED2D(d.led_id, scan.view_id, d.u, d.v) for d in scan.detections]
 
 
 def points_for(scan: Scan) -> list:

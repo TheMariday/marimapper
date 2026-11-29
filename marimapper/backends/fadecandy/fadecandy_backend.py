@@ -1,9 +1,17 @@
-from marimapper.backends.fadecandy import opc
+import socket
+import struct
 from functools import partial
 
 # one Fadecandy board: 8 outputs of 64 LEDs. A server driving several takes more
 DEFAULT_LED_COUNT = 64
 MAX_LED_COUNT = 8 * 512
+
+# Open Pixel Control: channel, command, length, then the pixels' RGB bytes.
+# Channel 0 is every channel; command 0 sets pixel colours.
+# http://openpixelcontrol.org/
+ALL_CHANNELS = 0
+SET_PIXELS = 0
+CONNECT_SECONDS = 3.0
 
 
 def factory(server, led_count=DEFAULT_LED_COUNT):
@@ -25,13 +33,46 @@ def counted(led_count) -> int:
     return count
 
 
+class OpcClient:
+    """Sends frames to an Open Pixel Control server such as fcserver, over
+    one connection, made again if it drops."""
+
+    def __init__(self, address: str):
+        host, _, port = address.strip().rpartition(":")
+        if not host or not port.isdigit():
+            raise RuntimeError(
+                f"FadeCandy backend failed to start as {address!r} is not host:port"
+            )
+        self.address = (host, int(port))
+        self.connection = None
+
+    def put_pixels(self, pixels: list) -> bool:
+        """Send one frame. False if the server can't be reached."""
+        data = bytes(min(255, max(0, int(value))) for rgb in pixels for value in rgb)
+        frame = struct.pack(">BBH", ALL_CHANNELS, SET_PIXELS, len(data)) + data
+        try:
+            if self.connection is None:
+                self.connection = socket.create_connection(
+                    self.address, timeout=CONNECT_SECONDS
+                )
+            self.connection.sendall(frame)
+            return True
+        except OSError:
+            self.disconnect()
+            return False
+
+    def disconnect(self) -> None:
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
+
+
 class Backend:
     def __init__(self, uri: str, led_count: int = DEFAULT_LED_COUNT):
-        self.client = opc.Client(uri)
+        self.client = OpcClient(uri)
         self.led_count = counted(led_count)
         self.buffer = [(0, 0, 0) for _ in range(self.led_count)]
-        # the client says nothing of a server that isn't there, and every LED
-        # was then simply never seen
+        # a server that isn't there is said so, rather than every LED never seen
         if not self.client.put_pixels(self.buffer):
             raise ConnectionError(
                 f"Could not reach a Fadecandy server at {uri}. Is fcserver running?"

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from marimapper.backends import backend_utils
 from marimapper.file_tools import leds_2d_csv, leds_3d_csv, leds_3d_ply
-from marimapper.led import LED2D, Point2D
+from marimapper.led import Detection, LedMap
 from marimapper.projection import along_axis, normalised
 from marimapper.ui import scans
 from marimapper.ui.state import MMState, Scan
@@ -72,30 +72,27 @@ def scans_2d(state: MMState) -> Download:
     return Download(SCANS_ARCHIVE, buffer.getvalue())
 
 
-def a_map(leds_3d: list) -> list:
-    if not leds_3d:
+def a_map(leds_3d: LedMap) -> LedMap:
+    if not len(leds_3d):
         raise NothingToExport("Nothing has been reconstructed yet.")
     return leds_3d
 
 
-def map_3d(leds_3d: list) -> Download:
+def map_3d(leds_3d: LedMap) -> Download:
     return Download(MAP_3D, leds_3d_csv(a_map(leds_3d)).encode())
 
 
-def map_3d_ply(leds_3d: list) -> Download:
+def map_3d_ply(leds_3d: LedMap) -> Download:
     return Download(MAP_3D_PLY, leds_3d_ply(a_map(leds_3d)).encode())
 
 
-def flat_map(view: str, leds_3d: list) -> list:
+def flat_map(view: str, leds_3d: LedMap) -> list:
     """The map as shown, turned as the handle has it, flattened along `view`'s
-    axis: LED2Ds from 0 to 1, keeping its shape."""
-    kept = [led for led in leds_3d if led.has_position()]
-    if not kept:
-        raise NothingToExport("Nothing has been reconstructed yet.")
-    uv = normalised(along_axis([led.point.position for led in kept], view))
+    axis: Detections from 0 to 1, keeping its shape."""
+    uv = normalised(along_axis(a_map(leds_3d).positions, view))
     return [
-        LED2D(led.led_id, -1, Point2D(u, v))
-        for led, (u, v) in zip(kept, uv, strict=True)
+        Detection(int(led_id), float(u), float(v))
+        for led_id, (u, v) in zip(leds_3d.ids, uv, strict=True)
     ]
 
 
@@ -111,7 +108,7 @@ def view_filename(view: str) -> str:
     return MAP_2D_VIEW.format(view=view)
 
 
-def map_2d(state: MMState, leds_3d: list) -> Download:
+def map_2d(state: MMState, leds_3d: LedMap) -> Download:
     """The chosen flat view, as a scan's CSV is."""
     a_map(leds_3d)
     why_not = state.why_not_export_2d()
@@ -122,16 +119,15 @@ def map_2d(state: MMState, leds_3d: list) -> Download:
     return Download(view_filename(view), leds_2d_csv(leds).encode())
 
 
-def map_positions(leds_3d: list) -> dict:
+def map_positions(leds_3d: LedMap) -> dict:
     """{led_id: (x, y, z)} for every placed LED: what a driver is handed."""
     return {
-        led.led_id: tuple(float(axis) for axis in led.point.position)
-        for led in leds_3d
-        if led.has_position()
+        int(led_id): tuple(float(axis) for axis in position)
+        for led_id, position in zip(leds_3d.ids, leds_3d.positions, strict=True)
     }
 
 
-def driver_download(spec, leds_3d: list, led_count: int) -> Download:
+def driver_download(spec, leds_3d: LedMap, led_count: int) -> Download:
     filename, content = spec.driver_class().download_map(
         map_positions(a_map(leds_3d)), led_count
     )
@@ -143,7 +139,7 @@ def strip_length(state: MMState, backend_leds: int) -> int:
     return max(backend_leds, scans.led_count(state))
 
 
-def build(kind: str, state: MMState, leds_3d: list, backend_leds: int) -> Download:
+def build(kind: str, state: MMState, leds_3d: LedMap, backend_leds: int) -> Download:
     """The file a button names. Raises NothingToExport or NoSuchExport."""
     if kind == SCANS_2D:
         return scans_2d(state)

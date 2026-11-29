@@ -9,6 +9,7 @@ from marimapper import palette
 from marimapper.led import get_color
 from marimapper.scene import SceneRenderer, UnplacedView
 from marimapper.ui import scans
+from marimapper.utils import Same, same_each
 
 SCENE_SECONDS = 0.1
 
@@ -17,12 +18,12 @@ class Seen:
     """Which LEDs each enabled scan saw, and what became of each LED: for
     colouring a camera's dots and judging its overlap with the others."""
 
-    def __init__(self, leds_by_view: dict, leds_3d: list):
+    def __init__(self, leds_by_view: dict, leds_3d):
         self.leds_by_view = leds_by_view  # view id -> led ids, in detection order
         self.cameras = Counter()  # led id -> how many enabled cameras saw it
         for led_ids in leds_by_view.values():
             self.cameras.update(set(led_ids))
-        self.info = {led.led_id: led.get_info() for led in leds_3d}
+        self.info = leds_3d.info()
 
     def overlap(self, view_id: int) -> int:
         """Its LEDs that another enabled camera saw too."""
@@ -72,8 +73,8 @@ class SceneFeed:
         active = self._state.active_scans()
         capture = scanning.capture
         key = (
-            id(mapping.leds_3d),
-            tuple(id(scan) for scan in active),
+            Same(mapping.leds_3d),
+            same_each(active),
             None if capture is None else (capture.view_id, capture.found()),
         )
         if self._seen is None or key != self._seen_for:
@@ -82,8 +83,7 @@ class SceneFeed:
             }
             if capture is not None:
                 leds_by_view[capture.view_id] = [d.led_id for d in capture.detections]
-            # held, so the ids in the key cannot be reused meanwhile
-            self._seen_for, self._held = key, (mapping.leds_3d, active)
+            self._seen_for = key
             self._seen = Seen(leds_by_view, mapping.leds_3d)
         return self._seen
 

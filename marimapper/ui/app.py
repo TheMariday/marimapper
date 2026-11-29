@@ -30,7 +30,7 @@ from marimapper.ui.mapping import Mapping
 from marimapper.ui.projects import Projects
 from marimapper.ui.scene_feed import SceneFeed
 from marimapper.ui.pipeline import Pipeline
-from marimapper.ui.pipeline_events import (
+from marimapper.events import (
     CameraLost,
     Detected,
     Frame,
@@ -165,10 +165,27 @@ class MarimapperUI:
         self.safely("drawing the scene", self.scene_feed.draw)
 
         self.safely("saving", self.projects.tick)
+        self.safely("settling the session", self.settle)
 
         if self.state.dirty():
             self.state.redrawn()
             self.safely("drawing the sidebar", self.render)
+
+    def settle(self) -> None:
+        """Copy into the session what the pipeline and the jobs already know,
+        once a tick and only when it changed: the state is what the sidebar is
+        drawn from, and an assignment to it is what asks for a redraw. Nothing
+        else writes these, so they can't disagree with what they mirror."""
+        backend_job = self.jobs.running_in(jobs.BACKEND)
+        settled = {
+            "reconstructing": self.pipeline.reconstructing(),
+            "connecting": backend_job in (jobs.CONNECTING, jobs.DISCONNECTING),
+            "uploading_map": backend_job == jobs.UPLOADING_MAP,
+            "camera_closing": self.jobs.running_in(jobs.CAMERA) == jobs.CLOSING_CAMERA,
+        }
+        for name, value in settled.items():
+            if getattr(self.state, name) != value:
+                setattr(self.state, name, value)
 
     def safely(self, what: str, work, *args):
         """One part of the tick, which failing must not take the rest down:

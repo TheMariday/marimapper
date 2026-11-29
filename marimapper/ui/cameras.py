@@ -9,7 +9,7 @@ import time
 from dataclasses import replace
 
 from marimapper.ui import jobs
-from marimapper.ui.pipeline_events import CameraLost, CameraSpec, PipelineError
+from marimapper.events import CameraLost, CameraSpec, PipelineError
 from marimapper.ui.state import NO_CAMERA, CameraConfig
 
 # from Connect to the first picture; a webcam's open can block with no end
@@ -70,18 +70,16 @@ class Cameras:
         spec = self.spec(camera, self._state.camera_dark) if camera else None
         opening = camera is not None
         self._state.camera_opening = opening
-        self._state.camera_closing = not opening
         self._opening_since = time.time() if opening else None
 
         self._app.jobs.start(
-            "Opening the camera" if camera else "Closing the camera",
+            jobs.OPENING_CAMERA if camera else jobs.CLOSING_CAMERA,
             lambda: self.open(spec),
             lambda _result, error: self._refreshed(error),
         )
 
     def _refreshed(self, error) -> None:
         """Opened (still waiting for a picture) or closed, or why it couldn't."""
-        self._state.camera_closing = False
         self._state.camera_controls_exposure = self._pipeline.camera_controls_exposure()
         # whether it opened is not in the state, so nothing else asks for a redraw
         self._app.redraw()

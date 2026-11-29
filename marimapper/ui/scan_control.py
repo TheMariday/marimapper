@@ -68,7 +68,9 @@ class ScanControl:
         @self.check_movement_dropdown.on_update
         @from_a_person
         def _(event):
-            tolerance = movement.tolerance_from(self.check_movement_dropdown.value)
+            tolerance = movement.tolerance_from(
+                self.check_movement_dropdown.value, state.movement_tolerance
+            )
             state.check_movement = tolerance is not None
             if tolerance is not None:
                 state.movement_tolerance = tolerance

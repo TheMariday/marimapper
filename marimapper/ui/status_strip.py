@@ -20,6 +20,7 @@ from marimapper import palette
 from marimapper.led import get_color
 from marimapper.ui import ranges, scans
 from marimapper.ui.custom_ui_elements import stretched
+from marimapper.utils import Same, same_each
 
 
 def swept_by(scan) -> list:
@@ -59,19 +60,17 @@ class StatusStrip:
         self.image = gui.add_image(stretched(status_image((0, 0), (), {}, {})))
         self.image.visible = False
         self._drawn_from = None
-        self._held = None
 
-    def render(self, state, leds_3d: list, capture=None) -> None:
+    def render(self, state, leds_3d, capture=None) -> None:
         key = (
-            id(leds_3d),
-            tuple(id(scan) for scan in state.scans),
+            Same(leds_3d),
+            same_each(state.scans),
             None if capture is None else (capture.view_id, capture.found()),
         )
         if key == self._drawn_from:
             return
 
-        # held, so the ids in the key cannot be reused meanwhile
-        self._drawn_from, self._held = key, (leds_3d, state.scans)
+        self._drawn_from = key
         shown = bool(state.scans) or capture is not None
         if self.image.visible != shown:
             self.image.visible = shown
@@ -79,7 +78,7 @@ class StatusStrip:
             self.image.image = stretched(self.draw(state, leds_3d, capture))
 
     @staticmethod
-    def draw(state, leds_3d: list, capture=None) -> np.ndarray:
+    def draw(state, leds_3d, capture=None) -> np.ndarray:
         active = state.active_scans()
         swept = {led for scan in active for led in swept_by(scan)}
         seen = [{d.led_id for d in scan.detections} for scan in active]
@@ -96,7 +95,7 @@ class StatusStrip:
         cameras = Counter()
         for led_ids in seen:
             cameras.update(led_ids)
-        info = {led.led_id: led.get_info() for led in leds_3d}
+        info = leds_3d.info()
 
         span = (low or 0, high or 0)
         return status_image(span, swept, cameras, info)

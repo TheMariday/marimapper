@@ -12,7 +12,7 @@ import zipfile
 
 import pytest
 
-from marimapper.led import LED3D
+from marimapper.led import LedMap
 from marimapper.ui import exports
 from marimapper.ui.state import Detection, MMState, Scan
 
@@ -27,11 +27,9 @@ def a_state(*detections_per_scan) -> MMState:
     return state
 
 
-def placed(led_id: int, x, y, z) -> LED3D:
-    led = LED3D(led_id)
-    led.point.set_position(x, y, z)
-    led.point.normal = [0.0, 0.0, 1.0]
-    return led
+def placed(led_id: int, x, y, z) -> LedMap:
+    """A map of one LED, facing +z."""
+    return LedMap.of({led_id: (x, y, z)}, normals={led_id: (0.0, 0.0, 1.0)})
 
 
 def unzipped(download) -> dict:
@@ -108,7 +106,7 @@ def test_exporting_scans_with_none_to_export_says_so():
 
 
 def test_the_3d_map_is_written_with_its_headings():
-    download = exports.map_3d([placed(0, 1.0, 2.0, 3.0)])
+    download = exports.map_3d(placed(0, 1.0, 2.0, 3.0))
 
     lines = download.content.decode().splitlines()
     assert download.filename == "led_map_3d.csv"
@@ -118,7 +116,7 @@ def test_the_3d_map_is_written_with_its_headings():
 
 def test_exporting_a_map_that_was_never_reconstructed_says_so():
     with pytest.raises(exports.NothingToExport):
-        exports.map_3d([])
+        exports.map_3d(LedMap.empty())
 
 
 # --------------------------------------------- a driver's own map, generally
@@ -126,9 +124,7 @@ def test_exporting_a_map_that_was_never_reconstructed_says_so():
 
 def test_a_driver_is_handed_plain_positions_of_placed_leds():
     """Plain numbers: a driver need know nothing about marimapper's LEDs."""
-    unplaced = LED3D(7)
-
-    positions = exports.map_positions([placed(3, 1.0, 2.0, 3.0), unplaced])
+    positions = exports.map_positions(placed(3, 1.0, 2.0, 3.0))
 
     assert positions == {3: (1.0, 2.0, 3.0)}
     assert [type(axis) for axis in positions[3]] == [float, float, float]
@@ -139,7 +135,7 @@ def test_a_driver_download_is_the_drivers_file():
 
     spec = backend_utils.BY_NAME["PixelBlaze"]
 
-    download = exports.driver_download(spec, [placed(0, 1.0, 2.0, 3.0)], 0)
+    download = exports.driver_download(spec, placed(0, 1.0, 2.0, 3.0), 0)
 
     assert download.filename == "pixelblaze_map.json"
     assert json.loads(download.content) == [[1.0, 2.0, 3.0]]
@@ -149,7 +145,7 @@ def test_a_driver_download_with_nothing_placed_says_so():
     from marimapper.backends import backend_utils
 
     with pytest.raises(exports.NothingToExport):
-        exports.driver_download(backend_utils.BY_NAME["PixelBlaze"], [], 0)
+        exports.driver_download(backend_utils.BY_NAME["PixelBlaze"], LedMap.empty(), 0)
 
 
 # --------------------------------------------------- the Pixelblaze's map
@@ -225,7 +221,7 @@ def test_a_kind_nobody_offers_is_said_so():
     from marimapper.ui.state import MMState
 
     with pytest.raises(exports.NoSuchExport):
-        exports.build("a format from the future", MMState(), [], 0)
+        exports.build("a format from the future", MMState(), LedMap.empty(), 0)
 
 
 def test_build_picks_the_builder_the_button_names():
@@ -235,21 +231,16 @@ def test_build_picks_the_builder_the_button_names():
     state = MMState()
     state.scans = [Scan(view_id=0, detections=[Detection(0, 0.5, 0.5)])]
 
-    download = exports.build(exports.SCANS_2D, state, [], 0)
+    download = exports.build(exports.SCANS_2D, state, LedMap.empty(), 0)
 
     assert download.filename == exports.SCANS_ARCHIVE
 
 
 def test_the_ply_has_one_vertex_per_led_with_gaps_at_the_origin():
     """Indexed by LED: a missing LED keeps its place, at 0,0,0."""
-    from marimapper.led import LED3D
     from marimapper.ui import exports
 
-    first, third = LED3D(0), LED3D(2)
-    first.point.set_position(1.0, 2.0, 3.0)
-    third.point.set_position(4.0, 5.0, 6.0)
-
-    download = exports.map_3d_ply([third, first])
+    download = exports.map_3d_ply(LedMap.of({2: (4.0, 5.0, 6.0), 0: (1.0, 2.0, 3.0)}))
     text = download.content.decode()
     header, body = text.split("end_header\n")
 
@@ -266,4 +257,4 @@ def test_no_map_no_ply():
     from marimapper.ui import exports
 
     with pytest.raises(exports.NothingToExport):
-        exports.map_3d_ply([])
+        exports.map_3d_ply(LedMap.empty())

@@ -1,6 +1,5 @@
 import threading
 import time
-from argparse import ArgumentTypeError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
@@ -52,7 +51,7 @@ def test_parse_device(text, expected):
     ["", "-1", "192.168.1.20:4747", "http://", "ftp://camera.local/x", "not a device"],
 )
 def test_parse_device_rejects_garbage(text):
-    with pytest.raises(ArgumentTypeError):
+    with pytest.raises(ValueError):
         parse_device(text)
 
 

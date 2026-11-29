@@ -125,7 +125,7 @@ class ReconstructionPanel:
         bind(self.spacing_error_number, state, "interpolation_max_error")
         bind(self.camera_model_dropdown, state, "camera_model", model_from)
 
-    def render(self, state: MMState, leds_3d: list, capture=None):
+    def render(self, state: MMState, leds_3d, capture=None):
         self.reconstruction_status.content = (
             "Reconstructing" if state.reconstructing else "Done"
         )

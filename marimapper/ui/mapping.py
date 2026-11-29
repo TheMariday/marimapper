@@ -6,10 +6,10 @@ and during a scan as it goes.
 
 import time
 
-from marimapper.led import get_all_views
-from marimapper.processes.queues import ReconstructRequest
+from marimapper.led import LedMap, LEDInfo
+from marimapper.processes.sfm_process import ReconstructRequest
 from marimapper.ui import scans, transform
-from marimapper.ui.pipeline_events import Reconstructed, ReconstructFailed
+from marimapper.events import Reconstructed, ReconstructFailed
 
 # colmap needs two views to place anything
 MIN_VIEWS = 2
@@ -27,10 +27,8 @@ class Mapping:
     def __init__(self, app):
         self._app = app
         self._state = app.state
-        self.leds_3d: list = []
+        self.leds_3d = LedMap.empty()
         self._reconstructed_at = 0.0
-        self._placed_for = None
-        self._placed: set = set()
         # kept since the last map was looked at: is each one's camera in it?
         self._unchecked: set = set()
         # what the last judged map placed and left out, held between
@@ -63,7 +61,7 @@ class Mapping:
         state, capture = self._state, self._app.capture
         if not (state.auto_reconstruct and state.scanning):
             return
-        if capture is None or state.reconstructing:
+        if capture is None or self._pipeline.reconstructing():
             return
         if time.time() - self._reconstructed_at < state.reconstruct_delay:
             return
@@ -90,7 +88,6 @@ class Mapping:
             self.clear_map()
             return
 
-        state.reconstructing = True
         self._pipeline.reconstruct(
             camera_model=state.camera_model,
             request=ReconstructRequest(
@@ -104,8 +101,6 @@ class Mapping:
 
     def landed(self, event: Reconstructed) -> None:
         self.show_map(event.leds_3d)
-        # the pipeline may already have sent the next one
-        self._state.reconstructing = self._pipeline.reconstructing()
         self.say_what_was_not_placed()
 
     def check_placed(self, view_id: int) -> None:
@@ -118,7 +113,7 @@ class Mapping:
         Mid-scan maps are skipped: early on, a camera is often not placed yet.
         """
         state = self._state
-        if not self._unchecked or state.reconstructing or state.mid_scan():
+        if not self._unchecked or self._pipeline.reconstructing() or state.mid_scan():
             return
 
         enabled = {scan.view_id for scan in state.active_scans()}
@@ -143,13 +138,13 @@ class Mapping:
         and it would flicker between the two.
         """
         state = self._state
-        if state.reconstructing or state.mid_scan():
+        if self._pipeline.reconstructing() or state.mid_scan():
             return
         placed = self.placed_view_ids()
         self._reconstructed = frozenset(placed)
         # before any map, nothing has been left out yet
         unplaced = scans.unplaced(state, placed)
-        self._left_out = frozenset(unplaced if self.leds_3d else ())
+        self._left_out = frozenset(unplaced if len(self.leds_3d) else ())
 
     def reconstructed(self) -> frozenset:
         """Scans whose camera the map placed."""
@@ -172,22 +167,20 @@ class Mapping:
     def failed(self, event: ReconstructFailed) -> None:
         """The last map stands; the next change tries again."""
         self._reconstructed_at = time.time()
-        self._state.reconstructing = self._pipeline.reconstructing()
         self._app.notify_all(f"Reconstruction failed: {event.message}", error=True)
 
-    def show_map(self, leds_3d: list) -> None:
+    def show_map(self, leds_3d: LedMap) -> None:
         self._reconstructed_at = time.time()
         self.leds_3d = leds_3d
         self._state.reconstructed_count = len(leds_3d)
-        self._state.gap_filled_count = sum(led.interpolated for led in leds_3d)
+        self._state.gap_filled_count = leds_3d.count(LEDInfo.INTERPOLATED)
         # colmap placed it twice, from cameras that disagreed: one point between
-        self._state.merged_count = sum(led.merged for led in leds_3d)
+        self._state.merged_count = leds_3d.count(LEDInfo.MERGED)
 
     def clear_map(self) -> None:
         """No map, and nothing on its way allowed to land."""
         self._pipeline.forget_reconstruction()
-        self.show_map([])
-        self._state.reconstructing = self._pipeline.reconstructing()
+        self.show_map(LedMap.empty())
 
     def map_moved(self, moved) -> None:
         if moved == self._state.map_transform:
@@ -201,11 +194,8 @@ class Mapping:
 
     def placed_view_ids(self) -> set:
         """The views the map placed, worked out once a map."""
-        if self._placed_for is not self.leds_3d:
-            self._placed_for = self.leds_3d
-            self._placed = {view.view_id for view in get_all_views(self.leds_3d)}
-        return self._placed
+        return set(self.leds_3d.cameras)
 
-    def map_as_shown(self) -> list:
+    def map_as_shown(self) -> LedMap:
         """The map with the handle's transform applied, as exports want it."""
         return transform.applied(self.leds_3d, self._state.map_transform)

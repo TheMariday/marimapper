@@ -1,9 +1,8 @@
 """Which flat view is chosen, and what the 2D map export writes for it."""
 
-import numpy as np
 import pytest
 
-from marimapper.led import LED3D
+from marimapper.led import LedMap
 from marimapper.ui import exports, flat_views
 from marimapper.ui.state import MMState
 
@@ -41,12 +40,6 @@ def test_the_choice_is_saved_with_the_project():
 # ---------------------------------------------- the 2D map export
 
 
-def led_at(led_id: int, position) -> LED3D:
-    led = LED3D(led_id)
-    led.point.position = np.array(position, dtype=float)
-    return led
-
-
 def rows(download) -> list:
     lines = download.content.decode().splitlines()
     assert lines[0] == "index,u,v"
@@ -58,7 +51,7 @@ def rows(download) -> list:
 def test_none_chosen_has_nothing_to_export():
     state = a_state()
 
-    leds = [led_at(0, (1, 1, 1))]
+    leds = LedMap.of({0: (1, 1, 1)})
     exporting(state, leds)
 
     with pytest.raises(exports.NothingToExport, match="Choose a view"):
@@ -66,7 +59,7 @@ def test_none_chosen_has_nothing_to_export():
 
 
 def test_along_y_is_written_from_0_to_1():
-    leds = [led_at(0, (0, 5, 0)), led_at(1, (4, 9, 2))]
+    leds = LedMap.of({0: (0, 5, 0), 1: (4, 9, 2)})
     state = a_state()
     state.flat_view = "y"
 
@@ -78,7 +71,7 @@ def test_along_y_is_written_from_0_to_1():
 
 
 def test_along_z_puts_up_at_the_top():
-    leds = [led_at(0, (1, 1, 1)), led_at(1, (1, 5, 1))]
+    leds = LedMap.of({0: (1, 1, 1), 1: (1, 5, 1)})
     state = a_state()
     state.flat_view = "z"
 
@@ -92,7 +85,7 @@ def test_along_z_puts_up_at_the_top():
 
 def test_no_map_means_no_2d_map():
     with pytest.raises(exports.NothingToExport):
-        exports.build(exports.MAP_2D_KIND, a_state(), [], 0)
+        exports.build(exports.MAP_2D_KIND, a_state(), LedMap.empty(), 0)
 
 
 # ---------------------------------------------- the export button

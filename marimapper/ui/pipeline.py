@@ -8,62 +8,23 @@ import logging
 from functools import partial
 from typing import Optional
 
-from marimapper.database_populator import DEFAULT_CAMERA_MODEL
 from marimapper.processes.backend_loop import BackendGone, BackendLoop, backend_close
 from marimapper.processes.camera_loop import MOVEMENT_TOLERANCE, CameraLoop
-from marimapper.processes.queues import Queue2D, FrameQueue, DetectionControlEnum
-from marimapper.processes.sfm_process import SFM
+from marimapper.processes.queues import EventQueue, FrameQueue
+from marimapper.processes.sfm_process import solver as solver_pool
 from marimapper.ui.reconstructor import Reconstructor
 
-from marimapper.ui.pipeline_events import (
-    CameraLost,
+from marimapper.events import (
     CameraSpec,
-    Detected,
-    Event,
     Frame,
     PipelineError,
     PipelineStopped,
-    ScanFailed,
-    ScanFinished,
 )
 
 STOP_TIMEOUT_SECONDS = 10
 
 
 logger = logging.getLogger(__name__)
-
-
-def translate(control: DetectionControlEnum, data) -> Event:
-    """What one message from the camera loop means, as an event."""
-    if control == DetectionControlEnum.DETECT:
-        return Detected(
-            data.led_id,
-            found=True,
-            view_id=data.view_id,
-            point=(float(data.point.u()), float(data.point.v())),
-        )
-    if control == DetectionControlEnum.SKIP:
-        return Detected(data, found=False)
-    if control == DetectionControlEnum.DONE:
-        return ScanFinished(data, kept=True)
-    if control == DetectionControlEnum.STOPPED:
-        return ScanFinished(data, kept=True, stopped=True)
-    if control == DetectionControlEnum.MOVED:
-        return ScanFinished(data.view_id, kept=True, moved=True, moved_by=data.distance)
-    if control == DetectionControlEnum.DELETE:
-        return ScanFinished(data, kept=False)
-    if control == DetectionControlEnum.LOST:
-        return CameraLost(data)
-    if control == DetectionControlEnum.UNANSWERED:
-        return PipelineStopped(f"The LED backend stopped answering mid-scan: {data}.")
-    if control == DetectionControlEnum.FAIL:
-        # data: why, when it isn't the check before the scan
-        return ScanFailed(
-            data
-            or "An LED was visible before the scan started. Turn the LEDs off, "
-            "or raise the detection threshold."
-        )
-    raise ValueError(f"the camera loop said something new: {control}")
 
 
 class Pipeline:
@@ -74,10 +35,9 @@ class Pipeline:
 
     def __init__(
         self,
-        camera_model: str = DEFAULT_CAMERA_MODEL,
         camera_loop=CameraLoop,
         backend_loop=BackendLoop,
-        solver=SFM,
+        solver=solver_pool,
     ):
         self._camera_loop = camera_loop
         self._backend_loop = backend_loop
@@ -92,11 +52,11 @@ class Pipeline:
         # one flag for both let either job's end clear it mid-way through the
         # other, and hid every event for the minute a webcam can take to open
         self._backend_changing = False
-        self._updates = Queue2D()
+        self._updates = EventQueue()
         self._led_count = 0
 
         # outlives connecting: a loaded project shows its map with no hardware
-        self._reconstructor = Reconstructor(camera_model, solver=solver)
+        self._reconstructor = Reconstructor(solver=solver)
 
     def connected(self) -> bool:
         """The LED backend is up."""
@@ -333,8 +293,7 @@ class Pipeline:
 
         events.extend(self._reconstructor.poll())
 
-        for update in self._updates.drain():
-            event = translate(*update)
+        for event in self._updates.drain():
             if isinstance(event, PipelineStopped):
                 if any(isinstance(said, PipelineStopped) for said in events):
                     continue  # the scan finding it gone is the same news
