@@ -6,25 +6,19 @@ import zipfile
 from dataclasses import dataclass
 
 from marimapper.backends import backend_utils
-from marimapper.file_tools import leds_2d_csv, leds_3d_csv, leds_3d_ply
-from marimapper.led import Detection, LedMap
-from marimapper.projection import along_axis, normalised
+from marimapper.file_tools import leds_2d_csv, leds_3d_csv
+from marimapper.led import LedMap
 from marimapper.ui import scans
 from marimapper.ui.state import MMState, Scan
 
 # the buttons, saying what comes out
 SCANS_2D = "2D Scans (csv)"
 MAP_3D_KIND = "3D Map (csv)"
-MAP_3D_KIND_PLY = "3D Map (ply)"
-MAP_2D_KIND = "2D Map (csv)"
 # and one per driver offering its own map file: backend_utils.downloads()
 
 # when it was taken and what it swept: led_map_2d_26-Nov-10-49-56_0-127.csv
 MAP_2D = "led_map_2d_{taken}{swept}.csv"
 MAP_3D = "led_map_3d.csv"
-MAP_3D_PLY = "led_map_3d.ply"
-# led_map_2d_x.csv
-MAP_2D_VIEW = "led_map_2d_{view}.csv"
 # a browser takes one file at a time
 SCANS_ARCHIVE = "led_maps_2d.zip"
 
@@ -47,7 +41,7 @@ def scan_filename(scan: Scan) -> str:
     """led_map_2d_26-Nov-10-49-56_0-127.csv, from the scan's name and range."""
     # "26 Nov 10:49:56": spaces and colons are no good in a filename
     taken = re.sub(r"[^0-9A-Za-z]+", "-", scan.label).strip("-")
-    swept = re.sub(r"\s+", "", scans.range_of(scan))
+    swept = re.sub(r"\s+", "", scan.scan_range)
     return MAP_2D.format(
         taken=taken or scan.view_id, swept=f"_{swept}" if swept else ""
     )
@@ -82,43 +76,6 @@ def map_3d(leds_3d: LedMap) -> Download:
     return Download(MAP_3D, leds_3d_csv(a_map(leds_3d)).encode())
 
 
-def map_3d_ply(leds_3d: LedMap) -> Download:
-    return Download(MAP_3D_PLY, leds_3d_ply(a_map(leds_3d)).encode())
-
-
-def flat_map(view: str, leds_3d: LedMap) -> list:
-    """The map as shown, turned as the handle has it, flattened along `view`'s
-    axis: Detections from 0 to 1, keeping its shape."""
-    uv = normalised(along_axis(a_map(leds_3d).positions, view))
-    return [
-        Detection(int(led_id), float(u), float(v))
-        for led_id, (u, v) in zip(leds_3d.ids, uv, strict=True)
-    ]
-
-
-def map_2d_label(view_label: str = "") -> str:
-    """The 2D map button, saying which view it writes: "2D Map X (csv)"."""
-    if not view_label:
-        return MAP_2D_KIND
-    return f"2D Map {view_label} (csv)"
-
-
-def view_filename(view: str) -> str:
-    """led_map_2d_x.csv."""
-    return MAP_2D_VIEW.format(view=view)
-
-
-def map_2d(state: MMState, leds_3d: LedMap) -> Download:
-    """The chosen flat view, as a scan's CSV is."""
-    a_map(leds_3d)
-    why_not = state.why_not_export_2d()
-    if why_not:
-        raise NothingToExport(why_not)
-    view = state.chosen_view()
-    leds = flat_map(view, leds_3d)
-    return Download(view_filename(view), leds_2d_csv(leds).encode())
-
-
 def map_positions(leds_3d: LedMap) -> dict:
     """{led_id: (x, y, z)} for every placed LED: what a driver is handed."""
     return {
@@ -145,10 +102,6 @@ def build(kind: str, state: MMState, leds_3d: LedMap, backend_leds: int) -> Down
         return scans_2d(state)
     if kind == MAP_3D_KIND:
         return map_3d(leds_3d)
-    if kind == MAP_3D_KIND_PLY:
-        return map_3d_ply(leds_3d)
-    if kind == MAP_2D_KIND:
-        return map_2d(state, leds_3d)
 
     spec = backend_utils.by_download_label(kind)
     if spec is None:

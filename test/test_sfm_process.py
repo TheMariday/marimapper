@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from utils import SCANS, get_all_2d_led_maps, get_test_dir
-from marimapper.processes.sfm_process import (
+from marimapper.workers.sfm_process import (
     ReconstructRequest,
     solve,
     solver,
@@ -71,7 +71,7 @@ def test_an_unknown_camera_model_is_refused(pool):
 QUIT_SCRIPT = """
 from marimapper.led import LED2D
 from marimapper.ui.reconstructor import Reconstructor
-from marimapper.processes.sfm_process import ReconstructRequest
+from marimapper.workers.sfm_process import ReconstructRequest
 
 if __name__ == "__main__":
     reconstructor = Reconstructor()

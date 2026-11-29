@@ -7,8 +7,14 @@ project dialogs, so these drive it with a stand-in for one client.
 import pytest
 
 from marimapper.ui.commands import CommandQueue, describe
-from marimapper.ui.configure import Configure
+from marimapper.ui.configure import Configure, exposure_settable
 from marimapper.ui.state import MMState
+
+
+@pytest.fixture(autouse=True)
+def an_os_that_sets_exposure(monkeypatch):
+    """Exposure as Windows and Linux have it, even on the macOS runner."""
+    monkeypatch.setattr("marimapper.ui.configure.exposure_settable", lambda: True)
 
 
 class FakeHandle:
@@ -87,7 +93,11 @@ class FakeGui:
 
 
 class FakeClient:
+    made = 0
+
     def __init__(self):
+        FakeClient.made += 1
+        self.client_id = FakeClient.made  # each browser its own, as viser's are
         self.gui = FakeGui()
 
 
@@ -212,13 +222,39 @@ def test_it_says_what_range_exposure_might_be(opened):
     [
         ("win32", "WINDOWS_EXPOSURE_NOTE"),
         ("linux", "LINUX_EXPOSURE_NOTE"),
-        ("darwin", "EXPOSURE_NOTE"),  # anywhere else, both
+        ("darwin", "MAC_EXPOSURE_NOTE"),
+        ("freebsd14", "EXPOSURE_NOTE"),  # anywhere else, both
     ],
 )
 def test_the_exposure_note_is_the_one_for_this_os(platform, note):
     from marimapper.ui import configure
 
     assert configure.exposure_note(platform) == getattr(configure, note)
+
+
+@pytest.mark.parametrize(
+    "platform, settable",
+    [("win32", True), ("linux", True), ("darwin", False), ("freebsd14", True)],
+)
+def test_only_macos_cant_set_exposure(platform, settable):
+    # the real one, imported before the autouse fixture stands one in
+    assert exposure_settable(platform) is settable
+
+
+def test_macos_gets_its_own_note_not_a_box(monkeypatch):
+    """Not the units for other OSes, for a box that would change nothing."""
+    from marimapper.ui.configure import MAC_EXPOSURE_NOTE
+
+    monkeypatch.setattr("marimapper.ui.configure.exposure_settable", lambda: False)
+    app, client, state = FakeApp(), FakeClient(), MMState()
+
+    Configure(app).open(client, state)
+
+    assert "Exposure" not in client.gui.handles
+    assert client.gui.notes[0] == MAC_EXPOSURE_NOTE
+    assert "macOS" in MAC_EXPOSURE_NOTE
+    assert "Threshold" in client.gui.handles, "threshold still works"
+    assert "Focus and gain" in client.gui.folders, "only exposure is missing"
 
 
 def test_both_is_both():
@@ -318,6 +354,21 @@ def test_focus_and_gain_are_folded_away_starting_from_the_project(opened):
     assert client.gui.handles["Autofocus"].value is False
     assert client.gui.handles["Focus"].value == state.camera.focus == 0
     assert client.gui.handles["Gain"].value == state.camera.gain == 0
+    assert client.gui.handles["Focus"].disabled is False
+
+
+def test_focus_greys_out_while_the_camera_focuses_itself(opened):
+    """Drawn from the state by render, as every widget is, not from the verb."""
+    from dataclasses import replace
+
+    dialogue, client, _app, state = opened
+
+    state.camera = replace(state.camera, autofocus=True)
+    dialogue.render(state)
+    assert client.gui.handles["Focus"].disabled is True
+
+    state.camera = replace(state.camera, autofocus=False)
+    dialogue.render(state)
     assert client.gui.handles["Focus"].disabled is False
 
 

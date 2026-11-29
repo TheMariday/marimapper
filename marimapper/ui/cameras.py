@@ -115,7 +115,7 @@ class Cameras:
         device = self._state.camera.opens()
         self.stop_waiting()
         self._state.camera_connected = False
-        self._app.notify_all(
+        self._app.say(
             f"Camera {device} didn't send a picture within "
             f"{OPEN_TIMEOUT_SECONDS:g} seconds. Check that it is plugged in and "
             "that nothing else is using it.",
@@ -147,7 +147,7 @@ class Cameras:
         self.stop_waiting()
         self._state.camera = self._state.camera.chose(NO_CAMERA)
         self._state.camera_connected = False
-        self._app.notify_all(
+        self._app.say(
             f"The camera stopped answering ({event.message}). Choose it "
             "again once it is back.",
             error=True,

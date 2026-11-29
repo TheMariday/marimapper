@@ -7,7 +7,7 @@ and during a scan as it goes.
 import time
 
 from marimapper.led import LedMap, LEDInfo
-from marimapper.processes.sfm_process import ReconstructRequest
+from marimapper.workers.sfm_process import ReconstructRequest
 from marimapper.ui import scans, transform
 from marimapper.events import Reconstructed, ReconstructFailed
 
@@ -124,7 +124,7 @@ class Mapping:
 
         names = " and ".join(scans.name_for(state, view_id) for view_id in unplaced)
         cameras = "camera" if len(unplaced) == 1 else "cameras"
-        self._app.tell_all(
+        self._app.tell(
             f"The {cameras} for {names} couldn't be placed, so LEDs only seen "
             "from there aren't in the map. A scan from part way between there "
             "and the others usually helps."
@@ -167,7 +167,7 @@ class Mapping:
     def failed(self, event: ReconstructFailed) -> None:
         """The last map stands; the next change tries again."""
         self._reconstructed_at = time.time()
-        self._app.notify_all(f"Reconstruction failed: {event.message}", error=True)
+        self._app.say(f"Reconstruction failed: {event.message}", error=True)
 
     def show_map(self, leds_3d: LedMap) -> None:
         self._reconstructed_at = time.time()

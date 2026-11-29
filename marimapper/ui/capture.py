@@ -1,7 +1,11 @@
 """The scan in flight, from Start Scan until it is kept or let go.
 
 RUNNING     the sweep is under way; detections arrive one at a time
-UNDECIDED   it finished stopped or moved, and waits on Save or Discard
+STOPPING    Stop was pressed; it ends after the LED in hand
+UNDECIDED   it ended stopped, moved or cut short, and waits on Save or Discard
+
+Only Scanning changes the stage (Scanning._stage_is), which keeps the
+session's copy, MMState.scan_stage, in step with it.
 """
 
 import time
@@ -10,12 +14,14 @@ from enum import Enum
 from typing import Optional
 
 from marimapper.ui import ranges, scans
+from marimapper.ui import state
 from marimapper.ui.state import Detection, Scan
 
 
 class Stage(Enum):
-    RUNNING = "running"
-    UNDECIDED = "undecided"
+    RUNNING = state.RUNNING
+    STOPPING = state.STOPPING
+    UNDECIDED = state.UNDECIDED
 
 
 @dataclass
@@ -60,7 +66,7 @@ class Capture:
 
     def lit(self) -> Optional[int]:
         """The LED lit now: the next to be reached, as the sweep goes in order."""
-        if self.stage is not Stage.RUNNING or len(self.reached) >= len(self.led_ids):
+        if self.undecided or len(self.reached) >= len(self.led_ids):
             return None
         return self.led_ids[len(self.reached)]
 
@@ -84,11 +90,16 @@ class Capture:
         self.live_sent = self.found()
 
     @property
+    def stopping(self) -> bool:
+        return self.stage is Stage.STOPPING
+
+    @property
     def undecided(self) -> bool:
         return self.stage is Stage.UNDECIDED
 
-    def wait_for_answer(self, stopped: bool, question: str) -> None:
-        self.stage = Stage.UNDECIDED
+    def holding(self, stopped: bool, question: str) -> None:
+        """What to ask, and whether it was stopped part way. Not the stage:
+        Scanning moves it to UNDECIDED alongside."""
         self.stopped = stopped
         self.question = question
 

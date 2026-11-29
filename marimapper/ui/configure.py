@@ -10,7 +10,7 @@ from typing import Optional
 import viser
 
 from marimapper.ui.commands import from_a_person
-from marimapper.ui.custom_ui_elements import PerBrowser
+from marimapper.ui.custom_ui_elements import PerBrowser, set_prop
 from marimapper.events import PipelineError
 from marimapper.ui.state import MMState
 
@@ -32,13 +32,29 @@ LINUX_EXPOSURE_NOTE = (
 EXPOSURE_NOTE = f"- {WINDOWS_EXPOSURE_NOTE}\n- {LINUX_EXPOSURE_NOTE}"
 
 
-def exposure_note(platform: str = sys.platform) -> str:
+MAC_EXPOSURE_NOTE = (
+    "Exposure can't be set from here on macOS. "
+    "Darken the picture in the camera's own settings or app, "
+    "or dim the room, until only the LED shows, then set the threshold below."
+)
+
+
+def exposure_settable(platform: Optional[str] = None) -> bool:
+    """Whether this OS lets OpenCV set a camera's exposure: macOS doesn't
+    (https://github.com/TheMariday/marimapper/issues/51)."""
+    return (platform or sys.platform) != "darwin"
+
+
+def exposure_note(platform: Optional[str] = None) -> str:
     """The units for the machine marimapper runs on, which is the camera's:
     not the browser's, which may be another machine."""
+    platform = platform or sys.platform
     if platform == "win32":
         return WINDOWS_EXPOSURE_NOTE
     if platform.startswith("linux"):
         return LINUX_EXPOSURE_NOTE
+    if platform == "darwin":
+        return MAC_EXPOSURE_NOTE
     return EXPOSURE_NOTE
 
 
@@ -152,8 +168,6 @@ class Configure:
 
     def set_autofocus(self, on: bool) -> None:
         self._app.cameras.set_focus(on, self._app.state.camera.focus)
-        if self._focus is not None:
-            self._focus.disabled = on
         self.show_dark()
 
     def set_focus(self, focus: int) -> None:
@@ -207,6 +221,10 @@ class Configure:
             self._app.commands.later(self.set_led, int(event.target.value))
 
     def add_exposure(self, client, state: MMState) -> None:
+        if not exposure_settable():
+            client.gui.add_markdown(MAC_EXPOSURE_NOTE)
+            return
+
         if not state.camera_controls_exposure:
             client.gui.add_markdown(NO_EXPOSURE_NOTE)
             return
@@ -300,6 +318,12 @@ class Configure:
 
     def is_open(self) -> bool:
         return self._shown.any()
+
+    def render(self, state: MMState) -> None:
+        """Write the state out to the dialogue's widgets, as the sidebar's
+        render does: Focus greys out while the camera focuses itself."""
+        if self._focus is not None:
+            set_prop(self._focus, "disabled", state.camera.autofocus)
 
     def show_frame(self, image) -> None:
         if self._preview is not None:

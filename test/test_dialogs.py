@@ -163,7 +163,6 @@ def type_a_name(client, name) -> None:
     """Fill the naming dialogue in and press its button."""
     text, button = naming_dialogue(client)
     text.value = name
-    text.updated(Event(client))
     button.clicked(Event(client))
 
 
@@ -237,13 +236,9 @@ def test_a_name_that_slugifies_to_nothing_is_refused(splash):
 
     text, button = naming_dialogue(client)
     text.value = "!!!"
-    text.updated(Event(client))
 
-    # the button goes out as soon as the name does, so this is what viser
-    # shows anyone typing it
-    assert button.disabled is True
-
-    # pressing it anyway is still refused
+    # said on the click: greying it out as it was typed wrote a widget on
+    # viser's thread
     button.clicked(Event(client))
     assert asked(commands) == []
     assert client.notifications == ["A project needs a name."]
@@ -254,9 +249,8 @@ def test_the_rename_dialogue_starts_on_the_current_name(splash):
 
     widget(client.gui, "Rename ceiling").clicked(Event(client))
 
-    text, button = naming_dialogue(client)
+    text, _button = naming_dialogue(client)
     assert text.value == "ceiling"
-    assert button.disabled is False, "a name is already there to accept"
 
 
 # ----------------------------------------------- the rest of the splash still works

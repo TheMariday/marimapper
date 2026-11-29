@@ -319,7 +319,7 @@ def test_scanning_starts_without_asking(wired):
 
 def test_stopping_asks_first_then_stops(wired):
     controls, state, commands = wired
-    state.scanning = True
+    state.scan_stage = "running"
     event = Event()
 
     controls.toggle_scan(event)
@@ -396,7 +396,7 @@ def test_a_running_scan_keeps_its_own_strip(wired, sidebar):
     controls, state, _commands = wired
     progress = sidebar.scan_control.scan_progress
     state.scan_range = "0-600"
-    state.scanning = True
+    state.scan_stage = "running"
     capture = Capture(view_id=0, name="now", led_ids=[0, 1, 2])  # all it had
     capture.detected(1, (0.5, 0.5))
 
@@ -627,11 +627,11 @@ def test_movement_checking_is_fixed_while_a_scan_runs(wired, sidebar):
     """The scan read it as it started; a change now would do nothing."""
     controls, state, _commands = wired
 
-    state.scanning = True
+    state.scan_stage = "running"
     sidebar.render(state, configuring=False)
     assert sidebar.scan_control.check_movement_dropdown.disabled is True
 
-    state.scanning = False
+    state.scan_stage = "not scanning"
     sidebar.render(state, configuring=False)
     assert sidebar.scan_control.check_movement_dropdown.disabled is False
 

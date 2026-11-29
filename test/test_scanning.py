@@ -38,10 +38,10 @@ class App:
             request_reconstruction=self._rebuilt, check_placed=self.checked.append
         )
 
-    def notify_all(self, message, error=False):
+    def say(self, message, error=False):
         self.said.append(message)
 
-    def tell_all(self, message):
+    def tell(self, message):
         self.told.append(message)
 
     def _saved(self):
@@ -133,7 +133,7 @@ def test_a_scan_that_fails_waits_for_ok(scanning):
     from marimapper.events import ScanFailed
 
     scanning.capture = Capture(view_id=0, name="x", led_ids=[0])
-    scanning._state.scanning = True
+    scanning._state.scan_stage = "running"
 
     scanning.failed(ScanFailed("An LED was visible before the scan started."))
 
@@ -143,7 +143,7 @@ def test_a_scan_that_fails_waits_for_ok(scanning):
 
 def test_the_hardware_going_leaves_an_undecided_scan_alone(scanning):
     scanning.capture = Capture(view_id=0, name="x", led_ids=[0])
-    scanning.capture.wait_for_answer(stopped=True, question="?")
+    scanning._hold(stopped=True, question="?")
 
     scanning.abandon_running()
 
@@ -228,3 +228,33 @@ def test_either_answer_clears_it(scanning, save):
     scanning.decide(0, save)
 
     assert scanning._state.scan_undecided is False
+
+
+def test_the_session_s_stage_follows_the_capture_at_once(scanning):
+    """One source, one copy, written as the stage moves: not a tick later,
+    when a Load queued behind Start Scan would already have run."""
+    state = scanning._state
+    scanning._app.pipeline.abort_scan = lambda: None
+    state.scan_range = "0-3"
+
+    scanning.begin()
+    assert (state.scanning, state.scan_stopping, state.mid_scan()) == (
+        True,
+        False,
+        True,
+    )
+
+    scanning.detected(0, (0.5, 0.5))
+    scanning.stop()
+    assert (state.scanning, state.scan_stopping) == (True, True)
+    assert scanning.capture.stopping
+
+    scanning.finished(ScanFinished(scanning.capture.view_id, kept=True, stopped=True))
+    assert (state.scanning, state.scan_undecided) == (False, True)
+
+    scanning.decide(scanning.capture.view_id, save=False)
+    assert (state.scanning, state.scan_undecided, state.mid_scan()) == (
+        False,
+        False,
+        False,
+    )

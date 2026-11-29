@@ -72,12 +72,12 @@ def test_the_kept_scan_does_not_share_the_capture_s_list():
     assert len(scan.detections) == 1
 
 
-def test_waiting_for_an_answer_remembers_how_it_ended():
+def test_holding_remembers_how_it_ended_but_leaves_the_stage_to_scanning():
     capture = a_capture()
 
-    capture.wait_for_answer(stopped=True, question="Save it?")
+    capture.holding(stopped=True, question="Save it?")
 
-    assert capture.undecided
+    assert not capture.undecided, "the stage is Scanning's to move"
     assert capture.stopped is True
     assert capture.question == "Save it?"
 

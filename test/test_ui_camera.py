@@ -17,7 +17,6 @@ from marimapper.ui.state import (
     WEBCAM,
     CameraConfig,
     MMState,
-    _camera_from_json,
 )
 
 
@@ -79,7 +78,7 @@ def build(missing=(), device=0, connected=False, **settings):
         state=state,
         pipeline=pipeline,
         jobs=Jobs(),
-        notify_all=recorder.notify,
+        say=recorder.notify,
         redraw=recorder.redraw,
         save_soon=recorder.save,
     )
@@ -97,7 +96,7 @@ def settle(context, timeout=5.0):
                 try:
                     then(result, error)
                 except PipelineError as failure:
-                    context.notify_all(str(failure), error=True)
+                    context.say(str(failure), error=True)
             return
         time.sleep(0.01)
     raise AssertionError("the job never finished")
@@ -288,7 +287,7 @@ def test_a_connected_backend_does_not_stop_the_camera_opening():
 def test_refresh_stands_aside_mid_scan():
     """The camera is part way through a sweep; reopening it would break it."""
     cameras, state, pipeline, _recorder, _context = build(device=0, connected=True)
-    state.scanning = True
+    state.scan_stage = "running"
 
     cameras.refresh()
 
@@ -329,12 +328,6 @@ def test_a_webcam_starts_at_640x480_in_whatever_format_it_picks():
     camera = CameraConfig(source=WEBCAM, device=0)
 
     assert camera.capture() == ((640, 480), None)
-
-
-def test_a_project_saved_before_sizes_existed_asks_for_640x480():
-    camera = _camera_from_json({"source": WEBCAM, "device": 0})
-
-    assert (camera.width, camera.height, camera.fourcc) == (640, 480, "Auto")
 
 
 def test_connecting_asks_the_webcam_for_its_size_and_format():

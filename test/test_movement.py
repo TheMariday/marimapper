@@ -54,7 +54,7 @@ def test_a_tolerance_none_of_the_levels_is_offered_last():
 
 def test_a_new_project_s_tolerance_is_the_camera_loop_s_fallback():
     """Two copies of one number: the UI's must not import the camera thread's."""
-    from marimapper.processes.camera_loop import MOVEMENT_TOLERANCE
+    from marimapper.workers.camera_loop import MOVEMENT_TOLERANCE
     from marimapper.ui.state import MMState
 
     assert movement.NORMAL == MOVEMENT_TOLERANCE

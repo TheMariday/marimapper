@@ -7,8 +7,6 @@ from marimapper.ui.commands import from_a_person
 from marimapper.ui import exports
 from marimapper.ui import backends
 from marimapper.ui.custom_ui_elements import set_value
-from marimapper.ui import flat_views
-from marimapper.ui.flat_views import ViewPicker
 from marimapper.ui.reconstruction_panel import ReconstructionPanel
 from marimapper.ui.scan_control import ScanControl
 from marimapper.ui.state import MMState
@@ -115,26 +113,6 @@ class MarimapperSidebar:
                     icon=viser.Icon.DOWNLOAD,
                     hint="Downloads the reconstruction as index,x,y,z with normals.",
                 )
-                self.export_3d_ply_button = gui.add_button(
-                    exports.MAP_3D_KIND_PLY,
-                    icon=viser.Icon.DOWNLOAD,
-                    hint="Downloads the reconstruction as a PLY point cloud, "
-                    "one vertex per LED index.",
-                )
-                self.export_view_picker = ViewPicker(
-                    gui,
-                    state,
-                    "View",
-                    hint="Which flat view the 2D map is: the map seen along "
-                    "X, Y (down onto the floor) or Z. The scene shows it as "
-                    "a shadow. None shows nothing and exports nothing.",
-                )
-                self.export_2d_map_button = gui.add_button(
-                    exports.MAP_2D_KIND,
-                    icon=viser.Icon.DOWNLOAD,
-                    hint="Downloads the reconstruction flattened to the view "
-                    "above, as index,u,v from 0 to 1.",
-                )
                 # one per driver offering its own map file
                 self.export_driver_buttons = {
                     spec.download_label(): gui.add_button(
@@ -185,7 +163,6 @@ class MarimapperSidebar:
         self.reconstruction.render(
             state, LedMap.empty() if leds_3d is None else leds_3d, capture
         )
-        self.export_view_picker.render(state)
 
         set_value(self.backend_dropdown, backends.chosen(state.backend))
 
@@ -199,11 +176,6 @@ class MarimapperSidebar:
 
         self.export_2d_button.disabled = not state.active_scans()
         self.export_3d_button.disabled = state.reconstructed_count == 0
-        self.export_3d_ply_button.disabled = state.reconstructed_count == 0
-        self.export_2d_map_button.disabled = bool(state.why_not_export_2d())
-        self.export_2d_map_button.label = exports.map_2d_label(
-            flat_views.short_label(state.chosen_view())
-        )
         for button in self.export_driver_buttons.values():
             button.disabled = state.reconstructed_count == 0
 

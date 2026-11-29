@@ -24,8 +24,6 @@ class Controls:
         sidebar.file_project_new_button.on_click(self.new_project)
         sidebar.export_2d_button.on_click(self.export(exports.SCANS_2D))
         sidebar.export_3d_button.on_click(self.export(exports.MAP_3D_KIND))
-        sidebar.export_3d_ply_button.on_click(self.export(exports.MAP_3D_KIND_PLY))
-        sidebar.export_2d_map_button.on_click(self.export(exports.MAP_2D_KIND))
         for label, button in sidebar.export_driver_buttons.items():
             button.on_click(self.export(label))
         sidebar.upload_map_button.on_click(self.upload_map)

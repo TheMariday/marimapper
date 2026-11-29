@@ -1,6 +1,5 @@
 import math
 import os
-import numpy as np
 
 from marimapper.led import MAX_LED_ID, LED2D, LedMap
 import typing
@@ -58,24 +57,6 @@ def leds_2d_csv(leds: list) -> str:
         lines.append(f"{led.led_id},{led.u:f},{led.v:f}")
 
     return "\n".join(lines)
-
-
-def leds_3d_ply(led_map: LedMap) -> str:
-    """A point cloud with a vertex per LED index, from 0 to the highest
-    placed: an LED never placed is at the origin, so vertex n is LED n."""
-    vertices = np.zeros((int(led_map.ids.max()) + 1, 3))
-    vertices[led_map.ids] = led_map.positions
-
-    lines = f"""ply
-format ascii 1.0
-comment Generated from indexed CSV
-element vertex {len(vertices)}
-property float x
-property float y
-property float z
-end_header
-"""
-    return lines + "".join(f"{x} {y} {z}\n" for x, y, z in vertices)
 
 
 def leds_3d_csv(led_map: LedMap) -> str:

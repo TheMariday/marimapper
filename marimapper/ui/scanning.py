@@ -4,8 +4,9 @@ from typing import Optional
 
 from marimapper.ui.commands import needs_the_camera
 from marimapper.ui import dialogs, movement, ranges, scans
-from marimapper.ui.capture import Capture
+from marimapper.ui.capture import Capture, Stage
 from marimapper.ui.custom_ui_elements import PerBrowser
+from marimapper.ui.state import NOT_SCANNING
 from marimapper.utils import Same, same_each
 from marimapper.events import PipelineError, ScanFailed, ScanFinished
 
@@ -26,12 +27,21 @@ class Scanning:
     @capture.setter
     def capture(self, capture: Optional[Capture]) -> None:
         self._capture = capture
-        self._undecided_changed()
+        self._stage_is(None if capture is None else capture.stage)
 
-    def _undecided_changed(self) -> None:
-        """The session's copy of whether the capture waits on an answer: set only here."""
-        capture = self._capture
-        self._state.scan_undecided = capture is not None and capture.undecided
+    def _stage_is(self, stage: Optional[Stage]) -> None:
+        """Move the capture to this stage, and the session's copy with it: the
+        one place either changes, so the two can't disagree."""
+        if self._capture is not None and stage is not None:
+            self._capture.stage = stage
+        self._state.scan_stage = NOT_SCANNING if stage is None else stage.value
+
+    def _hold(self, stopped: bool, question: str) -> None:
+        """The capture waits on Save or Discard, and every browser is asked."""
+        self._capture.holding(stopped, question)
+        self._stage_is(Stage.UNDECIDED)
+        for client in self._app.server.get_clients().values():
+            self.ask(client)
 
     def capturing(self) -> Optional[int]:
         return self.capture.view_id if self.capture is not None else None
@@ -86,7 +96,6 @@ class Scanning:
             taken_at=state.camera.taken_at(),
         )
 
-        state.scanning = True
         app.pipeline.start_scan(
             led_ids,
             self.capture.view_id,
@@ -102,17 +111,15 @@ class Scanning:
 
     def stop(self) -> None:
         """Stop the scan once the LED in hand is done; before the first, at once."""
-        if not self._state.scanning:
+        if self.capture is None or self.capture.stage is not Stage.RUNNING:
             return
-        self._state.scan_stopping = True
+        self._stage_is(Stage.STOPPING)
         self._app.pipeline.abort_scan()
 
     def finished(self, event: ScanFinished) -> None:
         if self.is_capture(event.view_id) and self.capture.undecided:
             return  # already ended and asked about: the question stands
-        stopped = self._state.scan_stopping
-        self._state.scanning = False
-        self._state.scan_stopping = False
+        stopped = self.capture is not None and self.capture.stopping
         if event.needs_asking():
             self.ask_about(event)
         elif event.kept:
@@ -123,9 +130,9 @@ class Scanning:
             lit_none = self.capture is not None and not self.capture.reached
             self.abandon()
             if stopped and lit_none:
-                self._app.notify_all(f"{name} was stopped before any LED lit.")
+                self._app.say(f"{name} was stopped before any LED lit.")
             else:
-                self._app.tell_all(
+                self._app.tell(
                     f"{name} found nothing, so was discarded. Check that the "
                     "LEDs are in view and that Configure picks them out."
                 )
@@ -148,11 +155,9 @@ class Scanning:
         self._app.mapping.request_reconstruction()
 
         if stopped:
-            self._app.notify_all(f"Saved {name}, with {found} LEDs.")
+            self._app.say(f"Saved {name}, with {found} LEDs.")
         else:
-            self._app.notify_all(
-                f"Scan complete: {name} found {found} of {asked} LEDs."
-            )
+            self._app.say(f"Scan complete: {name} found {found} of {asked} LEDs.")
 
     def abandon(self) -> None:
         self.let_go()
@@ -164,7 +169,7 @@ class Scanning:
 
     def failed(self, event: ScanFailed) -> None:
         if not self.halt(event.message):
-            self._app.tell_all(event.message)
+            self._app.tell(event.message)
 
     def halt(self, reason: str = "") -> bool:
         """Stop here, whatever stopped it: the one place a scan is stopped from outside.
@@ -173,8 +178,6 @@ class Scanning:
         one LED that wouldn't go out at the end of an hour's sweep used to
         throw the whole hour away. True if it was asked about.
         """
-        self._state.scanning = False
-        self._state.scan_stopping = False
         capture = self.capture
         if capture is not None and not capture.undecided and capture.found() > 0:
             self.ask_after_failure(reason)
@@ -190,10 +193,7 @@ class Scanning:
             f"{name} ended early{why}, having found {found} LEDs. Save what it found?"
         )
         # stopped: only what it reached is recorded as swept
-        self.capture.wait_for_answer(True, question)
-        self._undecided_changed()
-        for client in self._app.server.get_clients().values():
-            self.ask(client)
+        self._hold(True, question)
 
     def abandon_running(self) -> None:
         """Give up on a scan still running. One waiting on an answer is left alone."""
@@ -212,7 +212,7 @@ class Scanning:
         """Take a scan out of the project. Not reversible: the file is the only copy."""
         scan = scans.by_view_id(self._state, view_id)
         if scan is not None:
-            self._app.notify_all(f"Removed {scans.name_of(scan)}")
+            self._app.say(f"Removed {scans.name_of(scan)}")
 
         self._state.scans = scans.without(self._state.scans, view_id)
         self._app.mapping.request_reconstruction()
@@ -240,10 +240,7 @@ class Scanning:
                 f"{name} was stopped part way, having found {found} LEDs. Save it?"
             )
 
-        self.capture.wait_for_answer(event.stopped, question)
-        self._undecided_changed()
-        for client in self._app.server.get_clients().values():
-            self.ask(client)
+        self._hold(event.stopped, question)
 
     def ask(self, client) -> None:
         """Put the question to one browser, once."""
@@ -272,7 +269,7 @@ class Scanning:
         else:
             name = self.name(view_id)
             self.abandon()
-            self._app.notify_all(f"Discarded {name}")
+            self._app.say(f"Discarded {name}")
             # the live map was built with it
             self._app.mapping.request_reconstruction()
 

@@ -150,7 +150,7 @@ class Projects:
         self.started(name)
         self._state.scans = found
         self._app.mapping.request_reconstruction()
-        self._app.notify_all(f"Imported {len(found)} scans from {directory}")
+        self._app.say(f"Imported {len(found)} scans from {directory}")
 
     def rename(self, old: str, new: str) -> None:
         """Rename a project; the open one is saved first."""
@@ -162,11 +162,11 @@ class Projects:
         if old == self._state.name:
             self._state.name = new
 
-        self._app.notify_all(f"Renamed {old} to {new}")
+        self._app.say(f"Renamed {old} to {new}")
 
     def delete(self, name: str) -> None:
         project.delete(name)
-        self._app.notify_all(f"Deleted project {name}")
+        self._app.say(f"Deleted project {name}")
 
     def save_before_leaving(self) -> None:
         """Save, or refuse to go: what isn't on disk would be lost."""
@@ -193,7 +193,7 @@ class Projects:
         except OSError as failure:
             logging.exception("could not save the project")
             if not self._save_failing:
-                self._app.notify_all(
+                self._app.say(
                     f"Could not save {self._state.name}: {failure}. "
                     "Trying again; nothing is lost while marimapper stays open.",
                     error=True,
@@ -203,7 +203,7 @@ class Projects:
             return False
 
         if self._save_failing:
-            self._app.notify_all(f"Saved {self._state.name} again.")
+            self._app.say(f"Saved {self._state.name} again.")
         self._save_failing = False
         logging.info("Marimapper UI saved project")
         return True

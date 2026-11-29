@@ -10,7 +10,7 @@ from concurrent.futures import Future
 
 import pytest
 
-from marimapper.processes.queues import FrameQueue
+from marimapper.workers.camera_loop import FrameQueue
 from marimapper.ui.commands import CommandQueue, describe
 from marimapper.ui.pipeline import Pipeline
 from marimapper.events import (
@@ -731,7 +731,7 @@ def test_a_map_goes_to_the_backend_loop():
 
 
 def test_a_controller_that_refuses_the_map_says_why():
-    from marimapper.processes.backend_loop import BackendGone
+    from marimapper.workers.backend_loop import BackendGone
 
     class Refuses(Uploads):
         def upload_map(self, positions):

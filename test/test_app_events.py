@@ -109,6 +109,26 @@ def questions(app, monkeypatch):
     return asked
 
 
+class Tab:
+    """A browser tab, known by its id as viser's are."""
+
+    def __init__(self, client_id):
+        from test_configure import FakeGui
+
+        self.client_id = client_id
+        self.gui = FakeGui()
+        self.notices = []
+
+    def add_notification(self, message, **_kwargs):
+        self.notices.append(message)
+
+    def __eq__(self, other):
+        return getattr(other, "client_id", other) == self.client_id
+
+    def __hash__(self):
+        return hash(self.client_id)
+
+
 def a_scan_that_ended(app, **how):
     capturing(app, leds="0-100")
     app.handle(Detected(0, found=True, view_id=0, point=(0.1, 0.2)))
@@ -120,7 +140,7 @@ def a_scan_that_ended(app, **how):
 @pytest.mark.parametrize("how", [{"stopped": True}, {"moved": True}])
 def test_a_stopped_or_moved_scan_waits_to_be_asked_about(app, questions, how):
     a_scan_that_ended(app, **how)
-    app.browser_arrived("a browser")
+    app.browser_arrived(Tab("a browser"))
 
     assert app.state.scans == [], "kept before anybody said to"
     assert [(client, view_id) for client, view_id, *_ in questions] == [
@@ -135,7 +155,7 @@ def test_a_moved_scan_says_how_far_against_how_far_was_allowed(app, questions):
     """So someone told a still camera moved knows how far to loosen it."""
     app.state.movement_tolerance = 0.02
     a_scan_that_ended(app, moved=True, moved_by=0.0234)
-    app.browser_arrived("a browser")
+    app.browser_arrived(Tab("a browser"))
 
     question = questions[0][2]
     assert "moved 2.3% during" in question
@@ -145,7 +165,7 @@ def test_a_moved_scan_says_how_far_against_how_far_was_allowed(app, questions):
 def test_a_scan_only_just_over_the_tolerance_says_by_how_much(app, questions):
     """Not "moved 1%, more than the 1% allowed"."""
     a_scan_that_ended(app, moved=True, moved_by=0.0104)
-    app.browser_arrived("a browser")
+    app.browser_arrived(Tab("a browser"))
 
     assert "moved 1.04% during" in questions[0][2]
 
@@ -195,8 +215,8 @@ def test_the_first_answer_is_the_one_that_counts(app, questions):
 def test_a_browser_is_asked_once(app, questions):
     """Arriving as the question goes up counts it twice over, otherwise."""
     a_scan_that_ended(app, stopped=True)
-    app.browser_arrived("a browser")
-    app.browser_arrived("a browser")
+    app.browser_arrived(Tab("a browser"))
+    app.browser_arrived(Tab("a browser"))
 
     assert len(questions) == 1
 
@@ -239,7 +259,7 @@ def test_the_hardware_going_mid_scan_asks_about_what_it_found(app, questions, fa
     app.handle(Detected(1, found=False))
 
     app.handle(hardware_going(failure))
-    app.browser_arrived("a browser")  # one arriving now is asked too
+    app.browser_arrived(Tab("a browser"))  # one arriving now is asked too
 
     assert app.state.scanning is False
     assert app.state.scan_undecided is True
@@ -295,7 +315,7 @@ def test_a_late_ending_does_not_answer_the_question(app, questions):
 def test_the_project_cannot_change_mid_scan(app, questions, mid_scan, change):
     """Swapping it out would take the scan with it."""
     if mid_scan == "scanning":
-        app.state.scanning = True
+        app.state.scan_stage = "running"
     else:
         a_scan_that_ended(app, stopped=True)
 
@@ -306,7 +326,7 @@ def test_the_project_cannot_change_mid_scan(app, questions, mid_scan, change):
 @pytest.mark.parametrize("mid_scan", ["scanning", "undecided"])
 def test_the_project_buttons_are_off_mid_scan(app, questions, mid_scan):
     if mid_scan == "scanning":
-        app.state.scanning = True
+        app.state.scan_stage = "running"
     else:
         a_scan_that_ended(app, stopped=True)
 
@@ -328,7 +348,7 @@ def test_the_project_buttons_come_back_once_it_is_decided(app, questions):
 
 
 def test_a_browser_arriving_with_nothing_to_decide_is_not_asked(app, questions):
-    app.browser_arrived("a browser")
+    app.browser_arrived(Tab("a browser"))
 
     assert questions == []
 
@@ -399,7 +419,9 @@ class Browser:
 def test_an_export_goes_back_to_the_browser_that_asked(app):
     """Nothing is written on the server: a copy belongs to whoever wanted it."""
     app.state.name = "proj"
-    app.state.scans = [Scan(view_id=0, detections=[Detection(3, 0.25, 0.5)])]
+    app.state.scans = [
+        Scan(view_id=0, scan_range="3", detections=[Detection(3, 0.25, 0.5)])
+    ]
     browser = Browser()
 
     app.apply(partial(app.export, exports.SCANS_2D, browser))
@@ -408,7 +430,7 @@ def test_an_export_goes_back_to_the_browser_that_asked(app):
     assert filename == "proj_led_maps_2d.zip", "it did not say which project"
     assert immediately is True, "it left the file behind a link"
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
-        assert archive.read("led_map_2d_0_3-3.csv").decode().splitlines() == [
+        assert archive.read("led_map_2d_0_3.csv").decode().splitlines() == [
             "index,u,v",
             "3,0.250000,0.500000",
         ]
@@ -948,7 +970,7 @@ def test_a_scan_in_flight_closes_everything_down(app):
     app.configure.start(a_browser())
     app.configure.done()
 
-    app.state.scanning = True
+    app.state.scan_stage = "running"
 
     assert gates(app) == (False, False)
     assert app.sidebar.scan_control.scan_button.label == "Stop Scan"
@@ -967,12 +989,12 @@ def test_one_button_starts_and_stops_a_scan(app):
         return button.label, button.disabled
 
     assert drawn() == ("Start Scan", False)
-    app.state.scanning = True
+    app.state.scan_stage = "running"
     capturing(app, leds="0-2")
     assert drawn() == ("Starting...", True), "before the first LED is looked at"
     app.capture.detected(0, None)
     assert drawn() == ("Stop Scan", False)
-    app.state.scan_stopping = True
+    app.state.scan_stage = "stopping"
     assert drawn() == ("Stopping...", True)
 
 
@@ -1316,7 +1338,7 @@ def test_resetting_puts_the_map_back(app):
     app.mapping.map_moved(Transform(position=(1.0, 2.0, 3.0)))
 
     said = []
-    app.notify_all = lambda message, error=False: said.append(message)
+    app.say = lambda message, error=False: said.append(message)
 
     app.mapping.reset_transform()
 
@@ -1634,7 +1656,7 @@ def scanning_live(app, view_id=2) -> list:
     sent = solving_by_hand(
         app, lambda request, _model: sorted({led.view_id for led in request.leds_2d})
     )
-    app.state.scanning = True
+    app.state.scan_stage = "running"
     app.state.reconstruct_delay = 0  # each test that wants one sets it
     capturing(app, view_id=view_id)
     return sent
@@ -1713,7 +1735,7 @@ def test_one_view_is_not_handed_to_colmap(app):
     sent = []
     app.state.name = "proj"
     app.pipeline.reconstruct = lambda request, camera_model=None: sent.append(1)
-    app.state.scanning = True
+    app.state.scan_stage = "running"
     capturing(app)
     found(app, 0, view_id=0)
 
@@ -1787,7 +1809,7 @@ def a_map_placing(*view_ids) -> LedMap:
 def kept_and_rebuilding(app) -> list:
     """View 2 kept on top of 0 and 1; what waited for OK."""
     told = []
-    app.tell_all = told.append
+    app.tell = told.append
     scanning_live(app)
     found(app, 0)
     app.handle(ScanFinished(view_id=2, kept=True))
@@ -1823,7 +1845,7 @@ def test_a_camera_left_out_is_said_once_not_every_map(app):
 def test_a_map_landing_mid_scan_is_not_judged(app):
     """Early in a scan, a camera is often not placed yet."""
     told = []
-    app.tell_all = told.append
+    app.tell = told.append
     scanning_live(app)
     app.mapping.check_placed(1)  # kept before this scan started
     found(app, 0)
@@ -1942,11 +1964,11 @@ def test_the_scan_says_how_fast_it_is_going(app):
 
 
 def test_the_speed_only_shows_while_scanning(app):
-    app.state.scanning = True
+    app.state.scan_stage = "running"
     app.render()
     assert app.sidebar.scan_control.scan_speed.visible is True
 
-    app.state.scanning = False
+    app.state.scan_stage = "not scanning"
     app.render()
     assert app.sidebar.scan_control.scan_speed.visible is False
 
@@ -2008,7 +2030,7 @@ def test_both_boxes_say_minus_one_is_no_limit(app):
 
 def test_a_scan_in_flight_is_drawn_from_its_capture(app):
     capturing(app, leds="0-3")
-    app.state.scanning = True
+    app.state.scan_stage = "running"
     app.handle(Detected(0, found=True, view_id=0, point=(0.1, 0.2)))
     app.handle(Detected(1, found=False))
 
@@ -2046,7 +2068,7 @@ def test_a_failed_reconstruction_keeps_the_last_map_and_says_so(app):
     from marimapper.events import ReconstructFailed
 
     said = []
-    app.notify_all = lambda message, error=False: said.append((message, error))
+    app.say = lambda message, error=False: said.append((message, error))
     sent = scanning_live(app)
     found(app, 0)
     app.mapping.reconstruct_live()
@@ -2136,7 +2158,7 @@ def test_the_map_is_uploaded_as_shown(app):
 
 def test_an_upload_is_refused_mid_scan(app):
     ready_to_upload(app)
-    app.state.scanning = True
+    app.state.scan_stage = "running"
 
     with pytest.raises(PipelineError, match="scan"):
         app.led_backend.upload_map()
@@ -2170,7 +2192,7 @@ def test_a_second_press_while_uploading_sends_nothing_more(app):
 def test_the_controllers_answer_frees_the_button_and_says_so(app):
     controller = ready_to_upload(app)
     said = []
-    app.notify_all = lambda message, error=False: said.append(message)
+    app.say = lambda message, error=False: said.append(message)
     app.state.upload_to = "PixelBlaze"
 
     app.led_backend.upload_map()
@@ -2400,11 +2422,11 @@ def test_losing_the_camera_stops_the_scan_and_asks_for_one(app):
     from marimapper.events import CameraLost
 
     said = []
-    app.notify_all = lambda message, error=False: said.append((message, error))
+    app.say = lambda message, error=False: said.append((message, error))
     with_cameras(app, 0)
     app.state.camera = app.state.camera.chose(WEBCAM, 0)
     app.state.camera_connected = True
-    app.state.scanning = True
+    app.state.scan_stage = "running"
     capturing(app)
 
     app.handle(CameraLost("Failed to read image"))
@@ -2420,11 +2442,11 @@ def test_losing_the_camera_stops_the_scan_and_asks_for_one(app):
 def test_the_camera_list_is_kept_up_to_date_but_not_mid_scan(app):
     app.camera_watcher.cameras = ((0, "camera 0"), (5, "camera 5"))
 
-    app.state.scanning = True
+    app.state.scan_stage = "running"
     app.tick()
     assert app.camera_watcher.paused is True
 
-    app.state.scanning = False
+    app.state.scan_stage = "not scanning"
     app.tick()
     assert app.camera_watcher.paused is False
     assert app.state.available_cameras == ((0, "camera 0"), (5, "camera 5"))
@@ -2526,7 +2548,7 @@ def test_every_event_the_pipeline_sends_has_somewhere_to_go(app):
 
 def test_losing_the_backend_mid_scan_stops_the_scan_too(app):
     """The flag and the capture go together, whichever way it stops."""
-    app.state.scanning = True
+    app.state.scan_stage = "running"
     capturing(app)
 
     app.led_backend.disconnected(None)
@@ -2665,7 +2687,7 @@ def test_a_saved_setting_of_the_wrong_kind_falls_back_to_the_default():
 
 def test_connecting_without_a_camera_points_at_the_camera_panel(app):
     said = []
-    app.notify_all = lambda message, error=False: said.append(message)
+    app.say = lambda message, error=False: said.append(message)
 
     app.led_backend.connected(False, 50, None)
 
@@ -2716,7 +2738,7 @@ def test_verbose_is_off_unless_asked_for():
 
 def said_by(app) -> list:
     said = []
-    app.notify_all = lambda message, error=False: said.append((message, error))
+    app.say = lambda message, error=False: said.append((message, error))
     return said
 
 
@@ -2985,7 +3007,7 @@ def test_what_the_session_does_is_not_a_reason_to_save(app, monkeypatch):
     app.tick()
     app.projects._save_due_at = None
 
-    app.state.scanning = True
+    app.state.scan_stage = "running"
     app.tick()
 
     assert app.projects._save_due_at is None
@@ -3010,7 +3032,7 @@ def test_a_scan_stopped_before_any_led_lit_says_so(app):
     said = said_by(app)
     app.pipeline.abort_scan = lambda: None
     capturing(app, view_id=4)
-    app.state.scanning = True
+    app.state.scan_stage = "running"
 
     app.scanning.stop()
     assert app.state.scan_stopping is True

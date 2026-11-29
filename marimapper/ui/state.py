@@ -4,16 +4,19 @@ from dataclasses import dataclass, field, fields, asdict, replace
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL
 from marimapper.led import Detection
-from marimapper.projection import AXIS_VIEWS
 from marimapper.ui import movement
 
 from marimapper.ui import ranges
 from marimapper.ui.transform import Transform
 
 
-# Project.flat_view: "none", or the axis flattened ("x", "y", "z")
-NO_VIEW = "none"
-
+# a scan's stages: see Capture
+NOT_SCANNING, RUNNING, STOPPING, UNDECIDED = (
+    "not scanning",
+    "running",
+    "stopping",
+    "undecided",
+)
 
 # packed one line per scan, so the indented project file stays readable
 DETECTION_SEPARATOR = ";"
@@ -53,7 +56,7 @@ class Scan:
     # what it set out to find, as typed: tells a missed LED from one never tried
     scan_range: str = ""
     detections: list = field(default_factory=list)
-    # the webcam's size and format it was taken at; "" for a stream, or unknown
+    # the webcam's size and format it was taken at; "" for a stream
     taken_at: str = ""
 
 
@@ -136,9 +139,6 @@ class Project:
     scan_range: str = "0-9"  # "0-600", "0,45,100-200"
     camera: CameraConfig = field(default_factory=CameraConfig)
     map_transform: Transform = field(default_factory=Transform)
-    # which 2D view the scene shows as a shadow and the 2D map export writes:
-    # "none", or "x", "y", "z": the axis flattened
-    flat_view: str = "none"
     test_led: int = 0
     led_fill: int = 5  # as V3's; -1 is no limit
     camera_model: str = DEFAULT_CAMERA_MODEL
@@ -160,14 +160,14 @@ class Session:
 
     backend_connected: bool = False
     backend_leds: int = 0  # how many the connected backend reports
-    scanning: bool = False
+    # the scan in flight's stage (NOT_SCANNING, RUNNING, STOPPING or
+    # UNDECIDED): a copy of Capture.stage, written only by Scanning._stage_is
+    scan_stage: str = "not scanning"
     # the chosen driver's name if it takes a map upload, else empty
     upload_to: str = ""
     # these four are the loop's to write (MarimapperUI.settle), from the
     # pipeline and the jobs: copies, kept so a change asks for a redraw
     uploading_map: bool = False
-    scan_undecided: bool = False  # stopped or moved, waiting on Save or Discard
-    scan_stopping: bool = False  # Stop pressed; ends after the LED in hand
     connecting: bool = False
     camera_opening: bool = False  # from Connect until its first picture
     camera_closing: bool = False
@@ -186,9 +186,24 @@ class Session:
     # counts projects created, opened or imported: each one shows Capture
     projects_opened: int = 0
 
+    @property
+    def scanning(self) -> bool:
+        """The sweep is under way, stopping or not."""
+        return self.scan_stage in (RUNNING, STOPPING)
+
+    @property
+    def scan_stopping(self) -> bool:
+        """Stop pressed; it ends after the LED in hand."""
+        return self.scan_stage == STOPPING
+
+    @property
+    def scan_undecided(self) -> bool:
+        """It ended stopped, moved or cut short, and waits on Save or Discard."""
+        return self.scan_stage == UNDECIDED
+
     def mid_scan(self) -> bool:
         """A scan is running, or waiting on Save or Discard."""
-        return self.scanning or self.scan_undecided
+        return self.scan_stage != NOT_SCANNING
 
 
 _FLAGS = ("_dirty", "_project_changed")
@@ -261,18 +276,6 @@ class MMState(Project, Session):
             return "Wait for the map upload to finish"
         return ""
 
-    def chosen_view(self) -> str:
-        """The flat view chosen, or none for anything that is not an axis (a
-        project saved by an older version, say)."""
-        return self.flat_view if self.flat_view in AXIS_VIEWS else NO_VIEW
-
-    def why_not_export_2d(self) -> str:
-        if self.reconstructed_count == 0:
-            return "Nothing has been reconstructed yet."
-        if self.chosen_view() == NO_VIEW:
-            return "Choose a view to export first."
-        return ""
-
     def why_not_upload(self) -> str:
         if self.uploading_map:
             return "The map is already on its way"
@@ -292,41 +295,19 @@ class MMState(Project, Session):
         return data
 
     def load_json(self, data: dict) -> None:
-        """Load the saved fields from data, all or nothing. Absent keys keep defaults."""
-        changes = {}
-
-        for f in fields(Project):
-            if f.name not in data:
-                continue
-            value = data[f.name]
-            if f.name == "scans":
-                value = [_scan_from_json(scan) for scan in value]
-            if f.name == "camera":
-                value = _camera_from_json(value)
-            if f.name == "map_transform":
-                value = _transform_from_json(value)
-            changes[f.name] = value
+        """Load the saved fields from data, all or nothing. Absent keys keep
+        their defaults, as a new project's do. There is no migration: a field
+        this version doesn't know raises."""
+        changes = {f.name: data[f.name] for f in fields(Project) if f.name in data}
+        if "scans" in changes:
+            changes["scans"] = [_scan_from_json(scan) for scan in changes["scans"]]
+        if "camera" in changes:
+            changes["camera"] = CameraConfig(**changes["camera"])
+        if "map_transform" in changes:
+            changes["map_transform"] = Transform(**changes["map_transform"])
 
         for name, value in changes.items():
             setattr(self, name, value)
-
-
-def _camera_from_json(data) -> "CameraConfig":
-    """The camera as saved, tolerating null and unknown keys."""
-    if not data:
-        return CameraConfig()
-
-    known = {f.name for f in fields(CameraConfig)}
-    return CameraConfig(**{k: v for k, v in data.items() if k in known})
-
-
-def _transform_from_json(data) -> Transform:
-    """Where the map was left; nothing saved means never moved."""
-    if not data:
-        return Transform()
-
-    known = {f.name for f in fields(Transform)}
-    return Transform(**{k: v for k, v in data.items() if k in known})
 
 
 def _scan_to_json(scan: Scan) -> dict:
@@ -336,9 +317,6 @@ def _scan_to_json(scan: Scan) -> dict:
 
 
 def _scan_from_json(data: dict) -> Scan:
-    """A scan as saved, tolerating absent and unknown keys."""
-    data = {k: v for k, v in data.items() if k in {f.name for f in fields(Scan)}}
-    packed = data.get("detections", "")
-    scan = Scan(**{k: v for k, v in data.items() if k != "detections"})
-    scan.detections = unpack_detections(packed) if isinstance(packed, str) else []
+    scan = Scan(**data)
+    scan.detections = unpack_detections(data.get("detections", ""))
     return scan

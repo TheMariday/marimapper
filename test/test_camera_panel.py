@@ -198,11 +198,11 @@ def test_it_cannot_be_changed_mid_scan(gui):
     state = a_project(device=0)
     panel, _ = build(gui, state)
 
-    state.scanning = True
+    state.scan_stage = "running"
     panel.render(state)
     assert panel._device.disabled
 
-    state.scanning = False
+    state.scan_stage = "not scanning"
     panel.render(state)
     assert not panel._device.disabled
 
@@ -463,16 +463,6 @@ def test_what_is_plugged_in_and_whether_it_is_open_are_not_saved(tmp_path):
 
     assert loaded.camera_connected is False
     assert loaded.available_cameras == ()
-
-
-def test_a_project_saved_before_a_camera_was_added_still_loads(tmp_path):
-    """Those have a null where the camera goes."""
-    save("old", {"name": "old", "camera": None}, tmp_path)
-
-    loaded = MMState()
-    loaded.load_json(load("old", tmp_path))
-
-    assert loaded.camera == CameraConfig()
 
 
 def test_the_preview_is_sent_at_the_size_it_is_shown(gui):

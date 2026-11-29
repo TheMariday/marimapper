@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from marimapper.processes.backend_loop import (
+from marimapper.workers.backend_loop import (
     FLASH_SECONDS,
     BackendGone,
     BackendLoop,
@@ -159,6 +159,46 @@ def test_a_driver_that_raises_says_why(running):
 
     with pytest.raises(BackendGone, match="the controller hung up"):
         backend.call(refuses)
+
+
+class PastTheEnd(Strip):
+    """A driver asked for an LED its strip hasn't got."""
+
+    def set_led(self, led_id, on):
+        if led_id >= self.count:
+            raise IndexError(f"LED {led_id} is past the end")
+        super().set_led(led_id, on)
+
+
+class Broken(Strip):
+    """A driver with a bug in it: a typo'd attribute, say."""
+
+    def set_led(self, led_id, on):
+        raise AttributeError("'Broken' object has no attribute 'sokcet'")
+
+
+@pytest.mark.parametrize(
+    "driver, why", [(PastTheEnd(), "past the end"), (Broken(), "sokcet")]
+)
+def test_a_driver_failing_to_light_an_led_ends_the_scan(running, driver, why):
+    """These used to be swallowed: the LED never lit, and the scan recorded it
+    as missed, which looks just like a camera that can't see it."""
+    backend = running(driver)
+
+    with pytest.raises(BackendGone, match=why):
+        backend.light(9)
+
+
+class BrokenBlackout(Strip):
+    def blackout(self, last_lit):
+        raise AttributeError("'BrokenBlackout' object has no attribute 'sokcet'")
+
+
+def test_a_blackout_that_fails_says_so_rather_than_leaving_the_led_lit(running):
+    backend = running(BrokenBlackout())
+
+    with pytest.raises(BackendGone, match="sokcet"):
+        backend.go_dark()
 
 
 def test_a_driver_that_hangs_is_given_up_on_after_the_timeout(running):

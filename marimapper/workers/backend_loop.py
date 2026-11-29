@@ -26,29 +26,32 @@ class BackendGone(RuntimeError):
 logger = logging.getLogger(__name__)
 
 
-def backend_off(backend, last_lit=None) -> bool:
+def offers(backend, method: str) -> bool:
+    """Whether the driver has this optional method. Asked by name, never by
+    catching AttributeError: that would also swallow one raised inside it."""
+    return callable(getattr(backend, method, None))
+
+
+def backend_off(backend, last_lit=None) -> None:
     """Put the LEDs out: blackout(last_lit) if the driver has it, else set_led.
 
     last_lit is the only LED that can be lit, or None when that isn't known,
     such as a controller's own show still running when it was connected.
+    Whatever the driver raises is raised.
     """
-    try:
-        if callable(getattr(backend, "blackout", None)):
-            backend.blackout(last_lit)
-        else:
-            backend.set_led(0 if last_lit is None else last_lit, False)
-        return True
-    except (AttributeError, IndexError):
-        return False
+    if offers(backend, "blackout"):
+        backend.blackout(last_lit)
+    else:
+        backend.set_led(0 if last_lit is None else last_lit, False)
 
 
 def backend_close(backend) -> bool:
-    """Let a driver release a port or thread it holds, if it has close()."""
-    try:
-        backend.close()
-        return True
-    except AttributeError:
+    """Let a driver release a port or thread it holds, if it has close().
+    True if it had one. Whatever close() raises is raised."""
+    if not offers(backend, "close"):
         return False
+    backend.close()
+    return True
 
 
 class BackendLoop(Thread):
@@ -109,7 +112,7 @@ class BackendLoop(Thread):
         self.submit(lambda driver: self._blink(driver, led_id, on))
 
     def offers(self, method: str) -> bool:
-        return callable(getattr(self._backend, method, None))
+        return offers(self._backend, method)
 
     def upload_map(self, positions: dict) -> None:
         """Send a map and wait for the controller to take it. From a job, not the loop."""
@@ -204,18 +207,13 @@ class BackendLoop(Thread):
         if not self._touched:
             # the first LED lit since connecting: clear whatever was showing
             self._off(led_backend, None)
-        try:
-            led_backend.set_led(led_id, True)
-        except (AttributeError, IndexError):
-            logger.debug(f"backend cannot set led {led_id}")
-            return
+        led_backend.set_led(led_id, True)
         self._last = led_id
 
     def _off(self, led_backend, last_lit) -> None:
         """Every LED going out comes through here: one path, blackout or not."""
         self._touched = True
-        if not backend_off(led_backend, last_lit):
-            logger.debug(f"backend cannot put out led {last_lit}")
+        backend_off(led_backend, last_lit)
 
     def flash(self, led_backend) -> None:
         if self._flashing is None:

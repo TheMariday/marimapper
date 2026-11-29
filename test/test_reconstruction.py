@@ -94,7 +94,7 @@ def test_invalid_reconstruction_views():
 
 
 def test_reconstruct_is_a_pure_function_of_its_input():
-    from marimapper.processes.sfm_process import reconstruct
+    from marimapper.workers.sfm_process import reconstruct
 
     maps = get_all_2d_led_maps(get_test_dir(SCANS))
 
@@ -106,7 +106,7 @@ def test_reconstruct_is_a_pure_function_of_its_input():
 
 
 def test_reconstruct_follows_the_2d_set_it_is_given():
-    from marimapper.processes.sfm_process import reconstruct
+    from marimapper.workers.sfm_process import reconstruct
 
     maps = get_all_2d_led_maps(get_test_dir(SCANS))
     views = {led.view_id for led in maps}
@@ -120,7 +120,7 @@ def test_reconstruct_follows_the_2d_set_it_is_given():
 
 
 def test_reconstruct_gives_every_led_a_unit_normal():
-    from marimapper.processes.sfm_process import reconstruct
+    from marimapper.workers.sfm_process import reconstruct
     import numpy as np
 
     leds = reconstruct(get_all_2d_led_maps(get_test_dir(SCANS)))
@@ -135,7 +135,7 @@ def test_reconstruct_gives_every_led_a_unit_normal():
 
 
 def test_view_ids_survive_reconstruction():
-    from marimapper.processes.sfm_process import reconstruct
+    from marimapper.workers.sfm_process import reconstruct
 
     maps = get_all_2d_led_maps(get_test_dir(SCANS))
     expected = sorted({led.view_id for led in maps})
@@ -146,7 +146,7 @@ def test_view_ids_survive_reconstruction():
 
 
 def test_view_ids_survive_a_gap_in_the_scans():
-    from marimapper.processes.sfm_process import reconstruct
+    from marimapper.workers.sfm_process import reconstruct
 
     maps = [led for led in get_all_2d_led_maps(get_test_dir(SCANS)) if led.view_id != 3]
     expected = sorted({led.view_id for led in maps})
@@ -157,7 +157,7 @@ def test_view_ids_survive_a_gap_in_the_scans():
 
 
 def test_the_field_of_view_reaches_the_reconstruction():
-    from marimapper.processes.sfm_process import reconstruct
+    from marimapper.workers.sfm_process import reconstruct
 
     maps = get_all_2d_led_maps(get_test_dir(SCANS))
 
@@ -340,7 +340,7 @@ def test_the_same_scans_give_the_same_map_every_time():
 
 def highbeam_scans(count: int) -> list:
     """The example's first `count` scans, rebuilt as the app does."""
-    from marimapper.processes.sfm_process import reconstruct
+    from marimapper.workers.sfm_process import reconstruct
 
     leds = [led for led in get_all_2d_led_maps(HIGHBEAM) if led.view_id < count]
     return reconstruct(leds, interpolation_max_fill=0)

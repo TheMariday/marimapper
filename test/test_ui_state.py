@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from marimapper.ui.state import CameraConfig, Detection, MMState, Scan
+from marimapper.ui.state import Detection, MMState, Scan
 
 
 def test_runtime_fields_are_not_saved():
@@ -76,18 +76,8 @@ def test_a_detection_saved_with_more_precision_than_it_needs_still_loads():
     assert round(only.v, 6) == round(2 / 3, 6)
 
 
-def test_a_scan_saved_before_detections_were_kept_loads_without_them():
-    """Its CSV is an export now, and an export is never read back in."""
-    state = MMState()
-
-    state.load_json({"scans": [{"view_id": 3, "filename": "old.csv", "led_count": 9}]})
-
-    assert state.scans == [Scan(view_id=3)]
-    assert state.scans[0].detections == []
-
-
 def test_absent_keys_fall_back_to_defaults():
-    # a project file written by an older version won't have every key
+    # a field left out takes its default, as in a new project
     state = MMState()
     state.load_json({"name": "old", "backend": "WLED"})
 
@@ -205,22 +195,15 @@ def test_a_project_that_fails_half_way_changes_nothing():
     assert state.to_json() == before
 
 
-def test_a_camera_setting_this_build_does_not_know_is_dropped():
-    """A scan already tolerates this; the camera used to raise instead."""
+def test_a_field_this_build_does_not_know_is_refused():
+    """No migration: a file from another version says so rather than half loading."""
     state = MMState()
+    before = state.to_json()
 
-    state.load_json({"name": "from a newer build", "camera": {"device": 2, "zoom": 9}})
+    with pytest.raises(TypeError, match="zoom"):
+        state.load_json({"name": "elsewhere", "camera": {"device": 2, "zoom": 9}})
 
-    assert state.camera.device == 2
-    assert state.name == "from a newer build"
-
-
-def test_a_project_saved_before_cameras_still_opens():
-    state = MMState()
-
-    state.load_json({"name": "old", "camera": None})
-
-    assert state.camera == CameraConfig()
+    assert state.to_json() == before
 
 
 def test_what_goes_wrong_reaches_the_caller():

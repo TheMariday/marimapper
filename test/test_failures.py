@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 
 from marimapper.led import LedMap, fill_gaps, rescale
-from marimapper.processes.backend_loop import BackendLoop
-from marimapper.processes.queues import EventQueue
+from marimapper.workers.backend_loop import BackendLoop
+from marimapper.workers.camera_loop import EventQueue
 from marimapper.ui.pipeline import Pipeline
 from marimapper.events import PipelineError, PipelineStopped
 
@@ -182,9 +182,7 @@ def unsavable(app, monkeypatch):
 
     app.state.name = "kept"
     told = []
-    monkeypatch.setattr(
-        app, "notify_all", lambda message, error=False: told.append(message)
-    )
+    monkeypatch.setattr(app, "say", lambda message, error=False: told.append(message))
 
     def refuse(*_args, **_kwargs):
         raise OSError("the disk is full")

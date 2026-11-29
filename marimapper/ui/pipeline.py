@@ -8,10 +8,10 @@ import logging
 from functools import partial
 from typing import Optional
 
-from marimapper.processes.backend_loop import BackendGone, BackendLoop, backend_close
-from marimapper.processes.camera_loop import MOVEMENT_TOLERANCE, CameraLoop
-from marimapper.processes.queues import EventQueue, FrameQueue
-from marimapper.processes.sfm_process import solver as solver_pool
+from marimapper.workers.backend_loop import BackendGone, BackendLoop, backend_close
+from marimapper.workers.camera_loop import MOVEMENT_TOLERANCE, CameraLoop
+from marimapper.workers.camera_loop import EventQueue, FrameQueue
+from marimapper.workers.sfm_process import solver as solver_pool
 from marimapper.ui.reconstructor import Reconstructor
 
 from marimapper.events import (
@@ -140,7 +140,10 @@ class Pipeline:
         except Exception as failure:
             # it may hold a port or a thread already, and nothing else will close it
             if driver is not None:
-                backend_close(driver)
+                try:
+                    backend_close(driver)
+                except Exception as also:  # the first failure is the one to say
+                    logger.warning("the LED driver failed to close: %s", also)
             raise PipelineError(
                 f"Could not open the LED backend: {failure}"
             ) from failure

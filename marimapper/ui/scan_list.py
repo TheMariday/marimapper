@@ -70,7 +70,7 @@ def describe(scan: Scan) -> str:
     """The row's name: what it is called, how much it found, what it swept."""
     name = scans.name_of(scan)
     found = len(scan.detections)
-    swept = scans.range_of(scan)
+    swept = scan.scan_range
 
     said = [f"{found} LEDs"] if found else []
     if swept:

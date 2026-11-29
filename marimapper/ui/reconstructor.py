@@ -11,7 +11,7 @@ from concurrent.futures.process import BrokenProcessPool
 from typing import Optional
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL
-from marimapper.processes.sfm_process import solve, solver as solver_pool, stop_now
+from marimapper.workers.sfm_process import solve, solver as solver_pool, stop_now
 from marimapper.events import Reconstructed, ReconstructFailed
 
 logger = logging.getLogger(__name__)

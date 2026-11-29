@@ -49,8 +49,8 @@ def test_the_scans_arrive_as_one_archive():
 
     assert download.filename == "led_maps_2d.zip"
     assert sorted(unzipped(download)) == [
-        "led_map_2d_0_0-0.csv",
-        "led_map_2d_1_1-1.csv",
+        "led_map_2d_0.csv",
+        "led_map_2d_1.csv",
     ]
 
 
@@ -79,7 +79,7 @@ def test_two_scans_named_alike_both_arrive():
 def test_a_scan_is_written_as_index_u_v():
     state = a_state([Detection(4, 0.25, 0.5)])
 
-    contents = unzipped(exports.scans_2d(state))["led_map_2d_0_4-4.csv"]
+    contents = unzipped(exports.scans_2d(state))["led_map_2d_0.csv"]
 
     assert contents.splitlines() == ["index,u,v", "4,0.250000,0.500000"]
 
@@ -88,13 +88,12 @@ def test_a_switched_off_scan_is_not_written():
     state = a_state([Detection(0, 0.1, 0.2)], [Detection(1, 0.3, 0.4)])
     state.scans[0].enabled = False
 
-    assert list(unzipped(exports.scans_2d(state))) == ["led_map_2d_1_1-1.csv"]
+    assert list(unzipped(exports.scans_2d(state))) == ["led_map_2d_1.csv"]
 
 
 def test_each_export_says_what_kind_of_file_it_is():
     assert exports.SCANS_2D == "2D Scans (csv)"
     assert exports.MAP_3D_KIND == "3D Map (csv)"
-    assert exports.MAP_3D_KIND_PLY == "3D Map (ply)"
 
 
 def test_exporting_scans_with_none_to_export_says_so():
@@ -234,27 +233,3 @@ def test_build_picks_the_builder_the_button_names():
     download = exports.build(exports.SCANS_2D, state, LedMap.empty(), 0)
 
     assert download.filename == exports.SCANS_ARCHIVE
-
-
-def test_the_ply_has_one_vertex_per_led_with_gaps_at_the_origin():
-    """Indexed by LED: a missing LED keeps its place, at 0,0,0."""
-    from marimapper.ui import exports
-
-    download = exports.map_3d_ply(LedMap.of({2: (4.0, 5.0, 6.0), 0: (1.0, 2.0, 3.0)}))
-    text = download.content.decode()
-    header, body = text.split("end_header\n")
-
-    assert download.filename == exports.MAP_3D_PLY
-    assert header.startswith("ply\nformat ascii 1.0\n")
-    assert "element vertex 3\n" in header
-    rows = [tuple(float(n) for n in line.split()) for line in body.splitlines()]
-    assert rows == [(1.0, 2.0, 3.0), (0.0, 0.0, 0.0), (4.0, 5.0, 6.0)]
-
-
-def test_no_map_no_ply():
-    import pytest
-
-    from marimapper.ui import exports
-
-    with pytest.raises(exports.NothingToExport):
-        exports.map_3d_ply(LedMap.empty())

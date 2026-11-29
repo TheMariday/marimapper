@@ -24,8 +24,8 @@ from marimapper.utils import Same, same_each
 
 
 def swept_by(scan) -> list:
-    """What a scan swept; imported or older scans, what they saw."""
-    return ranges.selection(scan.scan_range) or [d.led_id for d in scan.detections]
+    """What a scan swept."""
+    return ranges.selection(scan.scan_range)
 
 
 def status_image(span, swept, cameras: dict, info: dict) -> np.ndarray:

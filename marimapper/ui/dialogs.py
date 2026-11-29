@@ -6,7 +6,7 @@ import viser
 
 from marimapper.ui import custom_ui_elements as viser_custom
 from marimapper.ui import project
-from marimapper.ui.commands import CommandQueue, from_a_person
+from marimapper.ui.commands import CommandQueue
 from marimapper.ui.custom_ui_elements import notify
 from marimapper.ui.ui_style import Color
 
@@ -21,9 +21,9 @@ def ask_for_a_name(
 
     with client.gui.add_modal(title) as text_modal:
         name_text = client.gui.add_text("project name", suggested)
-        create_button = client.gui.add_button(
-            action, disabled=project.slugify(suggested) == ""
-        )
+        # a name that can't be used is said so on the click, not greyed
+        # out as it is typed: that was a widget written on viser's thread
+        create_button = client.gui.add_button(action)
         close_button = client.gui.add_button("Close")
 
         close_button.on_click(lambda _: text_modal.close())
@@ -51,11 +51,6 @@ def ask_for_a_name(
             text_modal.close()
             if parent_modal:
                 parent_modal.close()
-
-        @name_text.on_update
-        @from_a_person
-        def _(event):
-            create_button.disabled = project.slugify(name_text.value) == ""
 
 
 def name_a_project(

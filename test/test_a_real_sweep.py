@@ -13,15 +13,15 @@ import time
 import numpy as np
 import pytest
 
-from marimapper.processes.backend_loop import BackendLoop
-from marimapper.processes.camera_loop import CameraLoop
+from marimapper.workers.backend_loop import BackendLoop
+from marimapper.workers.camera_loop import CameraLoop
 from marimapper.events import (
     Detected,
     PipelineStopped,
     ScanFailed,
     ScanFinished,
 )
-from marimapper.processes.queues import FrameQueue
+from marimapper.workers.camera_loop import FrameQueue
 
 SIZE = 64  # square, so u and v are both pixels / SIZE
 PATIENCE = 20.0
@@ -300,7 +300,7 @@ def test_something_bright_before_the_scan_starts_stops_it_failing_loudly():
 
 def test_an_led_that_stays_lit_is_given_up_on_rather_than_waited_for(monkeypatch):
     """Turned off but still there -- a stuck pixel -- is warned about, once."""
-    from marimapper.processes import camera_loop
+    from marimapper.workers import camera_loop
 
     monkeypatch.setattr(camera_loop, "DARKNESS_TIMEOUT_SECONDS", 0.2)
     world = World(POSITIONS)
@@ -317,7 +317,7 @@ def test_an_led_still_lit_is_put_out_again_before_the_next_is_looked_for(
 ):
     """LED 1's "off" is lost once. LED 2 never lights: anything seen while
     looking for it would be LED 1, still on. Bench step X10."""
-    from marimapper.processes import camera_loop
+    from marimapper.workers import camera_loop
 
     monkeypatch.setattr(camera_loop, "DARKNESS_TIMEOUT_SECONDS", 0.3)
 
@@ -330,7 +330,7 @@ def test_an_led_still_lit_is_put_out_again_before_the_next_is_looked_for(
 def test_an_led_that_will_not_go_out_stops_the_scan_saying_which(monkeypatch):
     """Asked again and again, and still there: better a stopped scan than every
     LED after it recorded in its place."""
-    from marimapper.processes import camera_loop
+    from marimapper.workers import camera_loop
 
     monkeypatch.setattr(camera_loop, "DARKNESS_TIMEOUT_SECONDS", 0.2)
     world = World(POSITIONS)
@@ -378,7 +378,7 @@ def test_a_backend_that_stops_answering_ends_the_scan_rather_than_hanging_it(
     """A controller gone quiet mid-scan: said once the call times out."""
     import threading
 
-    from marimapper.processes import backend_loop
+    from marimapper.workers import backend_loop
 
     monkeypatch.setattr(backend_loop, "CALL_TIMEOUT_SECONDS", 0.3)
     stuck = threading.Event()

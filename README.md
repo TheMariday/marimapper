@@ -181,7 +181,6 @@ On the **File** tab, under **Export**. Each file downloads through your browser,
 
 - **2D Scans (csv)** - a zip with one `index,u,v` CSV per enabled scan
 - **3D Map (csv)** - `led_map_3d.csv`, as `index,x,y,z,xn,yn,zn,error`
-- **3D Map (ply)** - the same, as a point cloud
 - **PixelBlaze map** - `pixelblaze_map.json`, for pasting into PixelBlaze's mapper tab
 
 If your controller can take a map directly (PixelBlaze can), connect it and press **Upload map**.

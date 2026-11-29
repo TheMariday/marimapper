@@ -27,7 +27,7 @@ def named_at(when: float = None) -> str:
 
 def name_of(scan: Scan) -> str:
     """What to call a scan: when it was started."""
-    return scan.label or f"Scan {scan.view_id}"
+    return scan.label
 
 
 def name_for(state: MMState, view_id: int, started: str = "") -> str:
@@ -84,13 +84,8 @@ def without(scans: list, view_id: int) -> list:
 
 
 def bounds_of(scan: Scan):
-    """The lowest and highest LED this scan's row covers, or None."""
-    asked = ranges.bounds(scan.scan_range)
-    if asked:
-        return asked
-
-    seen = [detection.led_id for detection in scan.detections]
-    return (min(seen), max(seen)) if seen else None
+    """The lowest and highest LED this scan swept, or None."""
+    return ranges.bounds(scan.scan_range)
 
 
 def span(state: MMState) -> tuple:
@@ -101,15 +96,6 @@ def span(state: MMState) -> tuple:
         return (0, 0)
 
     return (min(low for low, _ in found), max(high for _, high in found))
-
-
-def range_of(scan: Scan) -> str:
-    """What this scan swept, as text, holes and all."""
-    if scan.scan_range:
-        return scan.scan_range
-
-    bounds = bounds_of(scan)
-    return f"{bounds[0]}-{bounds[1]}" if bounds else ""
 
 
 def led_count(state: MMState) -> int:

@@ -396,7 +396,7 @@ class Simple:
 
 
 def test_a_driver_that_can_be_closed_is():
-    from marimapper.processes.backend_loop import backend_close
+    from marimapper.workers.backend_loop import backend_close
 
     driver = Holder()
 
@@ -406,14 +406,25 @@ def test_a_driver_that_can_be_closed_is():
 
 def test_a_driver_that_cannot_be_closed_is_left_alone():
     """Optional: most drivers have nothing to put down."""
-    from marimapper.processes.backend_loop import backend_close
+    from marimapper.workers.backend_loop import backend_close
 
     assert backend_close(Simple()) is False
 
 
+def test_a_close_that_fails_is_not_mistaken_for_no_close():
+    from marimapper.workers.backend_loop import backend_close
+
+    class Faulty(Simple):
+        def close(self):
+            raise AttributeError("'Faulty' object has no attribute 'prot'")
+
+    with pytest.raises(AttributeError, match="prot"):
+        backend_close(Faulty())
+
+
 def test_the_loop_puts_its_driver_down_when_it_stops():
     """Switching backends used to leave the old one running forever."""
-    from marimapper.processes.backend_loop import BackendLoop
+    from marimapper.workers.backend_loop import BackendLoop
 
     driver = Holder()
     loop = BackendLoop(driver)
@@ -446,14 +457,14 @@ class TakesAMap:
 
 
 def test_the_loop_knows_what_its_driver_offers():
-    from marimapper.processes.backend_loop import BackendLoop
+    from marimapper.workers.backend_loop import BackendLoop
 
     assert BackendLoop(TakesAMap()).offers("upload_map")
     assert not BackendLoop(Simple()).offers("upload_map")
 
 
 def a_running_loop(driver):
-    from marimapper.processes.backend_loop import BackendLoop
+    from marimapper.workers.backend_loop import BackendLoop
 
     loop = BackendLoop(driver)
     loop.start()
@@ -473,7 +484,7 @@ def test_an_upload_has_reached_the_driver_by_the_time_it_returns():
 
 
 def test_an_upload_the_controller_refuses_raises_its_reason():
-    from marimapper.processes.backend_loop import BackendGone
+    from marimapper.workers.backend_loop import BackendGone
 
     loop = a_running_loop(TakesAMap(fails="have you uploaded marimapper.epe?"))
     try:

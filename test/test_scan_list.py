@@ -9,11 +9,8 @@ from marimapper.ui.state import Detection, MMState, Scan
 def a_scan(view_id=0, found=0, **changes):
     """A scan that saw `found` LEDs, wherever it saw them."""
     detections = [Detection(i, 0.5, 0.5) for i in range(found)]
-    return replace(Scan(view_id=view_id, detections=detections), **changes)
-
-
-def test_a_scan_without_a_label_is_named_by_its_view():
-    assert describe(a_scan(2)) == "Scan 2"
+    named = Scan(view_id=view_id, label=f"Scan {view_id}", detections=detections)
+    return replace(named, **changes)
 
 
 def test_a_label_replaces_the_default_name():
@@ -37,10 +34,6 @@ def test_the_row_says_what_the_scan_swept():
     assert describe(a_scan(2, found=3, scan_range="0-100,200-300")) == (
         "Scan 2 (3 LEDs, 0-100,200-300)"
     )
-
-
-def test_a_scan_from_before_ranges_says_how_far_it_reached():
-    assert describe(a_scan(2, found=15)) == "Scan 2 (15 LEDs, 0-14)"
 
 
 def test_a_scan_that_swept_nothing_and_saw_nothing_just_has_a_name():
@@ -341,7 +334,7 @@ def test_the_status_ends_the_scan_s_name():
 
     rows.render(state, reconstructed={0}, left_out={1})
 
-    assert "<strong>Scan 0 (3 LEDs, 0-2)</strong> · " + RECONSTRUCTED in (
+    assert "<strong>Scan 0 (3 LEDs)</strong> · " + RECONSTRUCTED in (
         rows._rows[0].title.content
     )
     assert POOR_OVERLAP in rows._rows[1].title.content
@@ -385,20 +378,6 @@ def test_a_new_scan_joins_the_end_and_rescales_the_others():
 
     assert list(rows._rows) == [0, 1]
     assert rows._rows[0].strip.image is not first_strip
-
-
-def test_the_span_moving_on_its_own_still_redraws():
-    """A scan with no range is measured by where its detections are, which
-    can move without the count changing."""
-    rows, _gui = a_list()
-    state = a_state(Scan(view_id=0, detections=[Detection(0, 0.5, 0.5)]))
-    rows.render(state)
-    before = rows._rows[0].strip.image
-
-    state.scans = [Scan(view_id=0, detections=[Detection(500, 0.5, 0.5)])]
-    rows.render(state)
-
-    assert rows._rows[0].strip.image is not before
 
 
 def test_nothing_changed_sends_nothing():

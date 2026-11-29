@@ -10,7 +10,8 @@ with an ordinary webcam, and solves the 3D position of every LED from
 several camera positions. What comes out is a map other software can use.
 
 The whole thing is one page in a browser, served by the process itself and
-bound to localhost. There is no account and nothing leaves the machine.
+bound to localhost. Any number of tabs can have it open. There is no
+account and nothing leaves the machine.
 
 ### A project
 
@@ -26,10 +27,10 @@ from an older version or somebody else's rig can be imported as one.
 
 | | |
 |---|---|
-| **Camera** | Choose from the cameras plugged in right now, by name, or a web stream by its address, and see what it sees. Choosing one opens it; "Choose your camera" puts it down. One camera for the life of a project: every view is solved through one shared lens, so a second would quietly corrupt the map -- once a project has scans, a warning above the dropdown says so. |
+| **Camera** | Choose from the cameras plugged in right now, by name, or a web stream by its address, then Connect to see what it sees. One camera for the life of a project: every view is solved through one shared lens, so a second would quietly corrupt the map -- once a project has scans, a warning above the dropdown says so. |
 | **Backend** | Pick an LED driver -- a new project starts on "Choose your backend" -- and tell it what it needs: an IP, a port, a fixture count. Six are built in, `Dummy` among them for trying things without hardware; a seventh can be a Python file named on the command line. |
 | **Configure** | Look through the camera at the exposure a scan will use, with one LED blinking, and say what counts as bright enough to be an LED. Done once per project; adjustable afterwards. Nothing scans until it has been done. |
-| **Scan Control** | Say which LEDs to sweep — `0-600`, `0,45,100-200` — and watch a strip fill in: green where an LED was found, red where it was looked for and missed, with how many LEDs a second it is managing and roughly how long is left. Movement checking sweeps the first LED again at the end and warns, with how far, if it moved more than the chosen share of the picture's width (0.5% to 4%, 1% by default); turn it off for a rig that is meant to be moving. A scan that is stopped, or whose camera moved, asks whether to save what it found. |
+| **Scan Control** | Say which LEDs to sweep — `0-600`, `0,45,100-200` — and watch a strip fill in: green where an LED was found, grey where it was looked for and missed, with how many LEDs a second it is managing and roughly how long is left. Movement checking sweeps the first LED again at the end and warns, with how far, if it moved more than the chosen share of the picture's width (0.5% to 4%, 1% by default); turn it off for a rig that is meant to be moving. A scan that is stopped, whose camera moved, or that the hardware ended early asks whether to save what it found. |
 
 A scan sweeps the range, lighting one LED and waiting for the camera to
 look before moving on. Move the camera, scan again. Several views of the
@@ -87,23 +88,12 @@ map for turning it the right way up. Cameras the reconstruction could not
 place are parked in a row rather than hidden, so a scan that failed is
 visible as a scan that failed.
 
-The View chosen under File → Export is drawn as a shadow, so what the 2D map
-export writes is what you see. X, Y or Z flattens that axis onto a wall
-standing clear of the map -- the side wall, the floor, the back wall -- as
-the handle has the map turned. Each wall has a grid of its own as big as its
-shadow, so nothing is cut to the floor grid however big the map is or
-wherever it is dragged. None draws nothing.
-
 ### Getting the map out
 
 Exports are downloaded by the browser; nothing is written beside the project.
 
 - **2D scans** — a zip, one `index,u,v` CSV per enabled scan
-- **2D map ‹view›** — the map flattened to the View chosen beside it, as one
-  `index,u,v` CSV from 0 to 1, along X, Y or Z with its shape kept.
-  Greyed out on None
-- **3D map** — `index,x,y,z` with normals and per-LED error, as a CSV or
-  as a PLY point cloud with one vertex per LED index
+- **3D map** — `index,x,y,z` with normals and per-LED error, as a CSV
 - **‹Driver› map** — one per LED driver that has its own map file, whichever
   driver is in use: today a Pixelblaze pixel map
 
@@ -111,10 +101,9 @@ A driver whose controller takes a map can also have it sent straight there,
 from File → Upload: shown when the chosen driver offers it, usable once it
 is connected and there is a map.
 
-The 3D exports come out turned the way the handle has the map turned: what
+The 3D map comes out turned the way the handle has the map turned: what
 you straightened is what you get. The 2D scans are not, because a detection
-is where a camera saw it, not where the map sits. The 2D map along an axis
-is turned, being a view of the map as shown.
+is where a camera saw it, not where the map sits.
 
 ## The shape of it
 
@@ -144,11 +133,11 @@ different speeds, so they run in three places.
 **The loop** (`ui/app.py`) is the only thread allowed to touch state or build
 widgets. It does one pass every ~33ms and never blocks.
 
-**CameraLoop and BackendLoop** (`processes/`) are threads. Each owns a device
+**CameraLoop and BackendLoop** (`workers/`) are threads. Each owns a device
 that cannot be opened twice. Everything they block on — OpenCV, serial, the
 network — releases the GIL, so a thread each is enough.
 
-**colmap** (`processes/sfm_process.py`) runs in a one-worker process pool.
+**colmap** (`workers/sfm_process.py`) runs in a one-worker process pool.
 It is the one genuinely CPU-bound part, and not worth taking the UI down
 with.
 
@@ -158,7 +147,8 @@ lit, look, ask for it out, see it go dark, record. Each ask is
 `BackendLoop.call()` -- run on the backend's thread, waited on, and given up
 after `CALL_TIMEOUT_SECONDS` (5s) -- so the driver is still only ever
 touched by the one thread that owns it, and the LED is on before anyone
-looks. A backend that hangs or fails mid-scan ends the scan with
+looks. A backend that hangs or raises mid-scan -- whatever it raises, an
+`AttributeError` or `IndexError` included -- ends the scan with
 `UNANSWERED`, which the pipeline turns into `PipelineStopped` and answers by
 dropping the backend without waiting on it. A backend thread found dead
 between scans is dropped the same way, and only it: the camera stays open.
@@ -167,35 +157,34 @@ Configure LED; it logs it once and tries again.
 
 ## The layout
 
-About 9,300 lines of production code in three groups, and 15,200 lines of
-tests. The split is the point: `ui/` is where the thinking is, `processes/`
+About 8,900 lines of production code in three groups, and 14,800 lines of
+tests. The split is the point: `ui/` is where the thinking is, `workers/`
 is where the waiting is, and the root is the maths and the hardware.
 
 ### `marimapper/ui/` — the loop and everything it owns
 
 | file | |
 |---|---|
-| `app.py` | The loop. Every verb the sidebar and dialogs can ask for is a one-line method here, grouped under the module that does the work. Events from the pipeline go through `_handlers` to the part they are about. |
+| `app.py` | The loop. `say` and `tell` reach every browser. Every verb the sidebar and dialogs can ask for is a one-line method here, grouped under the module that does the work. Events from the pipeline go through `_handlers` to the part they are about. |
 | `mapping.py` | The map on show, and when to ask for another: auto, live, delay, fewer than two views. Moving it (the transform handle) too. |
 | `led_backend.py` | The backend's lifecycle, the counterpart of `cameras.py`: choosing a driver, connecting, the LED lit by hand, uploading. What is typed into a driver's settings is kept per driver in `Project.backend_settings` and filled back in when it is chosen again. |
 | `pipeline.py` | The seam to capture: opens the camera and the backend, runs scans across both, polls them for events. |
 | `reconstructor.py` | The solver pool, one request in flight and the newest waiting. |
-| `state.py` | `MMState` = `Project` (saved: the project file) + `Session` (what the app is doing now, never saved). Also `why_not_scan` / `why_not_configure` / `why_not_upload` / `why_not_export_2d`: when an action is allowed. `chosen_view()` is the flat view to draw and export: `flat_view` if it is an axis, else none. |
+| `state.py` | `MMState` = `Project` (saved: the project file) + `Session` (what the app is doing now, never saved). Also `why_not_scan` / `why_not_configure` / `why_not_upload`: when an action is allowed. |
 | `sidebar.py` | Builds the tabs and writes the state back out to them: `render()` draws its panels too, so there is one drawing path. |
 | `scan_control.py` | The Scan Control folder: Start/Stop, the LEDs box, the scan strip and speed, movement tolerance. |
 | `reconstruction_panel.py` | The Reconstruction tab: auto and delay, statistics and the status strip, post-processing, lens distortion, orientation. |
 | `dialogs.py` | The splash and the naming dialogue, built per client. |
 | `custom_ui_elements.py` | Progress strips, confirmations, notifications, and `PerBrowser`: a dialog, and the browsers it is up in. |
 | `ranges.py` | `0-600,45` ↔ a list of LED ids, with a ceiling on how far it reaches. |
-| `configure.py` | The dark-exposure dialogue: its widgets, what opening, Done and Cancel do, and what its LED, exposure and threshold boxes change. Its widgets queue its own methods. |
+| `configure.py` | The dark-exposure dialogue: its widgets, what opening, Done and Cancel do, and what its LED, exposure and threshold boxes change. Its widgets queue its own methods, and its `render` draws them from the state. |
 | `camera_panel.py` | Which camera, and what it can see. |
 | `cameras.py` | The camera's lifecycle, as the UI sees it: choosing, opening, exposure, threshold, dark, what is plugged in, reopening a project's saved camera, and losing it. |
-| `scene_feed.py` | What the 3D scene is drawn from, gathered from `Mapping` and `Scanning`, at most ten times a second: the shadow of the view chosen too. |
-| `flat_views.py` | The View dropdown under Export: none, X, Y or Z, and the name the 2D map button gives it. |
+| `scene_feed.py` | What the 3D scene is drawn from, gathered from `Mapping` and `Scanning`, at most ten times a second. |
 | `projects.py` | The open project's life: opening, starting, switching, importing somebody else's 2D CSVs as scans, renaming, and when to save. |
 | `controls.py` | Every button, wired to the command queue and nothing else. |
 | `scan_list.py` | One row per scan, rebuilt only when the scans change. |
-| `exports.py` | Project → zip, CSV, pixel map, flat 2D map. In memory; nothing is written. `build(kind, …)` picks the builder a button names; `strip_length` is how many LEDs a driver's file must have room for. |
+| `exports.py` | Project → zip, CSV, a driver's map file. In memory; nothing is written. `build(kind, …)` picks the builder a button names; `strip_length` is how many LEDs a driver's file must have room for. |
 | `scans.py` | What a scan is and which LEDs it saw. |
 | `capture.py` | The scan in flight, from Start Scan until it is kept or let go. |
 | `scanning.py` | What happens to it: started, fed detections, kept, discarded, or asked about. Editing and deleting kept scans too. |
@@ -206,14 +195,13 @@ is where the waiting is, and the root is the maths and the hardware.
 | `commands.py` | `later(verb, args)` → a queue the loop drains. |
 | `backends.py` | The driver picker, built from each driver's own description. |
 
-### `marimapper/processes/` — the parts that wait
+### `marimapper/workers/` — the parts that wait
 
 | file | |
 |---|---|
-| `camera_loop.py` | Owns the camera, and drives a scan start to finish: `sweep_order()`, `run_scan()`. A thread. |
-| `backend_loop.py` | Owns the LED driver; does what it is asked, one thing at a time (`call()`, `light()`, `put_out()`, `go_dark()`). A thread. |
+| `camera_loop.py` | Owns the camera, and drives a scan start to finish: `sweep_order()`, `run_scan()`. A thread. Its `FrameQueue` and `EventQueue` are how it reports. |
+| `backend_loop.py` | Owns the LED driver; does what it is asked, one thing at a time (`call()`, `light()`, `put_out()`, `go_dark()`). A thread. `offers()` says whether a driver has an optional method. |
 | `sfm_process.py` | `reconstruct()`, the pure function a map is made by, and the process pool it runs in. |
-| `queues.py` | The queues the two threads report through: frames, and events. |
 
 ### The root — maths, hardware, files
 
@@ -221,8 +209,7 @@ is where the waiting is, and the root is the maths and the hardware.
 |---|---|
 | `led.py` | `Detection` and `LED2D`, what a camera saw; `LedMap`, a solved map as arrays, and the steps that make one: merging, rescaling, gap filling, recentring, normals. |
 | `events.py` | What crosses the seam to capture: `CameraSpec`, `PipelineError`, and every event `poll()` returns (`Event`). The camera thread makes them. |
-| `scene.py` | Draws a map into viser: points, frustums, grid, the handle, and the chosen view's shadow. |
-| `projection.py` | The map flattened to 2D along an axis, and scaled to 0 to 1. |
+| `scene.py` | Draws a map into viser: points, frustums, grid, and the handle. |
 | `detector.py` | Finds the bright spot in a frame. |
 | `database_populator.py` | Builds the colmap database a reconstruction is solved from. |
 | `camera.py` | OpenCV, exposure, and the awkwardness of webcams. |
@@ -241,14 +228,16 @@ wrote. `backend_utils.py` is the registry: a driver is a row in `BACKENDS`
 saying what it is called and what settings it needs, and the sidebar builds
 its widgets from that description.
 
-A driver only has to offer `get_led_count` and `set_led`. `close` is
-optional and asked for with `try/except AttributeError` — which is why adding
-one touches nothing else.
-
-Two more are optional, for a controller that keeps a map of its own:
+A driver only has to offer `get_led_count` and `set_led`. The rest are
+optional, and asked for by name (`offers()`), never by catching
+`AttributeError`: that would also swallow one raised inside the driver, and
+an LED that never lit would be recorded as missed. Whatever a driver raises
+reaches `BackendLoop.call()` and becomes `BackendGone`.
 
 | Method | Kind | Does |
 |---|---|---|
+| `close(self)` | instance | Lets go of a port or a thread |
+| `blackout(self, last_lit)` | instance | Puts the LEDs out, given the one lit (or None, when that isn't known). Without it, `set_led(last_lit, False)` |
 | `upload_map(self, positions)` | instance | Sends the map to the connected controller. Raises with a reason a person can read |
 | `download_map(positions, led_count) -> (filename, bytes)` | `@staticmethod` | The map as the controller's own file, with nothing connected |
 
@@ -269,11 +258,13 @@ the job's result, or the controller's reason for refusing, comes back to
 the LED under test is `submit()`ted without waiting. A new thing to ask of a
 driver is a method on `BackendLoop` that does one of those two.
 
-Nothing asks a driver to black out the whole strip. `backend_black` turns off
-one LED through `set_led` -- the last one the loop lit -- because the loop
-only ever lights one at a time. A driver should come up dark; one that starts
-out showing something of its own will still be showing it when a scan begins,
-and the camera's dark check will refuse the scan.
+Every LED going out goes through `backend_off`: `blackout(last_lit)` if
+the driver has it, else `set_led(last_lit, False)`, because the loop only
+ever lights one at a time. The first LED lit after connecting is preceded
+by `blackout(None)`, so a controller's own show is cleared; a driver without
+`blackout` only has LED 0 put out, and a show still running will make the
+camera's dark check refuse the scan. Connecting and disconnecting without
+lighting anything leaves the show alone.
 
 ## The one rule
 
@@ -286,6 +277,12 @@ widget list is a bad afternoon. So a callback does one of two things:
   flag and nothing else; the loop notices and redraws once per tick.
 - **queues a call** — for anything else. `commands.later(app.verb, args)` puts
   a `partial` on a queue; the loop runs it in `apply()`.
+
+The one exception is a modal's own widgets -- the splash, the naming
+dialogue, a confirmation -- which its callbacks may change: they belong to
+that modal, hold nothing of the state, and go when it closes. Configure's
+dialogue is not one of those: it shows the state, so `Configure.render`
+draws it.
 
 `MarimapperUI.render()` raises if called off the loop. That check is there
 because this has been got wrong before.
@@ -387,13 +384,6 @@ every picture and the whole map per detection cost 33ms on eight scans, now
 about 3. **Something new drawn needs a key that changes whenever it should**:
 that key is the only place the scene's "has it changed?" is answered.
 
-A thing drawn as several nodes that come and go together -- the shadow is
-dots, strips and a grid on a wall -- is `_put` under one root path, whose
-draw records the parts it made. When the root itself changes (another
-wall, or none), the old parts are taken down and the
-root's key forgotten, or choosing it again would find it "already drawn"
-(`take_shadow_down`).
-
 **Saving** is `Projects`' (`ui/projects.py`), and nothing has to ask for it.
 Assigning any `Project` field marks the project changed
 (`MMState.take_project_changed`), and `Projects.tick` saves within two
@@ -401,8 +391,7 @@ seconds of the first change however many more follow -- a dragged slider was
 a full save per event. `Projects.save()` writes at once, for the few moments
 that should not wait: keeping a scan, switching project, quitting.
 
-Scene constants (colours, sizes, the parked-camera row, the floor grid, the
-shadows' margin and brightness) live at the top of `scene.py`. Quaternions
+Scene constants (colours, sizes, the parked-camera row, the floor grid) live at the top of `scene.py`. Quaternions
 there are **wxyz**, as viser wants; pycolmap hands them over **xyzw** and
 `model.py` converts.
 
@@ -485,10 +474,11 @@ field by field; nested dataclasses need a line (see `camera`). `Scan` has its
 own pair, `_scan_to_json` / `_scan_from_json`, because detections are packed
 into one string per scan to keep the indented JSON readable.
 
-Old project files are tolerated, not migrated: `_scan_from_json` drops keys it
-has no field for, and absent keys keep their defaults. **Do not add migration
-code.** It was all removed on purpose — a migration that reads a file that has
-gone loses data silently.
+A key left out of a project file keeps its default, as in a new project. A
+key this version has no field for refuses the file, saying which, rather
+than half loading it. **Do not add migration or compatibility code** for
+files an older version wrote -- V4 hasn't shipped one. It was all removed on
+purpose: a migration that reads a file that has gone loses data silently.
 
 Projects live in one directory, `project.projects_directory()`, which is this
 platform's own place for application data unless `--projects` says otherwise.
@@ -515,7 +505,7 @@ re-run.
 
 ## Testing
 
-`pytest test/`. About 1,170 tests, a little over a minute. No hardware
+`pytest test/`. About 1,130 tests, a little over a minute. No hardware
 needed: the real `ViserServer` starts on port 0 (the `app` fixture in
 `conftest.py`, shared by every test that wants the whole app), and the dummy
 backend pretends to have however many LEDs you ask for.
@@ -545,9 +535,8 @@ in `pyproject.toml` under `[tool.ruff]`.
 which is how work is logged, how a test says what a click asked for, and how
 `needs_the_camera` works.
 
-**`camera_loop.py` and `backend_loop.py` are threads.** The package is still
-called `processes` because the reconstruction runs in one. A thread cannot be killed — `stop()`
-sets an Event and `join()` waits.
+**`camera_loop.py` and `backend_loop.py` are threads.** A thread cannot be
+killed — `stop()` sets an Event and `join()` waits.
 
 **A crash in a driver takes the session with it.** That is the price of
 threads: a driver that segfaults or hangs its thread is not contained. One
@@ -597,7 +586,9 @@ is up: to take them all down, to not show one twice in a browser, and to
 forget one whose browser has gone. `PerBrowser` does that once --
 Configure keeps one limited to a single browser, the Save / Discard question
 one with no limit -- so a new dialog gets the same behaviour by keeping one
-rather than its own idea of who has it open.
+rather than its own idea of who has it open. Every tab may have the app open
+on purpose: a single "current" tab was tried, and a refresh's new tab can
+arrive before its old one is heard leaving, which left it turned away.
 
 **Whether the dialogue is open is a question, not a flag.** Ask
 `Configure.is_open()`; nothing writes it down alongside. A flag raised on the
@@ -610,9 +601,10 @@ leaving.** `on_client_disconnect` reaches `browser_left`, which puts the
 camera back. Without it a refreshed page leaves the camera dark and an LED
 blinking with no way to stop either.
 
-**Choosing a camera is connecting it.** There is no Connect button: the
-dropdown's `choose_camera(source, value)` opens a webcam by index or a stream
-by address, and `NO_CAMERA` ("Choose your camera") puts it down.
+**Choosing a camera is not connecting it.** The dropdown's
+`choose_camera(source, value)` picks a webcam by index or a stream by
+address and shows its settings; Connect (`connect_camera`) opens it, and
+`NO_CAMERA` ("Choose your camera") puts it down.
 `CameraConfig` keeps the kind (`source`) apart from where it is (`device` for
 a webcam, `address` for a stream), so each field means one thing; `opens()` is
 what they come to, and is None for a stream with no address yet -- chosen,
@@ -657,7 +649,12 @@ project's own ids run from zero without gaps.
 **The scan in flight is a `Capture`.** `ui/capture.py` holds everything
 about it -- its view id, name, what it is sweeping, what it has reached and
 found, how much the last live reconstruction carried -- and which stage it
-is at: `RUNNING`, or `UNDECIDED` while it waits on Save / Discard.
+is at: `RUNNING`, `STOPPING` once Stop is pressed, or `UNDECIDED` while it
+waits on Save / Discard. The session keeps one copy, `scan_stage`, and
+`scanning`, `scan_stopping` and `scan_undecided` are read from it. Only
+`Scanning._stage_is` changes either, both at once: a copy settled at the end
+of the tick would let a command queued behind Start Scan in the same tick
+see no scan.
 `ui/scanning.py` is what happens to it: `Scanning` holds one or `None`
 (`app.capture` reads through to it), starts a sweep, feeds it detections,
 and keeps, discards or asks about it as it ends, including the per-browser
@@ -668,8 +665,7 @@ the app: that is how ten loose fields and two lost-scan bugs came about.
 
 **A scan is named for when it started.** `Scanning.begin` stamps the
 `Capture`'s `name`, and that is what the camera in the scene, the discard
-notice and the kept row all call it -- never "Scan N", which only a project
-saved before scans had names still shows. An import has no start to go by,
+notice and the kept row all call it -- never "Scan N". An import has no start to go by,
 so it takes the time its CSV was written.
 
 **A stopped or moved scan is asked about, not decided.** The camera ends one
@@ -692,12 +688,12 @@ something is asked about the same way, saying why it ended, and saved it is
 cut to what it reached as a stopped one is -- one LED that would not go out
 at the end of an hour's sweep used to throw the hour away. One that found
 nothing is dropped. An undecided scan is left alone: it had finished, and
-everything it found is already in the app. Only `Scanning` writes `scanning`. A camera lost (`Cameras.lost`) and a backend
+everything it found is already in the app. A camera lost (`Cameras.lost`) and a backend
 gone (`LedBackend.gone`) both start with `app.hardware_lost(reason)`, which halts
 the scan and closes Configure; each then puts down its own part.
 
 **The project cannot change mid-scan.** `MMState.mid_scan()` is true while a
-scan runs and while one waits on Save / Discard (`scan_undecided`). Load,
+scan runs and while one waits on Save / Discard (`scan_stage`). Load,
 New and Import refuse (`Projects.refuse_while_scanning`), and the File tab's project
 buttons and Start Scan are disabled -- swapping the project out would take
 the scan with it.

@@ -14,8 +14,8 @@ import pytest
 
 from marimapper.events import CameraLost, Detected, ScanFailed, ScanFinished
 
-from marimapper.processes.camera_loop import CameraLoop
-from marimapper.processes.queues import FrameQueue
+from marimapper.workers.camera_loop import CameraLoop
+from marimapper.workers.camera_loop import FrameQueue
 
 PATIENCE = 5.0
 
@@ -369,7 +369,7 @@ def test_the_movement_check_lights_the_first_led_again_at_the_end():
 
 def test_a_backend_gone_mid_scan_ends_it_saying_why():
     from marimapper.detector import Spot
-    from marimapper.processes.backend_loop import BackendGone
+    from marimapper.workers.backend_loop import BackendGone
 
     def goes(led_id):
         if led_id == 1:
@@ -390,7 +390,7 @@ def test_a_backend_gone_mid_scan_ends_it_saying_why():
 def test_a_stray_led_fails_the_scan_before_anything_is_lit(monkeypatch):
     """A lit pixel with the strip dark is not an LED: say so, light nothing."""
     from marimapper.detector import Spot
-    from marimapper.processes import camera_loop
+    from marimapper.workers import camera_loop
 
     monkeypatch.setattr(camera_loop, "find_led", lambda *_: Spot(0.5, 0.5))
     loop, said = a_loop()
@@ -408,7 +408,7 @@ def test_a_stray_led_fails_the_scan_before_anything_is_lit(monkeypatch):
 @pytest.fixture
 def looked(monkeypatch):
     """Every time the idle loop ran the detector over a frame."""
-    from marimapper.processes import camera_loop
+    from marimapper.workers import camera_loop
 
     calls = []
 
@@ -461,7 +461,7 @@ class IgnoresExposure(FakeCamera):
 def test_opening_finds_out_whether_exposure_can_be_set(
     monkeypatch, device, camera, controls
 ):
-    from marimapper.processes import camera_loop
+    from marimapper.workers import camera_loop
 
     monkeypatch.setattr(camera_loop, "Camera", lambda _device, *_capture: camera())
 
@@ -525,7 +525,7 @@ class RefusesDark(FakeCamera):
 
 
 def test_a_camera_that_fails_while_opening_is_let_go(monkeypatch):
-    from marimapper.processes import camera_loop
+    from marimapper.workers import camera_loop
 
     camera = RefusesDark()
     monkeypatch.setattr(camera_loop, "Camera", lambda *_args: camera)
@@ -537,7 +537,7 @@ def test_a_camera_that_fails_while_opening_is_let_go(monkeypatch):
 
 
 def test_opening_asks_the_camera_for_its_size_and_format(monkeypatch):
-    from marimapper.processes import camera_loop
+    from marimapper.workers import camera_loop
 
     asked = []
     monkeypatch.setattr(
@@ -591,7 +591,7 @@ def test_a_preview_is_shrunk_to_fit_and_keeps_its_shape(size, expected):
     import numpy as np
 
     from marimapper.camera import shrunk
-    from marimapper.processes.camera_loop import PREVIEW_MAX_SIZE
+    from marimapper.workers.camera_loop import PREVIEW_MAX_SIZE
 
     frame = np.zeros((*size, 3), np.uint8)
 

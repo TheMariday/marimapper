@@ -183,19 +183,15 @@ def test_everything_placed_leaves_nothing_parked():
 # ------------------------------------------------------- what a scan is called
 
 
-def test_a_scan_is_known_by_its_view_id():
-    assert scans.name_of(Scan(view_id=3)) == "Scan 3"
-
-
 def test_a_scan_given_a_name_keeps_it():
     named = Scan(view_id=3, label="Ceiling")
 
     assert scans.name_of(named) == "Ceiling"
 
 
-def test_a_view_still_being_captured_is_named_the_same_way():
+def test_a_view_still_being_captured_is_named_when_it_started():
     """Its camera is already in the scene before the scan has a row."""
-    assert scans.name_for(with_scans(), view_id=2) == "Scan 2"
+    assert scans.name_for(with_scans(), 2, "06 Nov 14:03:22") == "06 Nov 14:03:22"
 
 
 def test_a_saved_scan_is_named_from_the_project():
@@ -249,13 +245,6 @@ def test_a_switched_off_scan_still_counts_towards_the_span():
     assert scans.span(state) == (0, 1600)
 
 
-def test_a_scan_from_before_ranges_spans_what_it_saw():
-    state = MMState()
-    state.scans = [ranged(0, detections=[Detection(3, 0, 0), Detection(40, 0, 0)])]
-
-    assert scans.span(state) == (3, 40)
-
-
 def test_a_scan_that_swept_nothing_is_left_out_of_the_span():
     state = MMState()
     state.scans = [ranged(0), ranged(1, "10-20")]
@@ -268,14 +257,4 @@ def test_a_range_with_holes_spans_its_outer_bounds():
 
 
 def test_what_a_scan_swept_is_said_as_it_was_typed():
-    assert scans.range_of(ranged(0, "0-100,200-300")) == "0-100,200-300"
-
-
-def test_a_scan_with_no_range_says_how_far_it_reached():
-    scan = ranged(0, detections=[Detection(3, 0, 0), Detection(40, 0, 0)])
-
-    assert scans.range_of(scan) == "3-40"
-
-
-def test_a_scan_with_nothing_at_all_says_nothing():
-    assert scans.range_of(ranged(0)) == ""
+    assert ranged(0, "0-100,200-300").scan_range == "0-100,200-300"

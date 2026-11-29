@@ -143,7 +143,7 @@ class MarimapperUI:
             try:
                 then(result, error)
             except (PipelineError, Busy) as failure:
-                self.notify_all(str(failure), error=True)
+                self.say(str(failure), error=True)
             except Exception:  # a failed job must not take the UI down
                 logging.exception("a background job failed")
 
@@ -151,7 +151,7 @@ class MarimapperUI:
             try:
                 self.apply(command)
             except (PipelineError, Busy) as error:
-                self.notify_all(str(error), error=True)
+                self.say(str(error), error=True)
             except Exception:  # a bad command must not take the UI down
                 logging.exception("%s failed", commands.describe(command))
 
@@ -193,7 +193,7 @@ class MarimapperUI:
         try:
             return work(*args)
         except (PipelineError, Busy) as failure:
-            self.notify_all(str(failure), error=True)
+            self.say(str(failure), error=True)
         except Exception:
             logging.exception("%s failed", what)
         return None
@@ -239,6 +239,7 @@ class MarimapperUI:
             self.state, self.mapping.reconstructed(), self.mapping.left_out()
         )
         self.camera_panel.render(self.state)
+        self.configure.render(self.state)
 
     def hardware_lost(self, reason: str = ""):
         """The camera or the backend has gone: the scan and Configure stop.
@@ -246,14 +247,15 @@ class MarimapperUI:
         self.scanning.halt(reason)
         self.configure.stop()
 
-    def notify_all(self, message: str, error: bool = False):
+    def say(self, message: str, error: bool = False):
+        """A notice in every browser, for a while."""
         clients = list(self.server.get_clients().values())
         if clients:
             notify(clients, message, color=Color.ERROR if error else Color.DEFAULT)
         logging.info("Marimapper UI: %s", message)
 
-    def tell_all(self, message: str) -> None:
-        """Like notify_all, but it stays up until OK: for what went wrong with a scan."""
+    def tell(self, message: str) -> None:
+        """Like say, but it stays up until OK: for what went wrong with a scan."""
         clients = list(self.server.get_clients().values())
         if clients:
             notify(clients, message, notification=False, modal=True)

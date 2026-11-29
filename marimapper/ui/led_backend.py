@@ -94,12 +94,12 @@ class LedBackend:
             state.upload_to = state.backend
 
         if has_camera:
-            self._app.notify_all(
+            self._app.say(
                 "Connected to the camera and the backend, "
                 f"which reports {led_count} LEDs."
             )
         else:
-            self._app.notify_all(
+            self._app.say(
                 f"Connected to the backend, which reports {led_count} LEDs. "
                 "Choose a camera under Camera to configure and scan."
             )
@@ -126,7 +126,7 @@ class LedBackend:
 
     def fell_over(self, event: PipelineStopped) -> None:
         self.gone(event.message)
-        self._app.notify_all(event.message, error=True)
+        self._app.say(event.message, error=True)
 
     def gone(self, reason: str = "") -> None:
         """Whichever way it went, nothing that needed it carries on."""
@@ -171,6 +171,6 @@ class LedBackend:
     def uploaded(self, _result, error) -> None:
         state = self._state
         if error is not None:
-            self._app.notify_all(f"Map upload failed: {error}", error=True)
+            self._app.say(f"Map upload failed: {error}", error=True)
             return
-        self._app.notify_all(f"Uploaded the map to {state.upload_to}")
+        self._app.say(f"Uploaded the map to {state.upload_to}")
