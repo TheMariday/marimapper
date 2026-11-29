@@ -1,19 +1,31 @@
+import logging
 import os
 import sys
 
+WEBSOCKET_LOGGER = "websockets.server"
+EMPTY_CONNECTION = "did not receive a valid HTTP request"
 
-def get_user_confirmation(prompt):  # pragma: no coverage
 
-    try:
-        uin = input(prompt)
+class _EmptyConnectionsAreNotErrors(logging.Filter):
+    """Drop the ERROR viser logs for an empty TCP connection (browsers and
+    Windows open them speculatively); leave every other websocket error.
+    """
 
-        while uin.lower() not in ("y", "n"):
-            uin = input(prompt)
+    def filter(self, record: logging.LogRecord) -> bool:
+        if "opening handshake failed" not in record.getMessage():
+            return True
 
-    except KeyboardInterrupt:
-        return False
+        error = record.exc_info[1] if record.exc_info else None
+        if error is None or EMPTY_CONNECTION not in str(error):
+            return True
 
-    return uin == "y"
+        return logging.getLogger(WEBSOCKET_LOGGER).level == logging.DEBUG
+
+
+def quieten_empty_websocket_connections() -> None:
+    logger = logging.getLogger(WEBSOCKET_LOGGER)
+    if not any(isinstance(f, _EmptyConnectionsAreNotErrors) for f in logger.filters):
+        logger.addFilter(_EmptyConnectionsAreNotErrors())
 
 
 class SupressLogging(object):
@@ -49,3 +61,32 @@ class SupressLogging(object):
 
         self.outnull_file.close()
         self.errnull_file.close()
+
+
+class Same:
+    """A cache key that is this very object, for things rebuilt rather than
+    changed in place: a reconstruction, a kept scan.
+
+    Equal only to a key for the same object, and holding it, so that while it
+    is cached its id can't be handed to another object -- which an id() key
+    alone allows, and then a new map looks already drawn.
+    """
+
+    __slots__ = ("obj",)
+
+    def __init__(self, obj):
+        self.obj = obj
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Same) and other.obj is self.obj
+
+    def __hash__(self) -> int:
+        return id(self.obj)
+
+    def __repr__(self) -> str:
+        return f"Same({type(self.obj).__name__} at {id(self.obj):#x})"
+
+
+def same_each(objects) -> tuple:
+    """A key for each of these objects, in order."""
+    return tuple(Same(obj) for obj in objects)

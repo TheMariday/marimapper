@@ -1,23 +1,22 @@
-import argparse
 import importlib.util
-from functools import partial
+from functools import lru_cache, partial
 from inspect import signature
 from pathlib import Path
 import os
 
 
-def custom_backend_factory(args: argparse.Namespace):
-    return partial(load_custom_backend, args.file)
+def factory(file, **values):
+    """values: what was typed into the boxes its settings asked for."""
+    return partial(load_custom_backend, Path(file), values)
 
 
-def custom_backend_set_args(parser):
-    parser.add_argument(
-        "file", type=Path, default=Path("my_backend.py"), help="The backend file"
-    )
+@lru_cache(maxsize=None)
+def load_custom_class(backend_file: Path):
+    """The Backend class in the file, without building one.
 
-
-def load_custom_backend(backend_file: Path):
-
+    Enough to ask what it offers -- a map download, say -- before anything
+    is connected. Read once per file.
+    """
     if not os.path.isfile(backend_file):
         raise RuntimeError(f"path {backend_file} does not exist")
 
@@ -29,7 +28,29 @@ def load_custom_backend(backend_file: Path):
 
     custom_backend_specs.loader.exec_module(custom_backend)
 
-    backend = custom_backend.Backend()
+    return custom_backend.Backend
+
+
+def settings_of(backend_file: Path) -> tuple:
+    """The boxes a custom Backend asks for in its settings attribute, if any.
+
+    Each is a Setting, or the same as a tuple: (name, label, default, hint).
+    A file that won't load asks for nothing; Connect says what's wrong with it.
+    """
+    from marimapper.ui.settings import Setting
+
+    try:
+        asked = getattr(load_custom_class(Path(backend_file)), "settings", ())
+        return tuple(
+            each if isinstance(each, Setting) else Setting(*each) for each in asked
+        )
+    except Exception:
+        return ()
+
+
+def load_custom_backend(backend_file: Path, values: dict = None):
+
+    backend = load_custom_class(Path(backend_file))(**(values or {}))
 
     check_backend(backend)
 

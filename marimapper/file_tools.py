@@ -1,5 +1,7 @@
+import math
 import os
-from marimapper.led import Point2D, LED3D, LED2D
+
+from marimapper.led import MAX_LED_ID, LED2D, LedMap
 import typing
 from pathlib import Path
 
@@ -12,10 +14,14 @@ def load_detections(filename: Path, view_id) -> typing.Optional[list[LED2D]]:
     if not filename.suffix == ".csv":
         return None
 
-    with open(filename, "r") as f:
+    # utf-8-sig: a spreadsheet saving it puts a byte-order mark before "index"
+    with open(filename, "r", encoding="utf-8-sig") as f:
         lines = f.readlines()
 
-    headings = lines[0].strip().split(",")
+    if not lines:
+        return None
+
+    headings = [heading.strip() for heading in lines[0].strip().split(",")]
 
     if headings != ["index", "u", "v"]:
         return None
@@ -23,7 +29,6 @@ def load_detections(filename: Path, view_id) -> typing.Optional[list[LED2D]]:
     leds = []
 
     for i in range(1, len(lines)):
-
         line = lines[i].strip().split(",")
 
         try:
@@ -33,53 +38,33 @@ def load_detections(filename: Path, view_id) -> typing.Optional[list[LED2D]]:
         except (IndexError, ValueError):
             continue
 
-        leds.append(LED2D(index, view_id, Point2D(u, v)))
+        # skip rows nobody could have scanned, and positions that aren't numbers
+        if not 0 <= index <= MAX_LED_ID:
+            continue
+        if not (math.isfinite(u) and math.isfinite(v)):
+            continue
+
+        leds.append(LED2D(index, view_id, u, v))
 
     return leds
 
 
-def get_all_2d_led_maps(directory: Path) -> list[LED2D]:
-    points = []
-
-    for view_id, filename in enumerate(sorted(os.listdir(directory))):
-        full_path = Path(directory, filename)
-
-        detections = load_detections(
-            full_path, view_id
-        )  # this is wrong < WHY DID I WRITE THIS???? IS IT NOT???
-
-        if detections is not None:
-            points.extend(detections)
-
-    return points
-
-
-def write_2d_leds_to_file(leds: list[LED2D], filename: Path):
-
+def leds_2d_csv(leds: list) -> str:
+    """index,u,v for anything with led_id, u and v: a scan's, or a flat map's."""
     lines = ["index,u,v"]
 
     for led in sorted(leds, key=lambda led_t: led_t.led_id):
-        lines.append(f"{led.led_id}," f"{led.point.u():f}," f"{led.point.v():f}")
+        lines.append(f"{led.led_id},{led.u:f},{led.v:f}")
 
-    with open(filename, "w") as f:
-        f.write("\n".join(lines))
+    return "\n".join(lines)
 
 
-def write_3d_leds_to_file(leds: list[LED3D], filename: Path):
-
+def leds_3d_csv(led_map: LedMap) -> str:
     lines = ["index,x,y,z,xn,yn,zn,error"]
+    rows = zip(
+        led_map.ids, led_map.positions, led_map.normals, led_map.errors, strict=True
+    )
+    for led_id, (x, y, z), (xn, yn, zn), error in rows:
+        lines.append(f"{led_id},{x:f},{y:f},{z:f},{xn:f},{yn:f},{zn:f},{error:f}")
 
-    for led in sorted(leds, key=lambda led_t: led_t.led_id):
-        lines.append(
-            f"{led.led_id},"
-            f"{led.point.position[0]:f},"
-            f"{led.point.position[1]:f},"
-            f"{led.point.position[2]:f},"
-            f"{led.point.normal[0]:f},"
-            f"{led.point.normal[1]:f},"
-            f"{led.point.normal[2]:f},"
-            f"{led.point.error:f}"
-        )
-
-    with open(filename, "w") as f:
-        f.write("\n".join(lines))
+    return "\n".join(lines)

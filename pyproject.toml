@@ -5,17 +5,17 @@ build-backend = "hatchling.build"
 
 [project]
 name = "marimapper"
-version = "V3.5.0"
+version = "V4.0.0"
 
 dependencies = [
     "numpy",
     "opencv-python",
-    "tqdm",
-    "open3d",
+    "viser==1.1.1",      # the UI leans on its tab and shutdown behaviour, which changed in 1.1
     "pycolmap==3.11.1", # 2 track is broken on > 3.12. see https://github.com/TheMariday/marimapper/issues/79
     "pyserial",          # required by fcmega
-    "pixelblaze-client", # required by pixelblaze
-    "requests"           # required by wled
+    "pixelblaze-client", # required by pixelblaze, imported only once one connects
+    "requests",          # required by wled
+    "cv2-enumerate-cameras>=1.4.0",
 ]
 
 classifiers = [
@@ -37,9 +37,7 @@ license = {file = "LICENSE"}
 develop = [
     "pytest",
     "pytest-cov",
-    "black",
-    "flake8",
-    "flake8-bugbear"
+    "ruff",
     ]
 
 [project.urls]
@@ -48,10 +46,7 @@ Documentation = "https://github.com/themariday/marimapper"
 Repository = "https://github.com/themariday/marimapper.git"
 
 [project.scripts]
-marimapper = "marimapper.scripts.scanner_cli:main"
-marimapper_check_camera = "marimapper.scripts.check_camera_cli:main"
-marimapper_check_backend ="marimapper.scripts.check_backend_cli:main"
-marimapper_upload_mapping_to_pixelblaze = "marimapper.scripts.upload_map_to_pixelblaze_cli:main"
+marimapper = "marimapper.ui.app:main"
 
 
 [tool.coverage.run]
@@ -59,16 +54,20 @@ omit = [
     "*/__init__.py",
     "*/__main__.py",
     "marimapper/backends/*",
-    "marimapper/scripts/*",
-    "marimapper/pycolmap_tools/*",
     ".venv/*"
     ]
 
-[tool.black]
-exclude = '''
-(/(
-    | venv
-    | .venv
-    | marimapper/pycolmap_tools
-)/)
-'''
+[tool.ruff]
+# what black formatted to; long strings and comments may run to the lint limit
+line-length = 88
+target-version = "py312"
+extend-exclude = ["test/MariMapper-Test-Data"]
+
+[tool.ruff.lint]
+# flake8's pycodestyle and pyflakes checks, and bugbear, as before
+select = ["E", "W", "F", "B"]
+# imports below code: pixelblaze's warning filter and test helpers need it
+ignore = ["E402"]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 127

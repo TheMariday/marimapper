@@ -2,11 +2,10 @@ name: Windows
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "V4" ]
     paths-ignore:
       - "README.md"
       - "docs/**"
-      - "marimapper/scripts/**"
   pull_request:
     branches: [ "main" ]
 

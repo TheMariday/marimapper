@@ -1,92 +1,98 @@
+import numpy as np
+
+from marimapper import palette
 from marimapper.led import (
-    LED3D,
-    remove_duplicates,
+    LEDInfo,
+    LedMap,
+    View,
+    add_normals,
     fill_gaps,
-    get_led,
-    get_next,
-    LED2D,
-    last_view,
-    Point2D,
-    Colors,
+    get_color,
+    merge_duplicates,
 )
 
 
-def test_remove_duplicates():
+def test_an_led_placed_twice_is_merged_between_the_two():
+    ids, positions, errors, kinds, seen_from = merge_duplicates(
+        [0, 0, 1],
+        [(0, 0, 0), (1, 0, 0), (5, 0, 0)],
+        [1.0, 2.0, 0.5],
+        [(0,), (1,), (0,)],
+    )
 
-    led_0 = LED3D(0)
-    led_0.point.set_position(0, 0, 0)
-    led_1 = LED3D(0)
-    led_0.point.set_position(1, 0, 0)
-
-    removed_duplicates = remove_duplicates([led_0, led_1])
-
-    assert len(removed_duplicates) == 1
-
-    merged_pos = removed_duplicates[0].point.position
-    assert merged_pos[0] == 0.5
-    assert merged_pos[1] == 0
-    assert merged_pos[2] == 0
+    assert list(ids) == [0, 1]
+    assert list(positions[0]) == [0.5, 0, 0]
+    assert errors[0] == 3.0, "errors add"
+    assert [LEDInfo(k) for k in kinds] == [LEDInfo.MERGED, LEDInfo.RECONSTRUCTED]
+    assert seen_from == ((0, 1), (0,))
 
 
-def test_fill_gaps():
+def test_a_gap_is_filled_evenly_between_its_ends():
+    led_map = fill_gaps(LedMap.of({0: (0, 0, 0), 6: (6, 0, 0)}))
 
-    led_0 = LED3D(0)
-    led_0.point.set_position(0, 0, 0)
-    led_6 = LED3D(6)
-    led_6.point.set_position(6, 0, 0)
-
-    leds = [led_0, led_6]
-    fill_gaps(leds)
-
-    assert len(leds) == 7
-
-    for led_id in range(7):
-        assert get_led(leds, led_id).point.position[0] == led_id
+    assert list(led_map.ids) == list(range(7))
+    assert list(led_map.positions[:, 0]) == list(range(7))
+    assert [led_map.info()[i] for i in (0, 3, 6)] == [
+        LEDInfo.RECONSTRUCTED,
+        LEDInfo.INTERPOLATED,
+        LEDInfo.RECONSTRUCTED,
+    ]
 
 
-def test_get_color():
+def test_a_gap_whose_ends_are_too_far_apart_is_left():
+    led_map = fill_gaps(LedMap.of({0: (0, 0, 0), 2: (9, 0, 0)}))
 
-    led = LED3D(0)
-
-    assert led.get_color() == Colors.BLUE
-
-    interpolated_led = LED3D(0)
-    interpolated_led.interpolated = True
-
-    assert interpolated_led.get_color() == Colors.AQUA
-
-    merged_led = LED3D(0)
-    merged_led.merged = True
-
-    assert merged_led.get_color() == Colors.AQUA
+    assert list(led_map.ids) == [0, 2]
 
 
-def test_get_led():
-    leds = [LED3D(0), LED3D(1), LED3D(2)]
+def test_a_gap_longer_than_allowed_is_left():
+    led_map = fill_gaps(LedMap.of({0: (0, 0, 0), 9: (9, 0, 0)}), max_missing=5)
 
-    assert get_led(leds, 0) == leds[0]
-
-    assert get_led(leds, 2) == leds[2]
-
-    assert get_led(leds, 5) is None
+    assert list(led_map.ids) == [0, 9]
 
 
-def test_get_next():
+def test_a_filled_led_was_seen_from_where_its_ends_were():
+    led_map = fill_gaps(
+        LedMap.of({0: (0, 0, 0), 2: (2, 0, 0)}, seen_from={0: (3,), 2: (4,)})
+    )
 
-    led_1 = LED3D(led_id=1)
-    led_2 = LED3D(led_id=2)
-    led_3 = LED3D(led_id=3)
-    led_5 = LED3D(led_id=5)
-
-    leds = [led_5, led_3, led_2, led_1]
-
-    assert get_next(led_1, leds) == led_2
-    assert get_next(led_5, leds) is None
-    assert get_next(led_2, leds) == led_3
+    assert led_map.seen_from[1] == (3, 4)
 
 
-def test_last_view():
-    led_1 = LED2D(led_id=1, view_id=1, point=Point2D(0.0, 0.0))
-    led_2 = LED2D(led_id=2, view_id=2, point=Point2D(0.0, 0.0))
+def test_a_normal_points_at_the_cameras_that_saw_it():
+    cameras = [View(0, np.array([0.0, 0.0, 10.0])), View(1, np.array([0.0, 10.0, 0.0]))]
+    led_map = add_normals(
+        LedMap.of({0: (0, 0, 0), 1: (0, 0, 0)}, cameras, seen_from={0: (0,), 1: (0, 1)})
+    )
 
-    assert last_view([led_1, led_2]) == 2
+    assert np.allclose(led_map.normals[0], [0, 0, 1])
+    assert np.allclose(led_map.normals[1], np.array([0, 1, 1]) / np.sqrt(2))
+
+
+def test_each_kind_is_drawn_in_its_colour():
+    led_map = LedMap.of(
+        {0: (0, 0, 0), 1: (1, 0, 0), 2: (2, 0, 0)},
+        kinds={1: LEDInfo.INTERPOLATED, 2: LEDInfo.MERGED},
+    )
+
+    assert [tuple(c) for c in led_map.colors()] == [
+        palette.GREEN,
+        palette.BLUE,
+        palette.BLUE,
+    ]
+    assert get_color(LEDInfo.NONE) == palette.GREY
+
+
+def test_merged_and_gap_filled_leds_look_alike():
+    """Both blue: neither is a clean reconstruction."""
+    assert get_color(LEDInfo.INTERPOLATED) == get_color(LEDInfo.MERGED)
+
+
+def test_a_map_counts_its_kinds():
+    led_map = LedMap.of(
+        {0: (0, 0, 0), 1: (1, 0, 0), 2: (2, 0, 0)}, kinds={1: LEDInfo.INTERPOLATED}
+    )
+
+    assert led_map.count(LEDInfo.INTERPOLATED) == 1
+    assert led_map.count(LEDInfo.RECONSTRUCTED) == 2
+    assert len(LedMap.empty()) == 0

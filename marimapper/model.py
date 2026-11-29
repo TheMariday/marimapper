@@ -1,43 +1,82 @@
-import os
+"""Reading back what colmap solved, as marimapper's LEDs and views."""
+
 from pathlib import Path
-from marimapper.pycolmap_tools.read_write_model import (
-    qvec2rotmat,
-    read_images_binary,
-    read_points3D_binary,
-)
 
-from marimapper.led import LED3D, View
-from marimapper.led import remove_duplicates
+import numpy as np
+import pycolmap
+import viser.transforms as viser_transforms
+
+from marimapper.led import LedMap, View, merge_duplicates
+
+# colmap stores world-to-camera; the scene wants where the camera was
+WXYZ = [3, 0, 1, 2]  # pycolmap gives quaternions xyzw; viser wants wxyz
+
+# colmap's world is y-down; the scene is y-up. A half turn about x stands
+# the map up (a turn, not a mirror), here so exports are upright too.
+UPRIGHT = viser_transforms.SO3(np.array([0.0, 1.0, 0.0, 0.0]))
 
 
-def binary_to_led_map_3d(path: Path) -> list[LED3D]:
+def view_for(image: pycolmap.Image) -> View:
+    """Where one scan's camera turned out to be. colmap ids are view_id + 1."""
+    world_from_camera = image.cam_from_world.inverse()
+    rotation = viser_transforms.SO3(np.asarray(world_from_camera.rotation.quat)[WXYZ])
 
-    points_bin = read_points3D_binary(os.path.join(path, "0", "points3D.bin"))
-    images_bin = read_images_binary(os.path.join(path, "0", "images.bin"))
+    return View(
+        image.image_id - 1,
+        UPRIGHT.apply(np.asarray(world_from_camera.translation)),
+        tuple(float(w) for w in (UPRIGHT @ rotation).wxyz),
+    )
 
-    views = {}
-    leds = []
 
-    for img in images_bin.values():
+def face_as_first_scan(reconstruction: pycolmap.Reconstruction) -> None:
+    """Turn the map as the lowest-numbered placed scan's camera saw it.
 
-        rotation = qvec2rotmat(img.qvec).T
-        translation = -rotation @ img.tvec
+    colmap orients a map as the first camera of the pair it starts from, and
+    adding a scan can change that pair: on the example, the whole map turned
+    137 degrees from one rebuild to the next. Turned so the same scan's camera
+    faces the same way every time, the map holds still as scans are added,
+    and a turn set with the handle stays right.
+    """
+    placed = reconstruction.reg_image_ids()
+    if not placed:
+        return
+    pose = reconstruction.images[min(placed)].cam_from_world
+    reconstruction.transform(pycolmap.Sim3d(1.0, pose.rotation, pose.translation))
 
-        views[img.id] = (img.id, translation, rotation)
 
-    for (
-        led_data
-    ) in points_bin.values():  # this will overwrite previous data! needs filtering
-        led_id = led_data.point2D_idxs[0]
+def binary_to_led_map_3d(path: Path) -> LedMap:
+    reconstruction = pycolmap.Reconstruction(str(Path(path, "0")))
+    face_as_first_scan(reconstruction)
 
-        led = LED3D(led_id)
+    points = list(reconstruction.points3D.values())
+    if not points:
+        return LedMap.empty()
 
-        led.point.position = led_data.xyz
-        led.point.error = led_data.error
-        led.views = [View(*views[view_id]) for view_id in led_data.image_ids]
+    # a keypoint is filed at its LED's index, so the index is the LED
+    ids = [int(point.track.elements[0].point2D_idx) for point in points]
+    positions = UPRIGHT.apply(np.array([point.xyz for point in points]))
+    errors = [float(point.error) for point in points]
+    seen_from = [
+        tuple(element.image_id - 1 for element in point.track.elements)
+        for point in points
+    ]
+    ids, positions, errors, kinds, seen_from = merge_duplicates(
+        ids, positions, errors, seen_from
+    )
 
-        leds.append(led)
-
-    leds = remove_duplicates(leds)
-
-    return leds
+    # the cameras that placed something: colmap's image ids are view ids + 1
+    placed = {view for views in seen_from for view in views}
+    cameras = {
+        image.image_id - 1: view_for(image)
+        for image in reconstruction.images.values()
+        if image.image_id - 1 in placed
+    }
+    return LedMap(
+        ids=ids,
+        positions=positions,
+        normals=np.zeros_like(positions),
+        errors=errors,
+        kinds=kinds,
+        cameras=cameras,
+        seen_from=seen_from,
+    )
