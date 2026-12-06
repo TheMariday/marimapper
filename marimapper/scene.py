@@ -82,6 +82,18 @@ class UnplacedView:
     dot_colors: object = None
 
 
+# what the View folder's sliders reach: (smallest, largest). Never 0: a
+# camera scaled to nothing spaces the parked row by nothing, and divides by it
+CAMERA_SCALES = (0.1, 3.0)
+LABEL_SCALES = (0.25, 3.0)
+
+
+def within(value: float, limits: tuple) -> float:
+    """value, held to (smallest, largest)."""
+    low, high = limits
+    return min(max(float(value), low), high)
+
+
 @dataclass(frozen=True)
 class Shown:
     """Which parts of the scene are drawn: the Reconstruction tab's View folder.
@@ -94,6 +106,13 @@ class Shown:
     floor_grid: bool = True  # and the origin's axes
     camera_scale: float = 1.0  # of each camera and its dots, not its name
     label_scale: float = 1.0  # of each camera's name, on screen
+
+    def __post_init__(self):
+        """A box typed into passes through 0 on its way to 0.1: held in range."""
+        object.__setattr__(
+            self, "camera_scale", within(self.camera_scale, CAMERA_SCALES)
+        )
+        object.__setattr__(self, "label_scale", within(self.label_scale, LABEL_SCALES))
 
 
 def camera_color(view: UnplacedView, placed: bool = False) -> tuple:

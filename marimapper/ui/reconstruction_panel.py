@@ -3,6 +3,7 @@
 import viser
 
 from marimapper.database_populator import CAMERA_MODELS, DEFAULT_CAMERA_MODEL
+from marimapper.scene import CAMERA_SCALES, LABEL_SCALES, within
 from marimapper.ui.custom_ui_elements import bind, set_value
 from marimapper.ui.state import MMState
 from marimapper.ui.status_strip import StatusStrip
@@ -145,16 +146,16 @@ class ReconstructionPanel:
             }
             self.camera_scale_slider = gui.add_slider(
                 "Camera scale",
-                min=0.1,
-                max=3.0,
+                min=CAMERA_SCALES[0],
+                max=CAMERA_SCALES[1],
                 step=0.1,
                 initial_value=state.camera_scale,
                 hint="How big each camera is drawn, with the LEDs it saw.",
             )
             self.label_scale_slider = gui.add_slider(
                 "Label scale",
-                min=0.25,
-                max=3.0,
+                min=LABEL_SCALES[0],
+                max=LABEL_SCALES[1],
                 step=0.25,
                 initial_value=state.label_scale,
                 hint="How big each camera's name is drawn.",
@@ -163,8 +164,19 @@ class ReconstructionPanel:
         bind(self.gap_fill_number, state, "led_fill")
         for field_name, checkbox in self.view_checkboxes.items():
             bind(checkbox, state, field_name)
-        bind(self.camera_scale_slider, state, "camera_scale")
-        bind(self.label_scale_slider, state, "label_scale")
+        # its number box takes anything typed, 0 on the way to 0.1 included
+        bind(
+            self.camera_scale_slider,
+            state,
+            "camera_scale",
+            lambda value: within(value, CAMERA_SCALES),
+        )
+        bind(
+            self.label_scale_slider,
+            state,
+            "label_scale",
+            lambda value: within(value, LABEL_SCALES),
+        )
         bind(self.spacing_error_number, state, "interpolation_max_error")
         bind(self.camera_model_dropdown, state, "camera_model", model_from)
 

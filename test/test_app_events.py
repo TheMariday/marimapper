@@ -1436,6 +1436,18 @@ def test_dragging_the_handle_reaches_the_state(app):
     assert app.state.map_transform == Transform(position=(1.0, 2.0, 3.0))
 
 
+def test_a_save_says_where_it_went(app, caplog):
+    import logging
+
+    from marimapper.ui import project
+
+    app.projects.started("where-to")
+    with caplog.at_level(logging.INFO):
+        app.projects.save()
+
+    assert str(project.path_for("where-to")) in caplog.text
+
+
 def test_a_drag_is_saved_without_anyone_asking(app):
     app.projects.started("turned")
 
@@ -2054,6 +2066,17 @@ def test_the_view_folder_shows_the_project_s_choices(app):
     assert panel.view_checkboxes["show_strips"].value is False
     assert panel.view_checkboxes["show_normals"].value is True
     assert panel.camera_scale_slider.value == 2.0
+
+
+def test_a_scale_typed_out_of_range_is_kept_in_it(app):
+    from types import SimpleNamespace
+
+    slider = app.sidebar.reconstruction.camera_scale_slider
+    slider.value = 0.0
+    for callback in slider._impl.update_cb:
+        callback(SimpleNamespace(client=object(), target=slider))
+
+    assert app.state.camera_scale == 0.1
 
 
 def test_cameras_off_greys_out_what_only_cameras_have(app):

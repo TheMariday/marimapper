@@ -95,7 +95,7 @@ class Projects:
     def load(self, name: str) -> None:
         """Open a saved project, once the backend is down."""
         self.refuse_while_scanning()
-        logging.info("Marimapper UI loading project")
+        logging.info("Marimapper UI loading project %s", name)
         self.save_before_leaving()
         self._app.led_backend.disconnect(then=lambda: self.opened(name))
 
@@ -116,7 +116,7 @@ class Projects:
         self.switched(name)
         # the map is never saved, so build one whatever auto-reconstruct says
         self._app.mapping.reconstruct_now()
-        logging.info("Marimapper UI loaded project")
+        logging.info("Marimapper UI loaded project from %s", project.path_for(name))
 
     def started(self, name: str) -> None:
         self._state.load_json(MMState().to_json())
@@ -213,7 +213,9 @@ class Projects:
         if self._save_failing:
             self._app.say(f"Saved {self._state.name} again.")
         self._save_failing = False
-        logging.info("Marimapper UI saved project")
+        logging.info(
+            "Marimapper UI saved project to %s", project.path_for(self._state.name)
+        )
         return True
 
     def tick(self) -> None:

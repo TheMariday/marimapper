@@ -869,3 +869,19 @@ def test_camera_scale_keeps_the_dots_on_the_bigger_image_plane():
         sizes.append(np.asarray(scene.made["/map/0/views/3/dots"]["points"]))
 
     assert np.allclose(sizes[1], sizes[0] * 2)
+
+
+@pytest.mark.parametrize("typed", [0.0, -1.0, 0.05])
+def test_a_camera_scale_of_nothing_still_draws_the_parked_row(typed):
+    """Typing 0.1 into the slider's box sends 0 first: that used to divide by zero."""
+    from marimapper.scene import CAMERA_SCALES, SceneRenderer, Shown
+
+    scene = Scene()
+    renderer = SceneRenderer(scene)
+    shown = Shown(camera_scale=typed, label_scale=0.0)
+
+    renderer.render(LedMap.empty(), unplaced=[UnplacedView(5)], shown=shown)
+
+    assert shown.camera_scale == CAMERA_SCALES[0]
+    assert shown.label_scale > 0
+    assert "/parked/unplaced/5/camera" in scene.made
