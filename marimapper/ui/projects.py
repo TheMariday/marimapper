@@ -34,7 +34,8 @@ def span(detections: list) -> str:
     return f"{min(found)}-{max(found)}"
 
 
-def scan_from(path: Path, view_id: int) -> Scan:
+def scan_from(path: Path, view_id: int, taken_at: float | None = None) -> Scan:
+    """taken_at: when to name it for; the file's time if not given."""
     try:
         leds = load_detections(path, view_id)
     except (OSError, UnicodeDecodeError):  # unreadable, or not text: not a map
@@ -46,7 +47,7 @@ def scan_from(path: Path, view_id: int) -> Scan:
     return Scan(
         view_id=view_id,
         # named for when it was taken: the file's time is as near as we get
-        label=scans.named_at(path.stat().st_mtime),
+        label=scans.named_at(path.stat().st_mtime if taken_at is None else taken_at),
         scan_range=span(detections),
         detections=detections,
     )
@@ -59,10 +60,17 @@ def scans_from(directory) -> list:
         raise NothingToImport(f"{directory} is not a directory")
 
     found = []
+    last = None  # when the last one found is named for
     for path in sorted(directory.glob("*.csv")):
-        scan = scan_from(path, len(found))
+        # files copied together share a time: a second after the last keeps
+        # every name its own
+        taken_at = path.stat().st_mtime
+        if last is not None:
+            taken_at = max(taken_at, last + 1)
+        scan = scan_from(path, len(found), taken_at)
         if scan is not None:
             found.append(scan)
+            last = taken_at
 
     if not found:
         raise NothingToImport(f"No 2D maps in {directory}")

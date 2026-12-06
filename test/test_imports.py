@@ -74,6 +74,41 @@ def test_a_scan_is_named_for_when_its_file_was_written(tmp_path):
     assert scan.label == scans.named_at(taken) == "14 Mar 09:26:53"
 
 
+def test_files_written_together_are_named_a_second_apart(tmp_path):
+    """Copied or checked out at once, they share a time, and would share a name."""
+    import os
+    import time
+
+    taken = time.mktime((2026, 3, 14, 9, 26, 53, 0, 0, -1))
+    for index in range(3):
+        path = a_map(tmp_path / f"led_map_2d_{index}.csv", [f"{index},0.1,0.1"])
+        os.utime(path, (taken, taken))
+
+    found = imports.scans_from(tmp_path)
+
+    assert [scan.label for scan in found] == [
+        "14 Mar 09:26:53",
+        "14 Mar 09:26:54",
+        "14 Mar 09:26:55",
+    ]
+
+
+def test_files_written_apart_keep_their_own_times(tmp_path):
+    import os
+    import time
+
+    from marimapper.ui import scans
+
+    times = [time.mktime((2026, 3, 14, 9, minute, 0, 0, 0, -1)) for minute in (1, 5)]
+    for index, taken in enumerate(times):
+        path = a_map(tmp_path / f"led_map_2d_{index}.csv", [f"{index},0.1,0.1"])
+        os.utime(path, (taken, taken))
+
+    found = imports.scans_from(tmp_path)
+
+    assert [scan.label for scan in found] == [scans.named_at(t) for t in times]
+
+
 def test_the_detections_come_through_as_they_were(tmp_path):
     a_map(tmp_path / "led_map_2d_0.csv", ["7,0.25,0.75"])
 

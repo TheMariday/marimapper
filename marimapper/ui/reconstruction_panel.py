@@ -28,6 +28,20 @@ DISTORTION_LEVELS = {
 MODEL_FOR_LEVEL = {level: model for model, level in DISTORTION_LEVELS.items()}
 
 
+# the View folder: (project field, checkbox label, hint)
+VIEW_TOGGLES = (
+    (
+        "show_cameras",
+        "Cameras",
+        "Every scan's camera, with the LEDs it saw and its name.",
+    ),
+    ("show_camera_names", "Camera names", "Each camera's scan name."),
+    ("show_strips", "Strips", "Lines joining each LED to the next along the strip."),
+    ("show_normals", "Normals", "Which way each LED faces."),
+    ("show_floor_grid", "Floor grid", "The floor grid and the origin's axes."),
+)
+
+
 def model_label(model: str) -> str:
     """The camera model as the dropdown offers it: the default says so."""
     label = DISTORTION_LEVELS.get(model, model)
@@ -121,7 +135,36 @@ class ReconstructionPanel:
                 hint="Puts the map back where the reconstruction left it.",
             )
 
+        with gui.add_folder("View"):
+            # field on the project -> its checkbox
+            self.view_checkboxes = {
+                field_name: gui.add_checkbox(
+                    label, getattr(state, field_name), hint=hint
+                )
+                for field_name, label, hint in VIEW_TOGGLES
+            }
+            self.camera_scale_slider = gui.add_slider(
+                "Camera scale",
+                min=0.1,
+                max=3.0,
+                step=0.1,
+                initial_value=state.camera_scale,
+                hint="How big each camera is drawn, with the LEDs it saw.",
+            )
+            self.label_scale_slider = gui.add_slider(
+                "Label scale",
+                min=0.25,
+                max=3.0,
+                step=0.25,
+                initial_value=state.label_scale,
+                hint="How big each camera's name is drawn.",
+            )
+
         bind(self.gap_fill_number, state, "led_fill")
+        for field_name, checkbox in self.view_checkboxes.items():
+            bind(checkbox, state, field_name)
+        bind(self.camera_scale_slider, state, "camera_scale")
+        bind(self.label_scale_slider, state, "label_scale")
         bind(self.spacing_error_number, state, "interpolation_max_error")
         bind(self.camera_model_dropdown, state, "camera_model", model_from)
 
@@ -151,3 +194,14 @@ class ReconstructionPanel:
         set_value(self.camera_model_dropdown, model_label(state.camera_model))
 
         self.reset_transform_button.disabled = state.map_transform.is_identity()
+
+        for field_name, checkbox in self.view_checkboxes.items():
+            set_value(checkbox, getattr(state, field_name))
+        # no cameras, no names to show on them
+        self.view_checkboxes["show_camera_names"].disabled = not state.show_cameras
+        set_value(self.camera_scale_slider, state.camera_scale)
+        set_value(self.label_scale_slider, state.label_scale)
+        self.camera_scale_slider.disabled = not state.show_cameras
+        self.label_scale_slider.disabled = not (
+            state.show_cameras and state.show_camera_names
+        )

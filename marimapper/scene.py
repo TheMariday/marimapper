@@ -82,6 +82,20 @@ class UnplacedView:
     dot_colors: object = None
 
 
+@dataclass(frozen=True)
+class Shown:
+    """Which parts of the scene are drawn: the Reconstruction tab's View folder.
+    cameras covers every camera, placed or parked, with its dots and name."""
+
+    cameras: bool = True
+    camera_names: bool = True
+    strips: bool = True
+    normals: bool = True
+    floor_grid: bool = True  # and the origin's axes
+    camera_scale: float = 1.0  # of each camera and its dots, not its name
+    label_scale: float = 1.0  # of each camera's name, on screen
+
+
 def camera_color(view: UnplacedView, placed: bool = False) -> tuple:
     """The camera's outline: off, placed, or why it is not."""
     if view.disabled:
@@ -189,10 +203,14 @@ class SceneRenderer:
         self._map_nodes: set = set()  # what draw_map last put up
         self._gizmos: dict = {}
         self._handle_shown: dict = {}  # map index -> whether its handle shows
+        self._camera_scale = 1.0  # what each camera and its dots are scaled by
+        self._label_scale = 1.0
+        self._names_shown = True  # whether cameras carry their scan's name
 
         scene.set_up_direction("+y")
-        scene.add_frame("/origin", axes_length=1.0, axes_radius=0.01)
-        scene.add_grid(
+        self._floor_shown = True
+        self._origin = scene.add_frame("/origin", axes_length=1.0, axes_radius=0.01)
+        self._floor = scene.add_grid(
             "/floor",
             width=GRID_SIZE,
             height=GRID_SIZE,
@@ -263,8 +281,9 @@ class SceneRenderer:
         seen=None,
         map_index: int = 0,
         disabled=(),
+        shown: Shown = Shown(),
     ):
-        """Draw the map and every scan's camera.
+        """Draw the map and every scan's camera, as far as `shown` says.
 
         `seen` is what each enabled scan saw, by view id: a placed camera
         missing from it is a scan turned off since the map was built, which
@@ -273,8 +292,17 @@ class SceneRenderer:
         wanted: set = set()
         root = map_path(map_index)
         self.show_handle(bool(len(leds)), map_index)
+        self.show_floor(shown.floor_grid)
+        self._names_shown = shown.camera_names
+        self._camera_scale = shown.camera_scale
+        self._label_scale = shown.label_scale
 
-        for view in leds.cameras.values():
+        if not shown.cameras:  # none of them, placed or parked
+            leds_cameras, unplaced, disabled = (), (), ()
+        else:
+            leds_cameras = leds.cameras.values()
+
+        for view in leds_cameras:
             scan = seen.get(view.view_id) if seen is not None else None
             if seen is not None and scan is None:
                 continue  # turned off since this map was built
@@ -286,7 +314,8 @@ class SceneRenderer:
                 camera_color(scan, placed=True) if scan is not None else PLACED_COLOR,
             )
 
-        spacing = row_spacing(self._camera_fov)
+        # bigger cameras, further apart, so they don't overlap
+        spacing = row_spacing(self._camera_fov) * shown.camera_scale
         for index, view in enumerate(unplaced):
             wanted |= self.put_camera(
                 f"{PARKED_ROOT}/unplaced/{view.view_id}",
@@ -306,7 +335,11 @@ class SceneRenderer:
 
         if len(leds):
             # a reconstruction is a new list each time: which list says if it changed
-            self._put(f"{root}/map", Same(leds), lambda: self.draw_map(leds, root))
+            self._put(
+                f"{root}/map",
+                (Same(leds), shown.strips, shown.normals),
+                lambda: self.draw_map(leds, root, shown),
+            )
             wanted.update(self._map_nodes)
 
         # a camera's dots and name before the camera, and it before its frame
@@ -318,6 +351,14 @@ class SceneRenderer:
             self._drawn.pop(f"{root}/map", None)
 
         self._paths = wanted
+
+    def show_floor(self, shown: bool) -> None:
+        """The grid and the origin's axes, hidden rather than removed."""
+        if self._floor_shown == shown:
+            return  # each of these is a message to every browser
+        self._floor.visible = shown
+        self._origin.visible = shown
+        self._floor_shown = shown
 
     def place(self, path: str, position, wxyz) -> None:
         """The frame a camera hangs in, made once and moved after.
@@ -342,14 +383,16 @@ class SceneRenderer:
         self.place(path, position, wxyz)
         camera = f"{path}/camera"
         thickness = camera_thickness(scan)
+        # sized here, not by its frame: viser scales a frame's axes, not its children
+        scale = self._camera_scale
         self._put(
             camera,
-            ("camera", color, thickness),
+            ("camera", color, thickness, scale),
             lambda: self._scene.add_camera_frustum(
                 camera,
                 fov=np.deg2rad(self._camera_fov),
                 aspect=1.0,  # the reconstruction camera model is square
-                scale=FRUSTUM_SCALE,
+                scale=FRUSTUM_SCALE * scale,
                 color=color,
                 thickness=thickness,
             ),
@@ -374,29 +417,35 @@ class SceneRenderer:
             shades = colors.tobytes() if isinstance(colors, np.ndarray) else colors
             self._put(
                 dots,
-                ("dots", len(scan.detections), scan.label, shades),
+                ("dots", len(scan.detections), scan.label, shades, self._camera_scale),
                 lambda: self._scene.add_point_cloud(
                     dots,
-                    points=dot_positions(scan.detections, self._camera_fov),
+                    # on the image plane of a frustum this much bigger
+                    points=dot_positions(scan.detections, self._camera_fov)
+                    * self._camera_scale,
                     colors=colors,
                     point_size=DOT_SIZE,
                 ),
             )
             paths.add(dots)
 
-        if scan.label:
+        if scan.label and self._names_shown:
             name = f"{frame}/name"
             # at the camera, in its frame: viser's labels break given a position
             self._put(
                 name,
-                ("name", scan.label),
-                lambda: self._scene.add_label(name, scan.label),
+                ("name", scan.label, self._label_scale),
+                lambda: self._scene.add_label(
+                    name, scan.label, font_screen_scale=self._label_scale
+                ),
             )
             paths.add(name)
 
         return paths
 
-    def draw_map(self, leds: LedMap, root: str) -> None:
+    def draw_map(self, leds: LedMap, root: str, shown: Shown = Shown()) -> None:
+        """The LEDs, and their normals and strips if shown. A part left out
+        is not in _map_nodes, so render takes it down."""
         positions = leds.positions
 
         self._scene.add_point_cloud(
@@ -405,16 +454,18 @@ class SceneRenderer:
             colors=leds.colors(),
             point_size=POINT_SIZE,
         )
+        self._map_nodes = {f"{root}/leds"}
 
-        normals = leds.normals * NORMAL_LENGTH
-        self._scene.add_line_segments(
-            f"{root}/normals",
-            points=np.stack([positions, positions + normals], axis=1),
-            colors=(255, 255, 255),
-        )
+        if shown.normals:
+            normals = leds.normals * NORMAL_LENGTH
+            self._scene.add_line_segments(
+                f"{root}/normals",
+                points=np.stack([positions, positions + normals], axis=1),
+                colors=(255, 255, 255),
+            )
+            self._map_nodes.add(f"{root}/normals")
 
-        self._map_nodes = {f"{root}/leds", f"{root}/normals"}
-        segments = strip_segments(leds)
+        segments = strip_segments(leds) if shown.strips else ()
         if len(segments):
             self._scene.add_line_segments(
                 f"{root}/strips",

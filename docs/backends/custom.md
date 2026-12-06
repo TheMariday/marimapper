@@ -8,7 +8,6 @@ Open a new python file called `my_backend.py` and copy the below stub into it.
 
 ```python
 class Backend:
-
     def __init__(self):
         # connect to some device here!
         pass
@@ -41,7 +40,7 @@ Then press **Configure** and your chosen LED should blink. If it does, you're re
 
 If your controller supports uploading a completed 3D map, add the following function.
 
-This adds an **Upload map to my_backend** button on the **File** tab, for when your map is complete.
+This adds an **Upload map** button under **File** → **Backend export** when your backend is picked, for when your map is complete.
 
 ```python
     def upload_map(self, positions: dict) -> None:
@@ -52,7 +51,7 @@ This adds an **Upload map to my_backend** button on the **File** tab, for when y
 
 You can also add a function to handle exporting the 3D map as a file.
 
-This is useful if you cannot upload the map directly, and adds a **my_backend map** button under **File** → **Export**.
+This is useful if you cannot upload the map directly, and adds a **Download map** button under **File** → **Backend export** when your backend is picked.
 
 ```python
     @staticmethod
@@ -70,6 +69,9 @@ The map comes out the way it's turned in the 3D view, so line it up under **Orie
 Add either of these to your `Backend` and marimapper will pick them up:
 
 ```python
+class Backend:
+    ...
+
     def close(self) -> None:
         # Let go of any ports or threads, this is called when you press Disconnect
         pass
@@ -90,7 +92,6 @@ Need to be told something, like an IP address? Ask for it with `settings`, and e
 
 ```python
 class Backend:
-
     settings = [
         ("server", "Server", "4.3.2.1", "Your controller's IP address."),
         ("brightness", "Brightness", 100),

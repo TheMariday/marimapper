@@ -298,8 +298,11 @@ class Gizmo:
 class Frame:
     """A frame's handle: where it is, and every move it is given."""
 
-    def __init__(self, name, position=(0.0, 0.0, 0.0), wxyz=(1.0, 0.0, 0.0, 0.0), **k):
+    def __init__(
+        self, name, position=(0.0, 0.0, 0.0), wxyz=(1.0, 0.0, 0.0, 0.0), scale=1.0, **k
+    ):
         self.name = name
+        self.scale = scale
         self.moves = []
         self.__dict__["position"] = position
         self.__dict__["wxyz"] = wxyz
@@ -324,13 +327,16 @@ class Scene:
 
     def add_frame(self, name, **k):
         frame = Frame(name, **k)
-        if name != "/origin":
+        if name == "/origin":
+            self.origin = frame
+        else:
             self.paths.append(name)
             self.made[name] = k
         return frame
 
     def add_grid(self, name, **k):
-        pass
+        self.grid = Frame(name)
+        return self.grid
 
     def add_transform_controls(self, name, **k):
         gizmo = Gizmo(name, **k)
@@ -734,3 +740,132 @@ def test_a_camera_the_map_moves_is_moved_not_made_again():
 
     assert "/map/0/views/3/camera" not in scene.sent
     assert ("position", (1.0, 2.0, 3.0)) in frames["/map/0/views/3"].moves
+
+
+# ------------------------------------------------ what the View folder hides
+
+
+def two_leds_seen_by_scan_3():
+    """Two LEDs next to each other, so there is a strip between them."""
+    return LedMap.of(
+        {0: (0.0, 0.0, 0.0), 1: (0.1, 0.0, 0.0)},
+        [View(3, np.zeros(3))],
+        seen_from={0: (3,), 1: (3,)},
+    )
+
+
+def rendered(shown, unplaced=(), disabled=()):
+    """A scene drawn once with everything, then again as `shown` says."""
+    from marimapper.scene import SceneRenderer, Shown
+
+    scene = Scene()
+    renderer = SceneRenderer(scene)
+    seen = {3: UnplacedView(3, [(0.25, 0.5)], label="from the left")}
+    for each in (Shown(), shown):
+        renderer.render(
+            two_leds_seen_by_scan_3(),
+            seen=seen,
+            unplaced=unplaced,
+            disabled=disabled,
+            shown=each,
+        )
+    return scene
+
+
+def test_cameras_off_takes_every_camera_down_placed_or_parked():
+    from marimapper.scene import Shown
+
+    scene = rendered(
+        Shown(cameras=False),
+        unplaced=[UnplacedView(5, [(0.5, 0.5)], label="lost")],
+        disabled=[UnplacedView(6, [(0.5, 0.5)], label="off", disabled=True)],
+    )
+
+    for camera in ("/map/0/views/3", "/parked/unplaced/5", "/parked/disabled/6"):
+        assert f"{camera}/camera" in scene.removed
+        assert f"{camera}/dots" in scene.removed
+        assert f"{camera}/name" in scene.removed
+    assert "/map/0/leds" not in scene.removed, "the LEDs are not a camera"
+
+
+def test_camera_names_off_keeps_the_camera_and_its_dots():
+    from marimapper.scene import Shown
+
+    scene = rendered(Shown(camera_names=False))
+
+    assert scene.removed == ["/map/0/views/3/name"]
+
+
+def test_strips_and_normals_off_leave_the_leds():
+    from marimapper.scene import Shown
+
+    scene = rendered(Shown(strips=False, normals=False))
+
+    assert sorted(scene.removed) == ["/map/0/normals", "/map/0/strips"]
+
+
+def test_turned_back_on_it_is_drawn_again():
+    from marimapper.scene import SceneRenderer, Shown
+
+    scene = Scene()
+    renderer = SceneRenderer(scene)
+    seen = {3: UnplacedView(3, [(0.25, 0.5)], label="from the left")}
+    for each in (Shown(), Shown(cameras=False, normals=False), Shown()):
+        scene.paths = []
+        renderer.render(two_leds_seen_by_scan_3(), seen=seen, shown=each)
+
+    assert "/map/0/views/3/name" in scene.paths
+    assert "/map/0/normals" in scene.paths
+
+
+def test_floor_grid_off_hides_the_grid_and_the_origin():
+    from marimapper.scene import Shown
+
+    scene = rendered(Shown(floor_grid=False))
+
+    assert scene.grid.visible is False
+    assert scene.origin.visible is False
+    assert scene.removed == [], "hidden, not taken down"
+
+
+def test_camera_scale_scales_each_cameras_frame_and_spaces_the_row():
+    from marimapper.scene import FRUSTUM_SCALE, PARKED_ROOT, SceneRenderer, Shown
+
+    scene = Scene()
+    renderer = SceneRenderer(scene)
+    parked = [UnplacedView(5), UnplacedView(6)]
+    renderer.render(LedMap.empty(), unplaced=parked)
+    before = renderer._frames[f"{PARKED_ROOT}/unplaced/6"].position[0]
+
+    renderer.render(LedMap.empty(), unplaced=parked, shown=Shown(camera_scale=2.0))
+
+    camera = scene.made[f"{PARKED_ROOT}/unplaced/5/camera"]
+    assert camera["scale"] == pytest.approx(2.0 * FRUSTUM_SCALE)
+    first = renderer._frames[f"{PARKED_ROOT}/unplaced/5"].position[0]
+    after = renderer._frames[f"{PARKED_ROOT}/unplaced/6"].position[0]
+    assert after - first > before - first, "bigger cameras, further apart"
+
+
+def test_label_scale_redraws_the_name_at_that_size():
+    from marimapper.scene import SceneRenderer, Shown
+
+    scene = Scene()
+    renderer = SceneRenderer(scene)
+    seen = {3: UnplacedView(3, [], label="from the left")}
+    renderer.render(a_map(), seen=seen)
+    renderer.render(a_map(), seen=seen, shown=Shown(label_scale=2.5))
+
+    assert scene.made["/map/0/views/3/name"]["font_screen_scale"] == 2.5
+
+
+def test_camera_scale_keeps_the_dots_on_the_bigger_image_plane():
+    from marimapper.scene import SceneRenderer, Shown
+
+    seen = {3: UnplacedView(3, [(0.0, 0.0)], label="x")}
+    sizes = []
+    for scale in (1.0, 2.0):
+        scene = Scene()
+        SceneRenderer(scene).render(a_map(), seen=seen, shown=Shown(camera_scale=scale))
+        sizes.append(np.asarray(scene.made["/map/0/views/3/dots"]["points"]))
+
+    assert np.allclose(sizes[1], sizes[0] * 2)

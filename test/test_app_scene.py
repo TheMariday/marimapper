@@ -467,8 +467,10 @@ def test_the_scene_is_handed_every_scan_not_just_the_lost_ones(app):
     from marimapper.ui.state import Detection, Scan
 
     drawn = {}
-    app.scene.render = lambda leds, unplaced=(), seen=None, disabled=(): drawn.update(
-        leds=leds, unplaced=list(unplaced), seen=seen, disabled=list(disabled)
+    app.scene.render = lambda leds, unplaced=(), seen=None, disabled=(), shown=None: (
+        drawn.update(
+            leds=leds, unplaced=list(unplaced), seen=seen, disabled=list(disabled)
+        )
     )
     app.state.scans = [Scan(view_id=0, detections=[Detection(0, 0.25, 0.5)])]
     app.scene_feed._drawn_at = 0

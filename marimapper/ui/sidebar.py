@@ -113,23 +113,27 @@ class MarimapperSidebar:
                     icon=viser.Icon.DOWNLOAD,
                     hint="Downloads the reconstruction as index,x,y,z with normals.",
                 )
-                # one per driver offering its own map file
+            # what the backend chosen under Capture does with a map; empty for
+            # one that does nothing with it, or for none
+            self.backend_export_folder = gui.add_folder("Backend export")
+            with self.backend_export_folder:
+                # one per driver offering its own map file, keyed by its export
+                # kind; only the chosen driver's is shown
                 self.export_driver_buttons = {
                     spec.download_label(): gui.add_button(
-                        spec.download_label(),
+                        "Download map",
                         icon=viser.Icon.DOWNLOAD,
                         hint=f"Downloads the reconstruction as a {spec.name} map.",
+                        visible=False,
                     )
                     for spec in backend_utils.downloads()
                 }
-
-            self.upload_folder = gui.add_folder("Upload")
-            with self.upload_folder:
                 self.upload_map_button = gui.add_button(
                     "Upload map",
                     icon=viser.Icon.SEND,
                     hint="Sends the reconstruction to the connected controller. "
                     "Connect it under Capture first.",
+                    visible=False,
                 )
 
         @self.backend_dropdown.on_update
@@ -176,14 +180,13 @@ class MarimapperSidebar:
 
         self.export_2d_button.disabled = not state.active_scans()
         self.export_3d_button.disabled = state.reconstructed_count == 0
-        for button in self.export_driver_buttons.values():
+        for kind, button in self.export_driver_buttons.items():
+            button.visible = backend_utils.by_download_label(kind).name == state.backend
             button.disabled = state.reconstructed_count == 0
 
-        self.upload_folder.visible = bool(state.upload_to)
+        self.upload_map_button.visible = bool(state.upload_to)
         self.upload_map_button.label = (
-            "Uploading..."
-            if state.uploading_map
-            else f"Upload map to {state.upload_to}"
+            "Uploading..." if state.uploading_map else "Upload map"
         )
         self.upload_map_button.disabled = bool(state.why_not_upload())
 

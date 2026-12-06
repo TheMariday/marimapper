@@ -100,7 +100,9 @@ def open_a_project(
 
     logger.info("showing splash")
 
-    with client.gui.add_modal("Welcome to Marimapper!" if welcome else "Save/Load") as splash_modal:
+    with client.gui.add_modal(
+        "Welcome to Marimapper!" if welcome else "Save/Load"
+    ) as splash_modal:
         if app.import_from:
             where = str(app.import_from)
             import_button = client.gui.add_button(

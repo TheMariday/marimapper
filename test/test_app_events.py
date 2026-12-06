@@ -2044,6 +2044,45 @@ def test_both_boxes_say_minus_one_is_no_limit(app):
         assert "-1 is no limit" in handle.hint
 
 
+def test_the_view_folder_shows_the_project_s_choices(app):
+    app.state.show_strips = False
+    app.state.camera_scale = 2.0
+
+    app.render()
+
+    panel = app.sidebar.reconstruction
+    assert panel.view_checkboxes["show_strips"].value is False
+    assert panel.view_checkboxes["show_normals"].value is True
+    assert panel.camera_scale_slider.value == 2.0
+
+
+def test_cameras_off_greys_out_what_only_cameras_have(app):
+    panel = app.sidebar.reconstruction
+    app.state.show_cameras = False
+    app.render()
+    assert panel.view_checkboxes["show_camera_names"].disabled
+    assert panel.camera_scale_slider.disabled
+    assert panel.label_scale_slider.disabled
+
+    app.state.show_cameras = True
+    app.state.show_camera_names = False
+    app.render()
+    assert not panel.view_checkboxes["show_camera_names"].disabled
+    assert not panel.camera_scale_slider.disabled
+    assert panel.label_scale_slider.disabled, "no names to scale"
+
+
+def test_the_scene_is_drawn_as_the_view_folder_says(app):
+    app.state.show_normals = False
+    app.state.label_scale = 1.5
+
+    shown = app.scene_feed.shown()
+
+    assert shown.normals is False
+    assert shown.cameras is True
+    assert shown.label_scale == 1.5
+
+
 # ---------------------------------- the sidebar is only written by render()
 
 
@@ -2232,15 +2271,29 @@ def test_the_controllers_answer_frees_the_button_and_says_so(app):
     assert said[-1] == "Map upload failed: no epe"
 
 
-def test_the_upload_folder_shows_only_for_a_driver_that_takes_a_map(app):
-    app.led_backend.choose("None")
-    app.render()
-    assert app.sidebar.upload_folder.visible is False
+def test_backend_export_is_empty_without_a_driver_that_does_anything_with_a_map(app):
+    for name in ("", "WLED", "Dummy"):
+        app.state.backend = name
+        app.led_backend.choose(name)
+        app.render()
 
+        assert app.sidebar.backend_export_folder.visible is True
+        assert app.sidebar.upload_map_button.visible is False
+        download = app.sidebar.export_driver_buttons["PixelBlaze map"]
+        assert download.visible is False
+
+
+def test_backend_export_holds_the_chosen_drivers_download_and_upload(app):
+    app.state.backend = "PixelBlaze"
     app.led_backend.choose("PixelBlaze")
     app.render()
-    assert app.sidebar.upload_folder.visible is True
-    assert app.sidebar.upload_map_button.label == "Upload map to PixelBlaze"
+
+    download = app.sidebar.export_driver_buttons["PixelBlaze map"]
+    assert download.visible is True
+    assert download.label == "Download map"
+    assert download.disabled, "no map yet"
+    assert app.sidebar.upload_map_button.visible is True
+    assert app.sidebar.upload_map_button.label == "Upload map"
     assert app.sidebar.upload_map_button.disabled, "nothing connected yet"
 
 

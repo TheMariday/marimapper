@@ -150,6 +150,14 @@ class Project:
     auto_reconstruct: bool = True
     reconstruct_delay: float = 1.0  # seconds between live reconstructions
     interpolation_max_error: float = 0.2  # of the LED spacing; -1 is no limit
+    # what the 3D view shows: the Reconstruction tab's View folder
+    show_cameras: bool = True  # every camera, with its dots and name
+    show_camera_names: bool = True
+    show_strips: bool = True
+    show_normals: bool = True
+    show_floor_grid: bool = True  # and the origin's axes
+    camera_scale: float = 1.0  # of each camera, its dots with it
+    label_scale: float = 1.0  # of each camera's name
     scans: list[Scan] = field(default_factory=list)
 
     def active_scans(self) -> list:

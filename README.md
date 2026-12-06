@@ -122,14 +122,7 @@ Type which LEDs to scan into the **LEDs** box, like `0-600`, `0,45,100-200` or a
 
 This will turn each LED on and off in turn, **do not move the camera or leds during capture!**
 
-The strip underneath fills in as it goes: green for found, grey for missed, and the LED lit right now in white. **Stop Scan** stops after the LED
-it's on, and asks whether to keep what it found.
-
-With **Movement tolerance** on, the first LED is lit again at the end. If it has moved more than the level
-you picked (Strict 0.5%, Normal 1%, Loose 2% or Very loose 4% of the picture's width), you'll be told how far
-and asked whether to keep the scan anyway. If a camera that stayed put is said to have moved, loosen it.
-
-Now rotate your leds or move your webcam to a new position, and scan again.
+Once complete, rotate your leds or move your webcam to a new position, and scan again!
 
 > [!TIP]
 > As long as some of your leds are mostly in view, you can move your webcam to wherever you like!
@@ -138,36 +131,6 @@ Now rotate your leds or move your webcam to a new position, and scan again.
 Once you have two scans, the 3D map appears and keeps updating as you scan more.
 If it doesn't look quite right, add some more scans!
 
-### The Scans tab
-
-Every scan gets a row, named after when you started it, with the strip it was scanned with and whether
-it made it into the map. **Disable** leaves a scan out of the map (**Enable** puts it back), and **Delete**
-removes it. Deleting can't be undone!
-
-### The Reconstruction tab
-
-- **Auto-reconstruct** - rebuild the map whenever something changes. Turn it off on big projects and press
-  **Reconstruct now** when you're ready
-- **Delay (s)** - how long to wait between updates while scanning, to give a slow machine some room
-- **Max gap fill** and **Max spacing error** - how missing LEDs are filled in between found ones. `-1` is no limit
-- **Lens distortion** - how much lens bending to correct for: None (the default), Low, Medium or High. Start
-  with None and go up only if straight runs of LEDs come out curved: each step needs more LEDs, and too few
-  makes the map worse or leaves cameras unplaced. These are colmap's `SIMPLE_PINHOLE`, `SIMPLE_RADIAL`,
-  `OPENCV` and `FULL_OPENCV` camera models
-- **Orientation** - drag the handle in the 3D view to turn the map the right way up. Exports come out the way
-  it's turned. **Reset transform** puts it back
-
-### Looking at the map
-
-- Drag to rotate, scroll to zoom, right-drag to pan
-- LEDs are joined by lines along the strip, with their normals. Green ones were reconstructed, blue ones
-  were filled in between their neighbours or merged
-- Each camera shows what it saw as dots, with the scan's name: green where the LED made the map, yellow
-  where only this camera saw it, red where other cameras saw it too but it still wasn't placed
-- Placed cameras are white. Scans that haven't been placed yet wait along one edge of the grid: yellow if
-  they share too few LEDs with the others, red if they share enough but still couldn't be placed.
-  Disabled scans wait, grey, along another edge
-- The **Statistics** strip on the Reconstruction tab shows every LED in the same colours
 
 ## Step 7: Take your map with you
 
@@ -176,9 +139,12 @@ so a project called `ceiling` gives `ceiling_led_map_3d.csv`:
 
 - **2D Scans (csv)** - `<project>_led_maps_2d.zip`, with one `index,u,v` CSV per enabled scan
 - **3D Map (csv)** - `<project>_led_map_3d.csv`, as `index,x,y,z,xn,yn,zn,error`
-- **PixelBlaze map** - `<project>_pixelblaze_map.json`, for pasting into PixelBlaze's mapper tab
 
-If your controller can take a map directly (PixelBlaze can), connect it and press **Upload map**.
+Under **Backend export** is whatever the backend you picked on the **Capture** tab can do with your map.
+It's empty for backends that don't do anything with one. For PixelBlaze:
+
+- **Download map** - `<project>_pixelblaze_map.json`, for pasting into PixelBlaze's mapper tab
+- **Upload map** - sends the map straight to your PixelBlaze. Make sure it's connected on the **Capture** tab first
 
 # Not working?
 

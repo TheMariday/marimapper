@@ -7,7 +7,7 @@ import numpy as np
 
 from marimapper import palette
 from marimapper.led import get_color
-from marimapper.scene import SceneRenderer, UnplacedView
+from marimapper.scene import SceneRenderer, Shown, UnplacedView
 from marimapper.ui import scans
 from marimapper.utils import Same, same_each
 
@@ -60,6 +60,20 @@ class SceneFeed:
             self.unplaced_views(),
             self.scan_views(),
             disabled=self.disabled_views(),
+            shown=self.shown(),
+        )
+
+    def shown(self) -> Shown:
+        """What the View folder says to draw."""
+        state = self._state
+        return Shown(
+            cameras=state.show_cameras,
+            camera_names=state.show_camera_names,
+            strips=state.show_strips,
+            normals=state.show_normals,
+            floor_grid=state.show_floor_grid,
+            camera_scale=state.camera_scale,
+            label_scale=state.label_scale,
         )
 
     def seen(self) -> Seen:
