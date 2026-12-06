@@ -16,7 +16,6 @@ from typing import Callable
 
 from marimapper.backends.artnet import artnet_backend
 from marimapper.backends.custom import custom_backend
-from marimapper.backends.dummy import dummy_backend
 from marimapper.backends.fadecandy import fadecandy_backend
 from marimapper.backends.fcmega import fcmega_backend
 from marimapper.backends.pixelblaze import pixelblaze_backend
@@ -33,6 +32,8 @@ class BackendSpec:
     settings: tuple = field(default_factory=tuple)
     # the driver's class, or something that loads it, for what it offers
     driver: object = None
+    # from a file named on the command line, named after the file
+    custom: bool = False
 
     def factory(self, values: dict) -> partial:
         return self.build(**{s.name: values[s.name] for s in self.settings})
@@ -58,20 +59,6 @@ DOWNLOAD = "download_map"
 
 
 BACKENDS = (
-    BackendSpec(
-        "Dummy",
-        dummy_backend.factory,
-        driver=dummy_backend.Backend,
-        settings=(
-            Setting(
-                "led_count",
-                "Simulated LEDs",
-                0,
-                "How many LEDs to pretend to have, for trying out a scan "
-                "without hardware.",
-            ),
-        ),
-    ),
     BackendSpec(
         "PixelBlaze",
         pixelblaze_backend.factory,
@@ -135,6 +122,7 @@ def use_custom_backend(path) -> str:
         lambda **values: custom_backend.factory(path, **values),
         settings=custom_backend.settings_of(path),
         driver=lambda: custom_backend.load_custom_class(path),
+        custom=True,
     )
 
     # named twice, the file is offered once: its newest reading

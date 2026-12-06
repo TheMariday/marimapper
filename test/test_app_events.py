@@ -2211,6 +2211,7 @@ class Controller:
 def ready_to_upload(app, **controller):
     app.projects.started("upload")
     app.pipeline = Controller(**controller)
+    app.state.backend = app.state.upload_to = "PixelBlaze"
     app.state.backend_connected = app.pipeline.connected()
     app.mapping.show_map(LedMap.of({0: (1.0, 2.0, 3.0)}))
     return app.pipeline
@@ -2294,34 +2295,84 @@ def test_the_controllers_answer_frees_the_button_and_says_so(app):
     assert said[-1] == "Map upload failed: no epe"
 
 
-def test_backend_export_is_empty_without_a_driver_that_does_anything_with_a_map(app):
-    for name in ("", "WLED", "Dummy"):
+def test_backend_export_greys_out_and_says_why_for_a_driver_without_map_methods(app):
+    for name, why in (("", "no backend"), ("WLED", "not supported")):
         app.state.backend = name
         app.led_backend.choose(name)
         app.render()
 
-        assert app.sidebar.backend_export_folder.visible is True
-        assert app.sidebar.upload_map_button.visible is False
-        download = app.sidebar.export_driver_buttons["PixelBlaze map"]
-        assert download.visible is False
+        assert app.sidebar.backend_export_folder.label == (
+            f"{name} export" if name else "Backend export"
+        )
+        for button, verb in (
+            (app.sidebar.download_map_button, "Download map"),
+            (app.sidebar.upload_map_button, "Upload map"),
+        ):
+            assert button.visible is True
+            assert button.disabled is True
+            assert button.label == f"{verb} ({why})"
 
 
-def test_backend_export_holds_the_chosen_drivers_download_and_upload(app):
+def test_a_saved_backend_not_offered_this_run_counts_as_none(app):
+    """A project saved with a custom driver, started without --custom-backend."""
+    app.state.backend = "bench_backend"
+    app.led_backend.choose("bench_backend")
+    app.render()
+
+    sidebar = app.sidebar
+    assert sidebar.backend_export_folder.label == "Backend export"
+    assert sidebar.download_map_button.label == "Download map (no backend)"
+    assert sidebar.upload_map_button.label == "Upload map (no backend)"
+
+
+def test_a_custom_driver_exports_under_backend_export(app, tmp_path, monkeypatch):
+    from marimapper.backends import backend_utils
+
+    monkeypatch.setattr(backend_utils, "BACKENDS", backend_utils.BACKENDS)
+    monkeypatch.setattr(backend_utils, "BY_NAME", backend_utils.BY_NAME)
+    strip = tmp_path / "bench_backend.py"
+    strip.write_text(SIMULATED_STRIP)
+    backend_utils.use_custom_backend(strip)
+
+    app.state.backend = "bench_backend"
+    app.led_backend.choose("bench_backend")
+    app.render()
+
+    assert app.sidebar.backend_export_folder.label == "Backend export"
+    assert app.sidebar.upload_map_button.label == "Upload map (not supported)"
+
+
+def test_backend_export_says_why_the_chosen_drivers_map_buttons_are_greyed(app):
     app.state.backend = "PixelBlaze"
     app.led_backend.choose("PixelBlaze")
     app.render()
 
-    download = app.sidebar.export_driver_buttons["PixelBlaze map"]
-    assert download.visible is True
-    assert download.label == "Download map"
-    assert download.disabled, "no map yet"
-    assert app.sidebar.upload_map_button.visible is True
-    assert app.sidebar.upload_map_button.label == "Upload map"
-    assert app.sidebar.upload_map_button.disabled, "nothing connected yet"
+    sidebar = app.sidebar
+    assert sidebar.backend_export_folder.label == "PixelBlaze export"
+    assert sidebar.download_map_button.label == "Download map (no map yet)"
+    assert sidebar.download_map_button.disabled
+    assert sidebar.upload_map_button.label == "Upload map (not connected)"
+    assert sidebar.upload_map_button.disabled
+
+    app.state.backend_connected = True
+    app.render()
+    assert sidebar.upload_map_button.label == "Upload map (no map yet)"
+
+    app.mapping.show_map(LedMap.of({0: (1.0, 2.0, 3.0)}))
+    app.render()
+    assert sidebar.download_map_button.label == "Download map"
+    assert not sidebar.download_map_button.disabled
+    assert sidebar.upload_map_button.label == "Upload map"
+    assert not sidebar.upload_map_button.disabled
 
 
-def test_every_driver_download_has_a_button(app):
-    assert list(app.sidebar.export_driver_buttons) == ["PixelBlaze map"]
+def test_download_map_asks_for_the_chosen_drivers_map(app):
+    from marimapper.ui.sidebar import download_kind
+
+    app.state.backend = "PixelBlaze"
+    assert download_kind(app.state) == "PixelBlaze map"
+    app.state.backend = ""
+    assert download_kind(app.state) == ""
 
 
 # ----------------------------------------- choosing the camera, and losing it
@@ -2571,10 +2622,10 @@ def test_connecting_with_no_backend_chosen_says_so(app):
         app.led_backend.connect()
 
 
-def test_the_simulator_is_called_dummy(app):
+def test_no_pretend_driver_is_offered(app):
     from marimapper.backends import backend_utils
 
-    assert "Dummy" in backend_utils.BY_NAME
+    assert "Dummy" not in backend_utils.BY_NAME
     assert "None" not in backend_utils.BY_NAME
 
 
@@ -2998,11 +3049,34 @@ def test_a_job_whose_answer_breaks_is_logged_and_the_loop_carries_on(app, caplog
 # ------------------------------- connecting and switching, through their jobs
 
 
-def test_connecting_brings_a_real_driver_up_and_down(app):
+SIMULATED_STRIP = """
+class Backend:
+    settings = [("led_count", "LEDs", 0)]
+
+    def __init__(self, led_count):
+        self.led_count = int(led_count)
+
+    def get_led_count(self):
+        return self.led_count
+
+    def set_led(self, led_index, on):
+        pass
+"""
+
+
+def test_connecting_brings_a_real_driver_up_and_down(app, tmp_path, monkeypatch):
     """connect() -> the Connecting job -> connected(), with nothing faked."""
+    from marimapper.backends import backend_utils
+
+    monkeypatch.setattr(backend_utils, "BACKENDS", backend_utils.BACKENDS)
+    monkeypatch.setattr(backend_utils, "BY_NAME", backend_utils.BY_NAME)
+    strip = tmp_path / "strip.py"
+    strip.write_text(SIMULATED_STRIP)
+    backend_utils.use_custom_backend(strip)
+
     said = said_by(app)
     app.projects.started("rig")
-    app.led_backend.choose("Dummy")
+    app.led_backend.choose("strip")
     (count,) = app.led_backend.ui.handles.values()
     count.value = 50
     try:

@@ -39,6 +39,68 @@ def open_capture_tab(opened: int) -> str:
     return OPEN_CAPTURE_TAB.format(n=opened) if opened else ""
 
 
+def chosen_spec(state: MMState):
+    """The backend picked, or None: a project can name one not offered this
+    run, a custom driver started without its file, and nothing is picked."""
+    return backend_utils.BY_NAME.get(state.backend)
+
+
+def backend_export_label(state: MMState) -> str:
+    """The File tab's folder for the chosen backend's map exports: PixelBlaze
+    export. A custom driver is named after its file, so it's Backend export."""
+    spec = chosen_spec(state)
+    named = spec is not None and not spec.custom
+    return f"{spec.name if named else 'Backend'} export"
+
+
+DOWNLOAD_MAP = "Download map"
+UPLOAD_MAP = "Upload map"
+
+NO_BACKEND = "no backend"
+NOT_SUPPORTED = "not supported"
+NOT_CONNECTED = "not connected"
+NO_MAP = "no map yet"
+SCANNING = "scanning"
+
+
+def with_reason(label: str, why: str) -> str:
+    """A greyed-out button says why: Upload map (not connected)."""
+    return f"{label} ({why})" if why else label
+
+
+def why_not_download(state: MMState) -> str:
+    """Why the chosen backend's map file can't be downloaded, in a few words."""
+    spec = chosen_spec(state)
+    if spec is None:
+        return NO_BACKEND
+    if not spec.offers(backend_utils.DOWNLOAD):
+        return NOT_SUPPORTED
+    if state.reconstructed_count == 0:
+        return NO_MAP
+    return ""
+
+
+def why_not_upload(state: MMState) -> str:
+    """state.why_not_upload in a few words, for the button: empty when it isn't greyed out."""
+    if chosen_spec(state) is None:
+        return NO_BACKEND
+    if not state.upload_to:
+        return NOT_SUPPORTED
+    if not state.backend_connected:
+        return NOT_CONNECTED
+    if state.mid_scan():
+        return SCANNING
+    if state.reconstructed_count == 0:
+        return NO_MAP
+    return ""
+
+
+def download_kind(state: MMState) -> str:
+    """The export the Download map button asks for: the chosen backend's map."""
+    spec = chosen_spec(state)
+    return spec.download_label() if spec else ""
+
+
 class MarimapperSidebar:
     """The tabs, and the one place that writes the state out to them.
 
@@ -113,27 +175,22 @@ class MarimapperSidebar:
                     icon=viser.Icon.DOWNLOAD,
                     hint="Downloads the reconstruction as index,x,y,z with normals.",
                 )
-            # what the backend chosen under Capture does with a map; empty for
-            # one that does nothing with it, or for none
+            # what the backend chosen under Capture does with a map, named
+            # after it; empty for one that does nothing with it, or for none
             self.backend_export_folder = gui.add_folder("Backend export")
             with self.backend_export_folder:
-                # one per driver offering its own map file, keyed by its export
-                # kind; only the chosen driver's is shown
-                self.export_driver_buttons = {
-                    spec.download_label(): gui.add_button(
-                        "Download map",
-                        icon=viser.Icon.DOWNLOAD,
-                        hint=f"Downloads the reconstruction as a {spec.name} map.",
-                        visible=False,
-                    )
-                    for spec in backend_utils.downloads()
-                }
+                # both always there: greyed out, their labels say why
+                self.download_map_button = gui.add_button(
+                    DOWNLOAD_MAP,
+                    icon=viser.Icon.DOWNLOAD,
+                    hint="Downloads the reconstruction as a map file for the "
+                    "backend chosen under Capture.",
+                )
                 self.upload_map_button = gui.add_button(
-                    "Upload map",
+                    UPLOAD_MAP,
                     icon=viser.Icon.SEND,
                     hint="Sends the reconstruction to the connected controller. "
                     "Connect it under Capture first.",
-                    visible=False,
                 )
 
         @self.backend_dropdown.on_update
@@ -178,15 +235,20 @@ class MarimapperSidebar:
         self.file_project_load_button.disabled = state.mid_scan()
         self.file_project_new_button.disabled = state.mid_scan()
 
+        export_label = backend_export_label(state)
+        if self.backend_export_folder.label != export_label:
+            self.backend_export_folder.label = export_label
+
         self.export_2d_button.disabled = not state.active_scans()
         self.export_3d_button.disabled = state.reconstructed_count == 0
-        for kind, button in self.export_driver_buttons.items():
-            button.visible = backend_utils.by_download_label(kind).name == state.backend
-            button.disabled = state.reconstructed_count == 0
+        download_why = why_not_download(state)
+        self.download_map_button.label = with_reason(DOWNLOAD_MAP, download_why)
+        self.download_map_button.disabled = bool(download_why)
 
-        self.upload_map_button.visible = bool(state.upload_to)
         self.upload_map_button.label = (
-            "Uploading..." if state.uploading_map else "Upload map"
+            "Uploading..."
+            if state.uploading_map
+            else with_reason(UPLOAD_MAP, why_not_upload(state))
         )
         self.upload_map_button.disabled = bool(state.why_not_upload())
 

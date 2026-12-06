@@ -289,6 +289,10 @@ class MMState(Project, Session):
     def why_not_upload(self) -> str:
         if self.uploading_map:
             return "The map is already on its way"
+        if not self.backend:
+            return "Choose a backend first"
+        if not self.upload_to:
+            return f"The {self.backend} backend can't take a map"
         if self.mid_scan():
             return "Finish the scan before uploading the map"
         if not self.backend_connected:

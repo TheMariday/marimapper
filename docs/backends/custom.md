@@ -40,7 +40,7 @@ Then press **Configure** and your chosen LED should blink. If it does, you're re
 
 If your controller supports uploading a completed 3D map, add the following function.
 
-This adds an **Upload map** button under **File** → **Backend export** when your backend is picked, for when your map is complete.
+This turns on the **Upload map** button under **File** → **Backend export**, for when your map is complete. Without it, the button reads **Upload map (not supported)**.
 
 ```python
     def upload_map(self, positions: dict) -> None:
@@ -51,7 +51,7 @@ This adds an **Upload map** button under **File** → **Backend export** when yo
 
 You can also add a function to handle exporting the 3D map as a file.
 
-This is useful if you cannot upload the map directly, and adds a **Download map** button under **File** → **Backend export** when your backend is picked.
+This is useful if you cannot upload the map directly, and turns on the **Download map** button under **File** → **Backend export**.
 
 ```python
     @staticmethod
@@ -107,10 +107,6 @@ handed to, and the default decides the box: `True`/`False` gets a checkbox, a wh
 anything else gets text. The boxes are greyed out while connected, so press **Disconnect** to change them.
 
 ## But my backend requires a library! Like `requests`! What do?
-
-Pip: `pip install requests`
-
-PipX: `pipx inject marimapper requests`
 
 UV: `uv tool install git+https://github.com/TheMariday/marimapper --with requests`
 

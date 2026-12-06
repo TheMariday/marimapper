@@ -8,6 +8,7 @@ from marimapper.ui import dialogs
 from marimapper.ui import exports
 from marimapper.ui.commands import CommandQueue, from_a_person
 from marimapper.ui.reconstruction_panel import parse_delay
+from marimapper.ui.sidebar import download_kind
 from marimapper.ui.state import MMState
 
 
@@ -24,8 +25,7 @@ class Controls:
         sidebar.file_project_new_button.on_click(self.new_project)
         sidebar.export_2d_button.on_click(self.export(exports.SCANS_2D))
         sidebar.export_3d_button.on_click(self.export(exports.MAP_3D_KIND))
-        for label, button in sidebar.export_driver_buttons.items():
-            button.on_click(self.export(label))
+        sidebar.download_map_button.on_click(self.download_map)
         sidebar.upload_map_button.on_click(self.upload_map)
         sidebar.backend_dropdown.on_update(self.change_backend)
         reconstruction.gap_fill_number.on_update(self.reconstruct)
@@ -66,6 +66,11 @@ class Controls:
     @from_a_person
     def upload_map(self, event):
         self._commands.later(self._app.led_backend.upload_map)
+
+    def download_map(self, event):
+        """The chosen backend's map file: which one is read at the click."""
+        kind = download_kind(self._state)
+        self._commands.later(self._app.export, kind, event.client)
 
     def export(self, kind: str):
         """A handler for one format, sending the file to the browser that asked."""

@@ -57,8 +57,6 @@ On the **Capture** tab, pick your webcam from the **Camera** dropdown and press 
 A phone or IP camera works too: choose **Web stream**, type its address, like `http://192.168.1.20:8080/video`,
 and press **Connect**. 
 
-Point the camera at your LEDs using the preview underneath.
-
 Marimapper produces much better results when the camera's exposure is controllable, this is set in the Configure step.
 However, it's dependent on the camera having exposure control.
 
@@ -103,16 +101,6 @@ even a small nudge can throw off the reconstructor!
 
 Press **Configure**. This shows you what a scan will see: a **very** dark picture with one of your LEDs blinking.
 
-- **LED** - which LED blinks. Pick one your camera can see
-- **Exposure (ms)** - how long the camera looks for each frame, in milliseconds: the lower the darker. It starts at
-  what your camera was already using, which is far too bright for a scan; around `1` suits a dim room. Windows
-  cameras only take halvings (`2`, `1`, `0.5`, `0.25`...), so it goes to the nearest
-- **Threshold** - how bright a pixel needs to be to count as an LED, between `0-255`. Raise it if things that
-  aren't LEDs get picked up
-- **Focus and gain** - folded away, as most webcams don't need them. Focus is held still for the scan, at `0`
-  (far, on most webcams): raise it if LEDs close to the camera look blurred, or tick **Autofocus**. Leave
-  **Gain** at `0` unless the LEDs are too dim to pick out at any exposure. Webcams differ, and some ignore these
-
 When the blinking LED is the only thing marked, press **Done**. You only need to do this once per project.
 **Cancel** puts everything back the way it was.
 
@@ -131,8 +119,7 @@ Once complete, rotate your leds or move your webcam to a new position, and scan 
 Once you have two scans, the 3D map appears and keeps updating as you scan more.
 If it doesn't look quite right, add some more scans!
 
-
-## Step 7: Take your map with you
+## Step 7: Export
 
 On the **File** tab, under **Export**. Each file downloads through your browser, named after your project,
 so a project called `ceiling` gives `ceiling_led_map_3d.csv`:
@@ -140,8 +127,9 @@ so a project called `ceiling` gives `ceiling_led_map_3d.csv`:
 - **2D Scans (csv)** - `<project>_led_maps_2d.zip`, with one `index,u,v` CSV per enabled scan
 - **3D Map (csv)** - `<project>_led_map_3d.csv`, as `index,x,y,z,xn,yn,zn,error`
 
-Under **Backend export** is whatever the backend you picked on the **Capture** tab can do with your map.
-It's empty for backends that don't do anything with one. For PixelBlaze:
+Under the folder named after your backend, like **PixelBlaze export**, is whatever the backend you picked on the **Capture** tab can do with your map.
+A greyed-out button says why in brackets, like **Upload map (not connected)**, or **(not supported)** for a backend
+that can't do anything with a map. For PixelBlaze:
 
 - **Download map** - `<project>_pixelblaze_map.json`, for pasting into PixelBlaze's mapper tab
 - **Upload map** - sends the map straight to your PixelBlaze. Make sure it's connected on the **Capture** tab first

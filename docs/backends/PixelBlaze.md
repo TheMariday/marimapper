@@ -12,7 +12,7 @@ Press **Connect**, then **Configure**, and your chosen LED should blink.
 
 Once you've checked your PixelBlaze setup is talking nicely with marimapper, you can go ahead and start mapping!
 
-Once you're done, press **Upload map** under File → Backend export, while it's still connected.
+Once you're done, press **Upload map** under File → PixelBlaze export, while it's still connected.
 Or press **Download map** there, and paste the file into the Pixelblaze's mapper tab yourself.
 
 Now you've learnt the PixelBlaze specifics, shoo! Back to the main README.md with you!

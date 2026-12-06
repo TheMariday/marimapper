@@ -303,13 +303,6 @@ def test_pixelblaze(monkeypatch):
         pixelblaze_backend.Backend("bananas")
 
 
-def test_dummy_backend():
-    from marimapper.backends.dummy import dummy_backend
-
-    dummy = dummy_backend.Backend()
-    assert dummy.get_led_count() == 0
-
-
 # --------------------------------- every driver can be built from its own spec
 
 
@@ -328,7 +321,7 @@ def test_the_dropdown_offers_every_backend():
     from marimapper.ui.backends import names
 
     assert names() == [spec.name for spec in BACKENDS]
-    assert len(names()) == 6, "the drivers that need no file beyond their own"
+    assert len(names()) == 5, "the drivers that need no file beyond their own"
 
 
 def test_a_custom_driver_is_offered_under_its_own_filename():
