@@ -11,9 +11,11 @@ class Backend:
 
     def __init__(self):
         # connect to some device here!
+        pass
 
     def get_led_count(self) -> int:
         # return the number of leds your system can control here
+        return 0
 
     def set_led(self, led_index: int, on: bool) -> None:
         # Write your code for controlling your LEDs here
@@ -23,6 +25,7 @@ class Backend:
         #     some_led_library.set_led(led_index, (255, 255, 255))
         # else:
         #     some_led_library.set_led(led_index, (0, 0, 0))
+        pass
 ```
 
 Fill out the blanks and start marimapper with it:
@@ -34,24 +37,42 @@ Pick it and press **Connect**. If something's not right in your file, this is wh
 
 Then press **Configure** and your chosen LED should blink. If it does, you're ready to scan!
 
-## Extra credit
+## Map results
 
-Does your controller want the finished map too? Add any of these to your `Backend` and marimapper will pick them up:
+If your controller supports uploading a completed 3D map, add the following function.
+
+This adds an **Upload map to my_backend** button on the **File** tab, for when your map is complete.
 
 ```python
     def upload_map(self, positions: dict) -> None:
-        # positions is {led_index: (x, y, z)}, send it to your controller!
-        # This gets you an "Upload map to my_backend" button on the File tab
+        # positions come in as {led_index: (x, y, z)}
+        # It's down to you how you upload this to your controller
+        pass
+```
 
+You can also add a function to handle exporting the 3D map as a file.
+
+This is useful if you cannot upload the map directly, and adds a **my_backend map** button under **File** → **Export**.
+
+```python
     @staticmethod
     def download_map(positions: dict, led_count: int) -> tuple[str, bytes]:
-        # Turn positions into whatever file your controller likes to eat
+        # positions come in as {led_index: (x, y, z)}
         # led_count is how many LEDs the file needs room for, some may not have a position
-        # This gets you a "my_backend map" button on the File tab
-        return "my_map.json", b"..."
+        # do something with it and return a filename and byte data.
+        return "some_kinda_map.something", b"somekindabytedata"
+```
 
+The map comes out the way it's turned in the 3D view, so line it up under **Orientation** first.
+
+## Extra credit
+
+Add either of these to your `Backend` and marimapper will pick them up:
+
+```python
     def close(self) -> None:
         # Let go of any ports or threads, this is called when you press Disconnect
+        pass
 
     def blackout(self, last_lit) -> None:
         # Turn everything off! Every time marimapper turns an LED off, it comes through here
@@ -59,9 +80,8 @@ Does your controller want the finished map too? Add any of these to your `Backen
         # It's None when marimapper doesn't know, like the first time after connecting,
         # when your controller might still be playing its own show. Then, turn off the lot
         # Without this, marimapper uses set_led(last_lit, False) instead, or LED 0 when it's None
+        pass
 ```
-
-The map comes out the way it's turned in the 3D view, so line it up under **Orientation** first.
 
 ## Settings boxes
 
@@ -78,6 +98,7 @@ class Backend:
 
     def __init__(self, server, brightness):
         # server and brightness are whatever's in the boxes
+        pass
 ```
 
 Each one is `(name, label, default, hint)`, the hint being optional. The name is the `__init__` argument it's

@@ -141,7 +141,7 @@ def test_it_offers_a_picture_and_the_two_settings(opened):
 
     assert "Camera" in client.gui.handles
     assert "LED" in client.gui.handles
-    assert "Exposure" in client.gui.handles
+    assert "Exposure (ms)" in client.gui.handles
     assert "Threshold" in client.gui.handles
     assert "Done" in client.gui.handles
     assert "Cancel" in client.gui.handles
@@ -184,14 +184,14 @@ def test_every_control_only_queues(opened):
     _dialogue, client, app, _state = opened
 
     change(client, "LED", 12)
-    change(client, "Exposure", "-6")
+    change(client, "Exposure (ms)", "16")
     change(client, "Threshold", 200)
     press(client, "Done")
     press(client, "Cancel")
 
     assert asked(app) == [
         ("set_led", (12,)),
-        ("set_exposure", (-6,)),
+        ("set_exposure", (16.0,)),
         ("set_threshold", (200,)),
         ("done", ()),
         ("cancel", ()),
@@ -203,33 +203,39 @@ def test_every_control_only_queues(opened):
 
 def test_exposure_is_typed_starting_from_the_saved_value():
     app, client, state = FakeApp(), FakeClient(), MMState()
-    state.camera.exposure = -10
+    state.camera.exposure_ms = 0.5
     Configure(app).open(client, state)
 
-    assert client.gui.handles["Exposure"].value == "-10"
+    assert client.gui.handles["Exposure (ms)"].value == "0.5"
+
+
+def test_an_exposure_never_chosen_starts_empty():
+    app, client, state = FakeApp(), FakeClient(), MMState()
+    assert state.camera.exposure_ms is None
+
+    Configure(app).open(client, state)
+
+    assert client.gui.handles["Exposure (ms)"].value == ""
+
+
+def test_it_opens_with_how_to_use_it(opened):
+    """First thing in the window, before the picture it explains."""
+    _dialogue, client, _app, _state = opened
+
+    from marimapper.ui.configure import HOW_TO_NOTE
+
+    assert client.gui.notes[0] == HOW_TO_NOTE
+    for step in ("LED", "Exposure", "Threshold"):
+        assert f"**{step}**" in HOW_TO_NOTE
 
 
 def test_it_says_what_range_exposure_might_be(opened):
     _dialogue, client, _app, _state = opened
 
-    from marimapper.ui.configure import exposure_note
+    from marimapper.ui.configure import EXPOSURE_NOTE
 
-    assert client.gui.notes[0] == exposure_note(), "the one for this machine"
-
-
-@pytest.mark.parametrize(
-    "platform, note",
-    [
-        ("win32", "WINDOWS_EXPOSURE_NOTE"),
-        ("linux", "LINUX_EXPOSURE_NOTE"),
-        ("darwin", "MAC_EXPOSURE_NOTE"),
-        ("freebsd14", "EXPOSURE_NOTE"),  # anywhere else, both
-    ],
-)
-def test_the_exposure_note_is_the_one_for_this_os(platform, note):
-    from marimapper.ui import configure
-
-    assert configure.exposure_note(platform) == getattr(configure, note)
+    assert client.gui.notes[1] == EXPOSURE_NOTE
+    assert "milliseconds" in EXPOSURE_NOTE
 
 
 @pytest.mark.parametrize(
@@ -250,19 +256,11 @@ def test_macos_gets_its_own_note_not_a_box(monkeypatch):
 
     Configure(app).open(client, state)
 
-    assert "Exposure" not in client.gui.handles
-    assert client.gui.notes[0] == MAC_EXPOSURE_NOTE
+    assert "Exposure (ms)" not in client.gui.handles
+    assert client.gui.notes[1] == MAC_EXPOSURE_NOTE
     assert "macOS" in MAC_EXPOSURE_NOTE
     assert "Threshold" in client.gui.handles, "threshold still works"
     assert "Focus and gain" in client.gui.folders, "only exposure is missing"
-
-
-def test_both_is_both():
-    from marimapper.ui import configure
-
-    both = configure.EXPOSURE_NOTE
-    assert configure.WINDOWS_EXPOSURE_NOTE in both
-    assert configure.LINUX_EXPOSURE_NOTE in both
 
 
 def test_it_says_what_focus_and_gain_usually_take(opened):
@@ -274,22 +272,24 @@ def test_it_says_what_focus_and_gain_usually_take(opened):
     assert "0 to 255" in FOCUS_AND_GAIN_NOTE
 
 
-@pytest.mark.parametrize("typed, sent", [("1000", 1000), ("-10", -10), (" 0 ", 0)])
-def test_any_whole_number_goes_through(opened, typed, sent):
+@pytest.mark.parametrize(
+    "typed, sent", [("1", 1.0), ("0.25", 0.25), (" 33.3 ", 33.3), ("1000", 1000.0)]
+)
+def test_any_positive_number_of_milliseconds_goes_through(opened, typed, sent):
     _dialogue, client, app, _state = opened
 
-    change(client, "Exposure", typed)
+    change(client, "Exposure (ms)", typed)
 
     assert asked(app) == [("set_exposure", (sent,))]
 
 
-@pytest.mark.parametrize("typed", ["", "-", "abc", "0.1", "-3.5"])
-def test_something_that_is_not_a_number_yet_is_left_alone(opened, typed):
-    """Typed a keystroke at a time: "-" is on the way to "-10". And exposure
-    is a whole number, so a fraction is not one either."""
+@pytest.mark.parametrize("typed", ["", ".", "abc", "0", "0.", "-1", "nan", "inf"])
+def test_something_that_is_not_an_exposure_yet_is_left_alone(opened, typed):
+    """Typed a keystroke at a time: "0." is on the way to "0.5". And no
+    camera can look for no time, or less."""
     _dialogue, client, app, _state = opened
 
-    change(client, "Exposure", typed)
+    change(client, "Exposure (ms)", typed)
 
     assert asked(app) == []
 
@@ -338,8 +338,8 @@ def test_a_camera_that_ignores_exposure_gets_a_note_not_a_box():
 
     Configure(app).open(client, state)
 
-    assert "Exposure" not in client.gui.handles
-    (note,) = client.gui.notes
+    assert "Exposure (ms)" not in client.gui.handles
+    _how_to, note = client.gui.notes
     assert "doesn't let its exposure be set" in note
     assert "Threshold" in client.gui.handles, "threshold still works"
 

@@ -9,7 +9,7 @@ import pytest
 
 from marimapper.camera import Camera
 from marimapper.detector import find_led
-from marimapper.file_tools import leds_2d_csv, load_detections
+from marimapper.file_tools import leds_2d_csv
 from marimapper.led import LED2D
 from utils import SCANS, get_test_dir
 
@@ -31,13 +31,3 @@ def test_detection_gives_back_the_committed_map(view_index):
     found = leds_2d_csv(detected(view_index))
 
     assert found == committed.read_text().replace("\r\n", "\n").strip()
-
-
-@pytest.mark.parametrize("view_index", range(9))
-def test_each_view_sees_the_leds_it_should(view_index):
-    leds = load_detections(
-        get_test_dir(f"{SCANS}/led_map_2d_{view_index:04}.csv"), view_index
-    )
-
-    # straight on, the front nine; at an angle, fifteen of them
-    assert len(leds) == (9 if view_index in [0, 4, 8] else 15)

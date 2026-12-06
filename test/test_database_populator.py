@@ -27,16 +27,6 @@ def cameras_and_images(db_path):
     return [row[0] for row in cameras], {name: camera for name, camera in images}
 
 
-def test_one_shared_camera_by_default(tmp_path, leds):
-    db_path = tmp_path / "shared.db"
-    populate_database(db_path, leds)
-
-    cameras, images = cameras_and_images(db_path)
-
-    assert len(cameras) == 1
-    assert len(set(images.values())) == 1
-
-
 def test_every_view_shares_the_one_camera(tmp_path, leds):
     db_path = tmp_path / "shared.db"
     populate_database(db_path, leds)

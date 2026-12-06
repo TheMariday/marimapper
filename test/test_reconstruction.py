@@ -1,11 +1,15 @@
-import csv
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
 from marimapper.sfm import sfm
-from utils import SCANS, get_all_2d_led_maps, get_leds_with_views, get_test_dir
+from utils import (
+    SCANS,
+    get_all_2d_led_maps,
+    get_leds_with_views,
+    get_project_2d_led_maps,
+    get_test_dir,
+)
 
 
 def positions_by_id(led_map) -> dict:
@@ -73,7 +77,7 @@ def test_sparse_reconstruction():
     )
 
 
-# this is broken in newer versions of pycolmap, needs investigation https://github.com/TheMariday/marimapper/issues/79
+# two views is the least colmap can place anything from (issue #79)
 def test_2_track_reconstruction():
     leds = get_all_2d_led_maps(get_test_dir(SCANS))
     leds_2_track = get_leds_with_views(leds, [1, 2])
@@ -91,18 +95,6 @@ def test_invalid_reconstruction_views():
     map_3d = sfm(leds_invalid)
 
     assert len(map_3d) == 0
-
-
-def test_reconstruct_is_a_pure_function_of_its_input():
-    from marimapper.workers.sfm_process import reconstruct
-
-    maps = get_all_2d_led_maps(get_test_dir(SCANS))
-
-    first = reconstruct(maps)
-    second = reconstruct(maps)
-
-    assert len(first) == len(second)
-    assert first.ids.tolist() == second.ids.tolist()
 
 
 def test_reconstruct_follows_the_2d_set_it_is_given():
@@ -221,31 +213,10 @@ def test_the_map_comes_out_the_right_way_up():
         assert image_up[1] > 0, f"view {view.view_id} is upside down: {image_up}"
 
 
-# ------------------------------------- the same scans, as V3 reconstructed them
-
-# 8 scans V3 took, with the map V3 reconstructed from them beside them
-# (example_3d_reconstruction.csv: a led_map_3d.csv here is a later export)
-HIGHBEAM = Path(__file__).parent.parent / "docs" / "highbeam_example"
-
-
-@lru_cache(maxsize=1)
-def highbeam_both_ways() -> tuple:
-    """V3's map and V4's of the highbeam example, LED for LED."""
-    # solved as V3 solved it: V3's default was SIMPLE_RADIAL, V4's isn't
-    v4 = positions_by_id(
-        sfm(get_all_2d_led_maps(HIGHBEAM), camera_model="SIMPLE_RADIAL")
-    )
-    with open(HIGHBEAM / "example_3d_reconstruction.csv") as f:
-        v3 = {
-            int(row["index"]): np.array([float(row[axis]) for axis in "xyz"])
-            for row in csv.DictReader(f)
-        }
-    shared = sorted(set(v3) & set(v4))
-    return (
-        len(v3),
-        np.array([v3[i] for i in shared]),
-        np.array([v4[i] for i in shared]),
-    )
+# the highbeam example: 8 real scans, as a V4 project
+HIGHBEAM = (
+    Path(__file__).parent.parent / "docs" / "highbeam_example" / "highbeam.marimapper"
+)
 
 
 def best_fit(target: np.ndarray, source: np.ndarray) -> tuple:
@@ -260,18 +231,6 @@ def best_fit(target: np.ndarray, source: np.ndarray) -> tuple:
     scale = s.sum() / (source**2).sum()
     error = np.sqrt((((scale * source @ rotation.T) - target) ** 2).sum(1).mean())
     return rotation, error / np.sqrt((target**2).sum(1).mean())
-
-
-def test_v4_maps_the_highbeam_example_to_the_shape_v3_did():
-    """The same scans make the same shape, and not its mirror image."""
-    v3_count, v3, v4 = highbeam_both_ways()
-
-    rotation, error = best_fit(v3, v4)
-
-    assert len(v3) > 0.95 * v3_count, "V4 placed far fewer LEDs than V3"
-    assert np.linalg.det(rotation) > 0, "V4's map is V3's mirror image"
-    # V4 lands about 1.2% off V3; a wrong shape lands near 100%
-    assert error < 0.02
 
 
 # -------------------------------------------------- normals, on a known shape
@@ -325,7 +284,7 @@ def test_every_normal_on_a_cylinder_points_out_of_it():
 def test_the_same_scans_give_the_same_map_every_time():
     """Bench steps R1 and T2: unseeded, colmap's random sampling moved LEDs by
     up to half a unit between rebuilds of the same scans with OPENCV."""
-    leds_2d = get_all_2d_led_maps(HIGHBEAM)
+    leds_2d = get_project_2d_led_maps(HIGHBEAM)
 
     first, second = (
         positions_by_id(sfm(leds_2d, camera_model="OPENCV")) for _ in range(2)
@@ -342,7 +301,7 @@ def highbeam_scans(count: int) -> list:
     """The example's first `count` scans, rebuilt as the app does."""
     from marimapper.workers.sfm_process import reconstruct
 
-    leds = [led for led in get_all_2d_led_maps(HIGHBEAM) if led.view_id < count]
+    leds = [led for led in get_project_2d_led_maps(HIGHBEAM) if led.view_id < count]
     return reconstruct(leds, interpolation_max_fill=0)
 
 

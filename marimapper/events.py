@@ -16,7 +16,8 @@ class PipelineError(RuntimeError):
 @dataclass
 class CameraSpec:
     device: int | str  # an index, or a network stream's address
-    exposure: int = -10
+    # milliseconds; None starts from the camera's own when it opens
+    exposure_ms: float | None = None
     threshold: int = 128
     # part of the spec, so a reopened camera comes back the way it went
     dark: bool = False
@@ -49,7 +50,9 @@ class ScanFinished:
     kept: bool  # False when discarded, because it found nothing
     stopped: bool = False
     moved: bool = False
-    moved_by: float = 0.0  # moved: how far, as a share of the picture's width
+    # moved: how far, as a share of the picture's width; None when the LED it
+    # was checked against could not be found again
+    moved_by: float | None = 0.0
 
     def needs_asking(self) -> bool:
         """Found something, but whether it is worth keeping is not ours to say."""

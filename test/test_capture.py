@@ -30,6 +30,25 @@ def test_a_hit_and_a_miss_both_count_as_reached():
     assert capture.points() == [(0.25, 0.5)]
 
 
+def test_the_led_lit_is_the_next_one_not_reached_yet():
+    capture = a_capture("4-6")
+
+    assert capture.lit() == 4
+    capture.detected(4, (0.1, 0.1))
+    assert capture.lit() == 5
+    capture.detected(5, None)
+    assert capture.lit() == 6
+    capture.detected(6, None)
+    assert capture.lit() is None, "the sweep is over"
+
+
+def test_nothing_is_lit_while_the_scan_waits_on_an_answer():
+    capture = a_capture("4-6")
+    capture.stage = Stage.UNDECIDED
+
+    assert capture.lit() is None
+
+
 def test_what_it_found_is_filed_under_its_own_view():
     capture = a_capture()
     capture.detected(4, (0.1, 0.2))

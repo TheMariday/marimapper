@@ -117,7 +117,7 @@ class Camera:
     def set_gain(self, gain):
         return True
 
-    def set_exposure(self, exposure):
+    def set_exposure_ms(self, exposure):
         return True
 
     def eat(self, count=30):
@@ -164,7 +164,7 @@ def sweep_until(
     whose first "off" never arrives."""
     camera = CameraLoop(
         Camera(world),
-        dark_exposure=-8,
+        dark_exposure=4.0,
         threshold=128,
         frame_queue=FrameQueue(),
     )
@@ -253,6 +253,33 @@ def test_a_camera_knocked_during_the_sweep_is_caught_by_the_movement_check():
     assert moved.moved_by > 0.01, "how far, of the picture's width"
 
 
+def test_a_knock_that_loses_the_first_led_is_caught_too():
+    """Knocked so far the LED it checks against is out of sight: that is the
+    biggest move of all, not a camera that stayed put."""
+    world = World(POSITIONS)
+    gone_by_the_end = {2: lambda: world.dead.add(0)}
+
+    said = sweep_until(
+        world,
+        [0, 1, 2],
+        None,
+        check_movement=True,
+        when_lit=lambda _camera: gone_by_the_end,
+    )
+
+    assert said[-1].moved and said[-1].moved_by is None
+    assert said[-1].needs_asking(), "kept without asking"
+
+
+def test_a_lost_led_is_not_called_a_move_when_nobody_asked_for_the_check():
+    world = World(POSITIONS)
+    gone_by_the_end = {2: lambda: world.dead.add(0)}
+
+    said = sweep_until(world, [0, 1, 2], None, when_lit=lambda _camera: gone_by_the_end)
+
+    assert said[-1] == DONE
+
+
 def test_a_knock_is_caught_even_when_the_first_led_asked_for_is_hidden():
     """The first LED found is looked at again, not the first asked for:
     that one is out of sight here. Bench step G2."""
@@ -305,7 +332,7 @@ def test_an_led_that_stays_lit_is_given_up_on_rather_than_waited_for(monkeypatch
     monkeypatch.setattr(camera_loop, "DARKNESS_TIMEOUT_SECONDS", 0.2)
     world = World(POSITIONS)
     world.lit = 1
-    loop = CameraLoop(Camera(world), dark_exposure=-8, threshold=128, frame_queue=None)
+    loop = CameraLoop(Camera(world), dark_exposure=4.0, threshold=128, frame_queue=None)
 
     started = time.time()
     assert loop.wait_for_darkness(Camera(world), None) is False
@@ -349,7 +376,7 @@ def test_an_led_that_will_not_go_out_stops_the_scan_saying_which(monkeypatch):
 def test_an_led_that_goes_out_is_seen_to_go_out():
     loop = CameraLoop(
         Camera(World(POSITIONS)),
-        dark_exposure=-8,
+        dark_exposure=4.0,
         threshold=128,
         frame_queue=None,
     )

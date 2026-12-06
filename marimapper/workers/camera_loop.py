@@ -14,6 +14,7 @@ from threading import Event, Thread
 import cv2
 
 from marimapper.camera import is_network_stream, shrunk
+from marimapper.exposure import DEFAULT_MS as DEFAULT_EXPOSURE_MS
 from marimapper.detector import (
     Camera,
     find_led,
@@ -116,7 +117,7 @@ class CameraLoop(Thread):
     def open(
         cls,
         device: int | str,
-        dark_exposure: int,
+        dark_exposure: float | None,
         threshold: int,
         frame_queue: FrameQueue,
         dark: bool = False,
@@ -125,12 +126,18 @@ class CameraLoop(Thread):
         focus: int | None = 0,
         gain: int = 0,
     ) -> "CameraLoop":
-        """Open the camera here, so a missing one raises where it was asked for."""
+        """Open the camera here, so a missing one raises where it was asked for.
+
+        dark_exposure is in milliseconds. None starts from the camera's own,
+        as it was when opened, and the loop's exposure_ms says what that was.
+        """
         camera = Camera(device, resolution, fourcc)
 
         # dark and back: fails now rather than mid-scan, and finds out whether
         # exposure can be set at all. A network stream never can.
         try:
+            if dark_exposure is None:
+                dark_exposure = camera.own_exposure_ms() or DEFAULT_EXPOSURE_MS
             controls_exposure = set_cam_dark(camera, dark_exposure, focus, gain)
             controls_exposure = controls_exposure and not is_network_stream(device)
             set_cam_default(camera)
@@ -145,7 +152,7 @@ class CameraLoop(Thread):
     def __init__(
         self,
         camera: Camera,
-        dark_exposure: int,
+        dark_exposure: float,
         threshold: int,
         frame_queue: FrameQueue,
         dark: bool = False,
@@ -193,8 +200,13 @@ class CameraLoop(Thread):
     def set_threshold(self, threshold: int) -> None:
         self._settings.put(("threshold", threshold))
 
-    def set_exposure(self, exposure: int) -> None:
-        self._settings.put(("exposure", exposure))
+    @property
+    def exposure_ms(self) -> float:
+        """The scanning exposure, in milliseconds."""
+        return self._dark_exposure
+
+    def set_exposure(self, exposure_ms: float) -> None:
+        self._settings.put(("exposure", exposure_ms))
 
     def set_focus(self, focus: int | None) -> None:
         """The scanning picture's focus; None for autofocus."""
@@ -320,7 +332,8 @@ class CameraLoop(Thread):
         set_cam_dark(cam, *self.dark_settings())  # and eats the frames before it
 
         leds: list = []
-        moved_by = None  # how far the first LED found had moved, once checked
+        checked = False  # whether the movement check ran to the end
+        moved_by = None  # how far the first LED found had moved; None if lost
         answering = True  # whether the backend can still be asked anything
 
         try:
@@ -361,6 +374,7 @@ class CameraLoop(Thread):
                     cam, display, timeout_controller, backend, first.led_id
                 )
                 moved_by = self.moved_by(point, first)
+                checked = True
 
         except BackendGone as gone:
             answering = False
@@ -386,8 +400,10 @@ class CameraLoop(Thread):
             except Exception:  # a camera that has gone; run() says so
                 pass
 
-        moved = moved_by is not None and moved_by > movement_tolerance
-        if moved:
+        # an LED that can no longer be found is the biggest knock of all: it
+        # may have left the picture, so it is asked about rather than kept
+        moved = checked and (moved_by is None or moved_by > movement_tolerance)
+        if moved and moved_by is not None:
             logger.error(
                 f"the camera moved {moved_by:.1%} of the frame's width, more "
                 f"than the {movement_tolerance:.1%} allowed"
@@ -451,7 +467,7 @@ class CameraLoop(Thread):
         if point is None:
             logger.warning(
                 f"went back to check led {first.led_id} for movement and could no "
-                "longer find it, so cannot tell whether the camera moved"
+                "longer find it, so the scan is treated as moved"
             )
             return None
 

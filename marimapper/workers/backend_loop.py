@@ -17,6 +17,8 @@ CALL_TIMEOUT_SECONDS = 5.0
 UPLOAD_TIMEOUT_SECONDS = 30.0
 # how long to wait for work before seeing to the blinking LED
 IDLE_SECONDS = 1 / 60
+# after the last blackout, for the controller to apply it before it is closed
+BLACKOUT_GRACE_SECONDS = 1.0
 
 
 class BackendGone(RuntimeError):
@@ -138,7 +140,7 @@ class BackendLoop(Thread):
             logger.info("backend closing, blacking out")
             try:
                 self._off(led_backend, self._last)
-                time.sleep(1)  # give the backend a moment to apply it
+                time.sleep(BLACKOUT_GRACE_SECONDS)
             except Exception as failure:  # going anyway: it still gets closed
                 logger.warning("could not black out the LEDs: %s", failure)
         try:

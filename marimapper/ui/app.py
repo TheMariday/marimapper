@@ -27,7 +27,7 @@ from marimapper.ui.commands import CommandQueue, needs_the_camera
 from marimapper.ui.custom_ui_elements import notify
 from marimapper.ui.led_backend import LedBackend
 from marimapper.ui.mapping import Mapping
-from marimapper.ui.projects import Projects
+from marimapper.ui.projects import NothingToImport, Projects, scans_from
 from marimapper.ui.scene_feed import SceneFeed
 from marimapper.ui.pipeline import Pipeline
 from marimapper.events import (
@@ -324,6 +324,16 @@ def existing_file(text: str) -> Path:
     return path
 
 
+def directory_of_maps(text: str) -> Path:
+    """Refused here, before the server starts: the splash is too late to hear of it."""
+    path = Path(text).expanduser()
+    try:
+        scans_from(path)
+    except NothingToImport as why:
+        raise argparse.ArgumentTypeError(str(why)) from why
+    return path
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         prog="marimapper",
@@ -332,6 +342,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--import-from",
         metavar="DIRECTORY",
+        type=directory_of_maps,
         help="A directory of led_map_2d_*.csv files, offered on the splash "
         "as somewhere to start a project from.",
     )

@@ -114,7 +114,9 @@ def test_an_empty_scan_claims_no_range(tmp_path):
 
 
 def test_the_highbeam_maps_read_as_eight_scans():
-    found = imports.scans_from("test/MariMapper-Test-Data/highbeam")
+    from utils import get_test_dir
+
+    found = imports.scans_from(get_test_dir("MariMapper-Test-Data/highbeam"))
 
     assert [scan.view_id for scan in found] == list(range(8))
     assert sum(len(scan.detections) for scan in found) == 5355

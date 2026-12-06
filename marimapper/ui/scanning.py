@@ -224,7 +224,13 @@ class Scanning:
 
         name = self.name(event.view_id)
         found = self.capture.found()
-        if event.moved:
+        if event.moved and event.moved_by is None:
+            question = (
+                f"At the end of {name}, the LED it checks for movement could "
+                f"not be found again, so the camera may have moved."
+                f"Save it anyway?"
+            )
+        elif event.moved:
             # the setting can't change mid-scan, so it is still the one used
             allowed = movement.percent(self._state.movement_tolerance)
             moved = movement.percent(event.moved_by)

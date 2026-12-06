@@ -1,8 +1,11 @@
 from pathlib import Path
+from typing import Optional
 from urllib.parse import urlsplit
 
 import cv2
 import logging
+
+from marimapper import exposure
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +170,8 @@ class Camera:
         return int(self.device.get(cv2.CAP_PROP_AUTO_EXPOSURE))
 
     def get_exposure(self):
-        return int(self.device.get(cv2.CAP_PROP_EXPOSURE))
+        # not rounded: Media Foundation can report a fraction of a step
+        return float(self.device.get(cv2.CAP_PROP_EXPOSURE))
 
     def get_gain(self):
         return int(self.device.get(cv2.CAP_PROP_GAIN))
@@ -200,6 +204,7 @@ class Camera:
             logger.info(f"failed to set camera gain to {gain}")
 
     def set_exposure(self, exposure: int) -> bool:
+        """In the driver's own units: see marimapper.exposure."""
 
         logger.debug(f"Setting exposure to {exposure}")
 
@@ -208,6 +213,30 @@ class Camera:
             return False
 
         return True
+
+    def backend_name(self) -> Optional[str]:
+        try:
+            return self.device.getBackendName()
+        except Exception:  # not a cv2 capture
+            return None
+
+    def exposure_units(self) -> Optional[str]:
+        """How this camera's driver counts exposure; None if it can't be set."""
+        return exposure.units_for(self.backend_name())
+
+    def set_exposure_ms(self, ms: float) -> bool:
+        units = self.exposure_units()
+        if units is None:
+            logger.info("This camera's exposure can't be set from here")
+            return False
+        return self.set_exposure(exposure.to_driver(ms, units))
+
+    def own_exposure_ms(self) -> Optional[float]:
+        """The exposure the camera had when it was opened, in milliseconds,
+        if it reported one worth starting from."""
+        return exposure.starting_ms(
+            self.default_settings.exposure, self.exposure_units()
+        )
 
     def eat(self, count=30):
         for _ in range(count):

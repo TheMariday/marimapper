@@ -128,8 +128,11 @@ def manual_exposure_modes(cam) -> tuple:
     return V4L2_MANUAL_EXPOSURE if backend == "V4L2" else MANUAL_EXPOSURE
 
 
-def set_cam_dark(cam: Camera, exposure: int, focus: int = 0, gain: int = 0) -> bool:
-    """Scanning's picture. focus None leaves autofocus on."""
+def set_cam_dark(
+    cam: Camera, exposure_ms: float, focus: int = 0, gain: int = 0
+) -> bool:
+    """Scanning's picture, exposed for exposure_ms. focus None leaves
+    autofocus on. False if the exposure couldn't be set."""
     logger.info("setting cam to dark mode")
     if focus is None:
         cam.set_autofocus(1, None)
@@ -139,10 +142,10 @@ def set_cam_dark(cam: Camera, exposure: int, focus: int = 0, gain: int = 0) -> b
         if cam.set_exposure_mode(mode) is not False:
             break
     cam.set_gain(gain)
-    exposure_success = cam.set_exposure(exposure)
+    exposure_success = cam.set_exposure_ms(exposure_ms)
     if not exposure_success:
         logger.warning(
-            f"failed to set exposure to {exposure}, your camera might not support exposure control, "
+            f"failed to set exposure to {exposure_ms} ms, your camera might not support exposure control, "
             f"try darkening the scene and adjusting the threshold in Configure"
         )
 

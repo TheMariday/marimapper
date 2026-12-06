@@ -9,6 +9,7 @@ from typing import Optional
 
 import viser
 
+from marimapper.exposure import ms_text, parse_ms
 from marimapper.ui.commands import from_a_person
 from marimapper.ui.custom_ui_elements import PerBrowser, set_prop
 from marimapper.events import PipelineError
@@ -21,15 +22,11 @@ FOCUS_RANGE = (0, 255)
 GAIN_RANGE = (0, 255)
 
 
-WINDOWS_EXPOSURE_NOTE = (
-    "Exposure is usually powers of two in seconds, usually -13 to -1: "
-    "-6 is 1/64 s, -10 about 1/1000 s"
+# typed in milliseconds, whatever the driver counts in (marimapper.exposure)
+EXPOSURE_NOTE = (
+    "Exposure is in milliseconds. Around 1 ms suits a dim room. Some cameras "
+    "only take certain steps, Windows ones halvings, and go to the nearest."
 )
-LINUX_EXPOSURE_NOTE = (
-    "Exposure is usually tenths of a millisecond, usually 3 to 2000 or so: 100 is 10 ms"
-)
-# anywhere else, both: which one applies isn't known
-EXPOSURE_NOTE = f"- {WINDOWS_EXPOSURE_NOTE}\n- {LINUX_EXPOSURE_NOTE}"
 
 
 MAC_EXPOSURE_NOTE = (
@@ -39,23 +36,17 @@ MAC_EXPOSURE_NOTE = (
 )
 
 
+HOW_TO_NOTE = (
+    "1. Pick an **LED** your camera can see\n"
+    "2. Dim the lights in the room and lower the **Exposure** until only one blinking LED is shown\n"
+    "3. Set the **Threshold** so the blinking LED is the only thing marked with a cross\n"
+)
+
+
 def exposure_settable(platform: Optional[str] = None) -> bool:
     """Whether this OS lets OpenCV set a camera's exposure: macOS doesn't
     (https://github.com/TheMariday/marimapper/issues/51)."""
     return (platform or sys.platform) != "darwin"
-
-
-def exposure_note(platform: Optional[str] = None) -> str:
-    """The units for the machine marimapper runs on, which is the camera's:
-    not the browser's, which may be another machine."""
-    platform = platform or sys.platform
-    if platform == "win32":
-        return WINDOWS_EXPOSURE_NOTE
-    if platform.startswith("linux"):
-        return LINUX_EXPOSURE_NOTE
-    if platform == "darwin":
-        return MAC_EXPOSURE_NOTE
-    return EXPOSURE_NOTE
 
 
 # OpenCV can't ask a camera its ranges, so this says what's usual
@@ -67,18 +58,6 @@ NO_EXPOSURE_NOTE = (
     "or dim the room, until only the LED "
     "shows, then set the threshold below."
 )
-
-
-def parse_exposure(text: str) -> Optional[int]:
-    """The whole number typed, or None while it isn't one yet."""
-    try:
-        return int(text.strip())
-    except ValueError:
-        return None
-
-
-def exposure_text(value: int) -> str:
-    return str(int(value))
 
 
 def placeholder():
@@ -109,7 +88,7 @@ class Configure:
 
         camera = state.camera
         self._before = (
-            camera.exposure,
+            camera.exposure_ms,
             camera.threshold,
             camera.autofocus,
             camera.focus,
@@ -146,7 +125,8 @@ class Configure:
         exposure, threshold, autofocus, focus, gain, test_led = self._before
         # after closing, so these do not take the camera dark again
         cameras = self._app.cameras
-        cameras.set_exposure(exposure)
+        if exposure is not None:  # None: never chosen, so nothing to put back
+            cameras.set_exposure(exposure)
         cameras.set_threshold(threshold)
         cameras.set_focus(autofocus, focus)
         cameras.set_gain(gain)
@@ -157,9 +137,9 @@ class Configure:
         if self.is_open():
             self._app.led_backend.set_test_led(True)
 
-    def set_exposure(self, exposure: int) -> None:
+    def set_exposure(self, exposure_ms: float) -> None:
         """Saved, and seen at once while the dialogue is open."""
-        self._app.cameras.set_exposure(exposure)
+        self._app.cameras.set_exposure(exposure_ms)
         if self.is_open():
             self._app.cameras.set_dark(True)
 
@@ -189,6 +169,7 @@ class Configure:
 
     def build(self, client, state: MMState):
         with client.gui.add_modal("Configure") as modal:
+            client.gui.add_markdown(HOW_TO_NOTE)
             self._preview = client.gui.add_image(placeholder(), label="Camera")
 
             self.add_led(client, state)
@@ -229,17 +210,19 @@ class Configure:
             client.gui.add_markdown(NO_EXPOSURE_NOTE)
             return
 
-        client.gui.add_markdown(exposure_note())
+        client.gui.add_markdown(EXPOSURE_NOTE)
         exposure = client.gui.add_text(
-            "Exposure",
-            exposure_text(state.camera.exposure),
-            hint="How dark the camera goes while scanning. Lower is darker.",
+            "Exposure (ms)",
+            ms_text(state.camera.exposure_ms),
+            hint="How long the camera looks for each frame while scanning, in "
+            "milliseconds. Lower is darker. It starts at what the camera "
+            "itself was using.",
         )
 
         @exposure.on_update
         @from_a_person
         def _(event):
-            value = parse_exposure(event.target.value)
+            value = parse_ms(event.target.value)
             if value is not None:
                 self._app.commands.later(self.set_exposure, value)
 

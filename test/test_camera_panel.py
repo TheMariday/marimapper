@@ -432,27 +432,6 @@ def test_scans_of_unknown_size_only_say_to_keep_the_camera(gui):
 # ---------------------------------------------------------------- saving
 
 
-def test_the_camera_survives_a_save_and_load(tmp_path):
-    state = a_project(device=2)
-    state.camera = replace(state.camera, exposure=-4, threshold=200)
-
-    save("proj", state.to_json(), tmp_path)
-    loaded = MMState()
-    loaded.load_json(load("proj", tmp_path))
-
-    assert loaded.camera == state.camera
-
-
-def test_a_stream_camera_survives_a_save_and_load(tmp_path):
-    state = a_project(device="rtsp://camera.local/stream")
-
-    save("streamed", state.to_json(), directory=tmp_path)
-    loaded = MMState()
-    loaded.load_json(load("streamed", directory=tmp_path))
-
-    assert loaded.camera.opens() == "rtsp://camera.local/stream"
-
-
 def test_what_is_plugged_in_and_whether_it_is_open_are_not_saved(tmp_path):
     """Both are the session's, not the project's."""
     state = a_project(device=0, camera_connected=True)

@@ -1,8 +1,10 @@
 import json
+from dataclasses import fields, is_dataclass, replace
 
 import pytest
 
-from marimapper.ui.state import Detection, MMState, Scan
+from marimapper.ui.state import Detection, MMState, Project, Scan
+from marimapper.ui.transform import Transform
 
 
 def test_runtime_fields_are_not_saved():
@@ -16,23 +18,42 @@ def test_runtime_fields_are_not_saved():
     assert not {f.name for f in fields(Session)} & set(saved)
 
 
-def test_the_led_prepare_blinks_is_saved():
-    """On an awkward rig, only some of them are visible from the camera."""
+def changed(value):
+    """Something of the same kind that is not the default."""
+    if value is None:  # the webcam's index, until one is chosen
+        return 2
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, (int, float)):
+        return value + 3
+    if isinstance(value, str):
+        return value + "x"
+    if isinstance(value, dict):
+        return {**value, "a driver": {"address": "10.0.0.1"}}
+    if isinstance(value, list):
+        return [*value, Scan(view_id=2, label="front", scan_range="0-9")]
+    if isinstance(value, Transform):
+        return Transform((1.0, 2.0, 3.0), (0.0, 1.0, 0.0, 0.0))
+    if is_dataclass(value):
+        return replace(
+            value, **{f.name: changed(getattr(value, f.name)) for f in fields(value)}
+        )
+    raise AssertionError(f"say here how to change a {type(value).__name__}")
+
+
+def test_every_project_setting_survives_a_save_and_load():
+    """Every field, changed from its default, and through JSON as a file is:
+    a setting added later is covered without being named here."""
     state = MMState()
-    state.test_led = 400
-
-    assert state.to_json()["test_led"] == 400
-
-
-def test_round_trip_preserves_settings_and_scans():
-    state = MMState(name="highbeam", backend="FCMega", led_fill=4)
-    state.scans.append(Scan(view_id=0, label="front"))
+    for f in fields(Project):
+        setattr(state, f.name, changed(getattr(state, f.name)))
 
     loaded = MMState()
-    loaded.load_json(state.to_json())
+    loaded.load_json(json.loads(json.dumps(state.to_json())))
 
-    assert loaded.to_json() == state.to_json()
-    assert loaded.scans == [Scan(view_id=0, label="front")]
+    for f in fields(Project):
+        assert getattr(loaded, f.name) == getattr(state, f.name), f.name
+        assert getattr(loaded, f.name) != getattr(MMState(), f.name), f.name
 
 
 def test_a_scan_keeps_its_detections_through_a_round_trip():
@@ -221,14 +242,6 @@ def test_a_new_project_uses_the_most_forgiving_camera_model():
     assert MMState().camera_model == "SIMPLE_PINHOLE"
 
 
-def test_a_project_keeps_the_model_it_was_saved_with():
-    state = MMState()
-
-    state.load_json({"name": "old", "camera_model": "SIMPLE_RADIAL"})
-
-    assert state.camera_model == "SIMPLE_RADIAL"
-
-
 def test_a_new_project_allows_the_camera_one_percent_of_movement():
     assert MMState().movement_tolerance == 0.01
 
@@ -239,13 +252,3 @@ def test_a_project_saved_before_the_movement_tolerance_allows_one_percent():
     state.load_json({"name": "old", "check_movement": True})
 
     assert state.movement_tolerance == 0.01
-
-
-def test_the_movement_tolerance_is_saved_with_the_project():
-    state = MMState()
-    state.movement_tolerance = 0.04
-
-    again = MMState()
-    again.load_json(state.to_json())
-
-    assert again.movement_tolerance == 0.04

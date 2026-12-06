@@ -46,7 +46,7 @@ class FakeCamera:
     def set_gain(self, gain):
         return True
 
-    def set_exposure(self, exposure):
+    def set_exposure_ms(self, exposure):
         with self.lock:
             self.calls.append(("dark", exposure))
         return True
@@ -78,7 +78,7 @@ def modes(camera):
 def loop():
     camera = FakeCamera()
     running = CameraLoop(
-        camera, dark_exposure=-8, threshold=128, frame_queue=FrameQueue()
+        camera, dark_exposure=4.0, threshold=128, frame_queue=FrameQueue()
     )
     running.start()
     try:
@@ -109,13 +109,13 @@ def test_asking_for_dark_takes_the_camera_down(loop):
 
     running.set_dark(True)
 
-    assert wait_for(camera, lambda seen: seen[-1] == -8)
+    assert wait_for(camera, lambda seen: seen[-1] == 4.0)
 
 
 def test_turning_it_off_puts_the_camera_back(loop):
     running, camera = loop
     running.set_dark(True)
-    assert wait_for(camera, lambda seen: seen[-1] == -8)
+    assert wait_for(camera, lambda seen: seen[-1] == 4.0)
 
     running.set_dark(False)
 
@@ -126,11 +126,11 @@ def test_the_exposure_slider_re_applies_while_dark(loop):
     """Otherwise dragging it does nothing until the next scan."""
     running, camera = loop
     running.set_dark(True)
-    assert wait_for(camera, lambda seen: seen[-1] == -8)
+    assert wait_for(camera, lambda seen: seen[-1] == 4.0)
 
-    running.set_exposure(-3)
+    running.set_exposure(16.0)
 
-    assert wait_for(camera, lambda seen: seen[-1] == -3)
+    assert wait_for(camera, lambda seen: seen[-1] == 16.0)
 
 
 def test_the_exposure_slider_leaves_a_light_camera_alone(loop):
@@ -138,7 +138,7 @@ def test_the_exposure_slider_leaves_a_light_camera_alone(loop):
     running, camera = loop
     assert wait_for(camera, lambda seen: seen == ["default"])
 
-    running.set_exposure(-3)
+    running.set_exposure(16.0)
     time.sleep(0.2)
 
     assert modes(camera) == ["default"]
@@ -181,7 +181,7 @@ def scanning():
     camera = FakeCamera()
     running = CameraLoop(
         camera,
-        dark_exposure=-8,
+        dark_exposure=4.0,
         threshold=128,
         frame_queue=FrameQueue(),
     )
@@ -199,19 +199,19 @@ def test_a_scan_goes_dark_and_comes_back(scanning):
 
     running.scan([], view_id=0, backend=Backend())
 
-    assert wait_for(camera, lambda seen: seen == ["default", -8, "default"])
+    assert wait_for(camera, lambda seen: seen == ["default", 4.0, "default"])
 
 
 def test_a_scan_does_not_take_dark_preview_away(scanning):
     """run_scan ends on set_cam_default, which would quietly undo the mode."""
     running, camera = scanning
     running.set_dark(True)
-    assert wait_for(camera, lambda seen: seen[-1] == -8)
+    assert wait_for(camera, lambda seen: seen[-1] == 4.0)
 
     running.scan([], view_id=0, backend=Backend())
 
     # back to dark of its own accord, rather than left at the camera's default
-    assert wait_for(camera, lambda seen: seen[-1] == -8 and len(seen) >= 3)
+    assert wait_for(camera, lambda seen: seen[-1] == 4.0 and len(seen) >= 3)
 
 
 def test_a_scan_from_a_light_camera_leaves_it_light(scanning):
@@ -261,7 +261,7 @@ def kinds(said: Said) -> list:
 
 def a_loop():
     loop = CameraLoop(
-        FakeCamera(), dark_exposure=-8, threshold=128, frame_queue=FrameQueue()
+        FakeCamera(), dark_exposure=4.0, threshold=128, frame_queue=FrameQueue()
     )
     said = Said()
     loop.add_output_queue(said)
@@ -433,7 +433,7 @@ def test_a_light_preview_is_not_marked_up(loop, looked):
 def test_a_dark_preview_shows_what_the_threshold_picks_up(loop, looked):
     running, camera = loop
     running.set_dark(True)
-    assert wait_for(camera, lambda seen: seen[-1] == -8)
+    assert wait_for(camera, lambda seen: seen[-1] == 4.0)
     time.sleep(0.2)
 
     assert looked, "the dark preview was not run through the detector"
@@ -445,7 +445,7 @@ def test_a_dark_preview_shows_what_the_threshold_picks_up(loop, looked):
 class IgnoresExposure(FakeCamera):
     """A webcam whose driver turns down every exposure it is offered."""
 
-    def set_exposure(self, exposure):
+    def set_exposure_ms(self, exposure):
         return False
 
 
@@ -466,7 +466,7 @@ def test_opening_finds_out_whether_exposure_can_be_set(
     monkeypatch.setattr(camera_loop, "Camera", lambda _device, *_capture: camera())
 
     opened = CameraLoop.open(
-        device, dark_exposure=-8, threshold=128, frame_queue=FrameQueue()
+        device, dark_exposure=4.0, threshold=128, frame_queue=FrameQueue()
     )
 
     assert opened.controls_exposure is controls
@@ -484,7 +484,7 @@ def test_a_camera_that_stops_answering_says_so():
 
     loop = CameraLoop(
         Unplugged(),
-        dark_exposure=-8,
+        dark_exposure=4.0,
         threshold=128,
         frame_queue=FrameQueue(),
     )
@@ -501,7 +501,9 @@ def test_a_camera_that_stops_answering_says_so():
 def test_a_camera_that_stops_answering_is_still_let_go():
     """Released, so plugging it back in and pressing Connect can open it again."""
     camera = Unplugged()
-    loop = CameraLoop(camera, dark_exposure=-8, threshold=128, frame_queue=FrameQueue())
+    loop = CameraLoop(
+        camera, dark_exposure=4.0, threshold=128, frame_queue=FrameQueue()
+    )
 
     loop.start()
     loop.join(timeout=PATIENCE)
@@ -520,7 +522,7 @@ def test_stopping_puts_the_camera_back_and_lets_go(loop):
 
 
 class RefusesDark(FakeCamera):
-    def set_exposure(self, exposure):
+    def set_exposure_ms(self, exposure):
         raise RuntimeError("the driver fell over")
 
 
@@ -531,7 +533,7 @@ def test_a_camera_that_fails_while_opening_is_let_go(monkeypatch):
     monkeypatch.setattr(camera_loop, "Camera", lambda *_args: camera)
 
     with pytest.raises(RuntimeError, match="fell over"):
-        CameraLoop.open(0, dark_exposure=-8, threshold=128, frame_queue=FrameQueue())
+        CameraLoop.open(0, dark_exposure=4.0, threshold=128, frame_queue=FrameQueue())
 
     assert camera.released
 
@@ -546,7 +548,7 @@ def test_opening_asks_the_camera_for_its_size_and_format(monkeypatch):
 
     CameraLoop.open(
         0,
-        dark_exposure=-8,
+        dark_exposure=4.0,
         threshold=128,
         frame_queue=FrameQueue(),
         resolution=(1920, 1080),
@@ -560,7 +562,7 @@ def test_one_lost_mid_scan_still_puts_the_leds_out():
     """The camera going is no reason to leave an LED lit."""
 
     loop = CameraLoop(
-        Unplugged(), dark_exposure=-8, threshold=128, frame_queue=FrameQueue()
+        Unplugged(), dark_exposure=4.0, threshold=128, frame_queue=FrameQueue()
     )
     said = Said()
     loop.add_output_queue(said)
@@ -613,17 +615,17 @@ def test_a_stop_pressed_before_the_first_led_lights_nothing():
 
 def test_focus_and_gain_change_what_the_dark_picture_is_held_at():
     loop = CameraLoop(
-        FakeCamera(), dark_exposure=-8, threshold=128, frame_queue=FrameQueue()
+        FakeCamera(), dark_exposure=4.0, threshold=128, frame_queue=FrameQueue()
     )
-    assert loop.dark_settings() == (-8, 0, 0), "as before: focus far, no gain"
+    assert loop.dark_settings() == (4.0, 0, 0), "as before: focus far, no gain"
 
     loop.set_focus(40)
     loop.set_gain(12)
     loop.read_settings()
-    assert loop.dark_settings() == (-8, 40, 12)
+    assert loop.dark_settings() == (4.0, 40, 12)
     assert loop.wanted_exposure() is None, "not dark: the camera's own settings"
 
     loop.set_focus(None)
     loop.set_dark(True)
     loop.read_settings()
-    assert loop.wanted_exposure() == (-8, None, 12)
+    assert loop.wanted_exposure() == (4.0, None, 12)

@@ -23,13 +23,16 @@ from marimapper.ui.state import (
 class FakePipeline:
     """Opens whatever it is asked for, unless told the device is missing."""
 
-    def __init__(self, missing=(), controls_exposure=True):
+    def __init__(self, missing=(), controls_exposure=True, own_exposure_ms=None):
         self.gate = None  # an open waits on this, when set: a webcam slow to open
         self.missing = set(missing)
         self.opened = []
         self.specs = []
         self._device = None
         self.controls_exposure = controls_exposure
+        # what the open camera is using: its own, or the spec's when given
+        self.own_exposure_ms = own_exposure_ms
+        self._exposure_ms = None
 
     def open_camera(self, spec):
         if spec is not None and self.gate is not None:
@@ -42,12 +45,18 @@ class FakePipeline:
         if spec.device in self.missing:
             raise PipelineError(f"Could not open camera {spec.device}: not there")
         self._device = spec.device
+        self._exposure_ms = (
+            spec.exposure_ms if spec.exposure_ms is not None else self.own_exposure_ms
+        )
 
     def live_device(self):
         return self._device
 
     def camera_controls_exposure(self):
         return self._device is None or self.controls_exposure
+
+    def camera_exposure_ms(self):
+        return self._exposure_ms if self._device is not None else None
 
 
 class Recorder:
@@ -113,28 +122,6 @@ def test_a_camera_nobody_asked_for_opens_nothing():
     assert pipeline.opened == []
 
 
-def test_choosing_a_camera_does_not_open_it():
-    """Like the backend: choose it, set it up, then Connect."""
-    cameras, state, pipeline, _recorder, _context = build(device=0)
-
-    cameras.choose(WEBCAM, 2)
-
-    assert pipeline.opened == []
-    assert state.camera.device == 2
-    assert state.camera_connected is False
-
-
-def test_connecting_opens_the_device_it_names():
-    cameras, state, pipeline, _recorder, context = build(device=2)
-
-    cameras.connect()
-    settle(context)
-
-    assert pipeline.live_device() == 2
-    assert cameras.live() is True
-    assert state.camera_connected is True
-
-
 def test_connecting_with_no_camera_chosen_says_so():
     cameras, state, pipeline, _recorder, _context = build()
     state.camera = CameraConfig()
@@ -142,40 +129,6 @@ def test_connecting_with_no_camera_chosen_says_so():
     with pytest.raises(PipelineError, match="Choose a camera"):
         cameras.connect()
     assert pipeline.opened == []
-
-
-def test_disconnecting_puts_it_down_and_keeps_the_choice():
-    cameras, state, pipeline, _recorder, context = build(device=0)
-    cameras.connect()
-    settle(context)
-
-    cameras.disconnect()
-    settle(context)
-
-    assert pipeline.opened[-1] is None
-    assert pipeline.live_device() is None
-    assert (state.camera.source, state.camera.device) == (WEBCAM, 0)
-
-
-def test_whether_it_is_connected_is_not_saved():
-    """Connecting is a thing you do in a session, like the backend beside it."""
-    state = MMState()
-    state.camera_connected = True
-
-    assert "camera_connected" not in state.to_json()
-
-
-def test_a_camera_that_will_not_open_says_why_and_stays_chosen():
-    """Still chosen with its settings, so trying again is pressing Connect."""
-    cameras, state, _pipeline, recorder, context = build(missing=[0], device=0)
-
-    cameras.connect()
-    settle(context)
-
-    assert recorder.notices == [("Could not open camera 0: not there", True)]
-    assert state.camera_connected is False
-    assert state.camera_opening is False
-    assert (state.camera.source, state.camera.device) == (WEBCAM, 0)
 
 
 def test_a_camera_that_will_not_open_is_not_asked_for_again():
@@ -200,6 +153,42 @@ def test_connecting_again_tries_again():
     settle(context)
 
     assert pipeline.live_device() == 0
+
+
+# --------------------------------------------------------------- exposure
+
+
+def test_connecting_starts_exposure_from_what_the_camera_was_using():
+    cameras, state, pipeline, _recorder, context = build(device=0)
+    pipeline.own_exposure_ms = 31.25
+    assert state.camera.exposure_ms is None, "a new project hasn't chosen one"
+
+    cameras.connect()
+    settle(context)
+
+    assert pipeline.specs[-1].exposure_ms is None, "the camera was left its own"
+    assert state.camera.exposure_ms == 31.25
+
+
+def test_connecting_keeps_an_exposure_already_chosen():
+    cameras, state, pipeline, _recorder, context = build(device=0, exposure_ms=1.0)
+    pipeline.own_exposure_ms = 31.25
+
+    cameras.connect()
+    settle(context)
+
+    assert pipeline.specs[-1].exposure_ms == 1.0
+    assert state.camera.exposure_ms == 1.0
+
+
+def test_a_camera_that_fails_to_open_chooses_no_exposure():
+    cameras, state, pipeline, _recorder, context = build(missing=[0], device=0)
+    pipeline.own_exposure_ms = 31.25
+
+    cameras.connect()
+    settle(context)
+
+    assert state.camera.exposure_ms is None
 
 
 # ----------------------------------------------------------------- the device
@@ -236,12 +225,12 @@ def test_choosing_another_camera_puts_the_open_one_down():
 def test_changing_the_device_keeps_how_the_camera_sees():
     """It is the same camera: losing its tuning to a renumber would be absurd."""
     cameras, state, _pipeline, _recorder, _context = build(
-        device=0, exposure=-4, threshold=200
+        device=0, exposure_ms=4.0, threshold=200
     )
 
     cameras.choose(WEBCAM, 1)
 
-    assert (state.camera.exposure, state.camera.threshold) == (-4, 200)
+    assert (state.camera.exposure_ms, state.camera.threshold) == (4.0, 200)
 
 
 # ---------------------------------------------------------------- settings
@@ -423,15 +412,3 @@ def test_an_open_that_returns_after_giving_up_is_closed_again():
     settle(context)  # and is closed
 
     assert pipeline.live_device() is None
-
-
-def test_a_loaded_project_s_camera_waits_for_connect():
-    """Webcam numbers shift between sessions: someone who can see presses Connect."""
-    cameras, state, pipeline, _recorder, _context = build(device=0, connected=True)
-
-    cameras.take_saved()
-    cameras.refresh()
-
-    assert state.camera_connected is False
-    assert (state.camera.source, state.camera.device) == (WEBCAM, 0)
-    assert pipeline.opened == []

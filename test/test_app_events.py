@@ -170,6 +170,15 @@ def test_a_scan_only_just_over_the_tolerance_says_by_how_much(app, questions):
     assert "moved 1.04% during" in questions[0][2]
 
 
+def test_a_scan_that_lost_its_check_led_says_so_rather_than_a_distance(app, questions):
+    a_scan_that_ended(app, moved=True, moved_by=None)
+    app.browser_arrived(Tab("a browser"))
+
+    question = questions[0][2]
+    assert "could not be found again" in question
+    assert "%" not in question
+
+
 def test_a_saved_stopped_scan_keeps_only_the_leds_it_reached(app, questions):
     """What it never got to was never tried, so it is out of the range
     rather than counted as missed."""
@@ -655,37 +664,38 @@ def test_changing_the_exposure_keeps_it_dark_at_the_new_value(app):
     hardware = configurable(app)
     app.configure.start(a_browser())
 
-    app.configure.set_exposure(1000)
+    app.configure.set_exposure(0.5)
 
     assert hardware.dark[-1] is True
     assert app.state.camera_dark is True
-    assert app.state.camera.exposure == 1000
+    assert app.state.camera.exposure_ms == 0.5
+    assert hardware.exposure == 0.5, "the camera is told milliseconds too"
 
 
 def test_the_exposure_outside_configure_changes_nothing_to_look_at(app):
     hardware = configurable(app)
 
-    app.configure.set_exposure(-6)
+    app.configure.set_exposure(16.0)
 
     assert hardware.dark == []
 
 
 def test_cancel_puts_back_what_it_was_opened_with(app):
     hardware = configurable(app)
-    app.state.camera.exposure, app.state.camera.threshold = -10, 128
+    app.state.camera.exposure_ms, app.state.camera.threshold = 1.0, 128
     app.state.test_led = 3
     app.configure.start(a_browser())
-    app.configure.set_exposure(-4)
+    app.configure.set_exposure(4.0)
     app.configure.set_threshold(200)
     app.configure.set_led(9)
 
     app.configure.cancel()
 
     assert app.configure.is_open() is False
-    assert (app.state.camera.exposure, app.state.camera.threshold) == (-10, 128)
+    assert (app.state.camera.exposure_ms, app.state.camera.threshold) == (1.0, 128)
     assert app.state.test_led == 3
     # and the camera itself, not just the record of it
-    assert (hardware.exposure, hardware.threshold) == (-10, 128)
+    assert (hardware.exposure, hardware.threshold) == (1.0, 128)
     assert hardware.dark[-1] is False, "putting the exposure back took it dark"
     assert hardware.lit[-1] == (9, False), "the LED was left blinking"
 
@@ -749,7 +759,7 @@ def test_done_puts_the_camera_back_and_stops_the_blink(app):
     hardware = configurable(app)
     app.state.test_led = 3
     app.configure.start(a_browser())
-    app.configure.set_exposure(-6)
+    app.configure.set_exposure(16.0)
 
     app.configure.done()
 
@@ -803,7 +813,7 @@ def test_disconnecting_the_camera_closes_the_dialogue(app):
     """Nothing to look through, so nothing to look at."""
     hardware = configurable(app)
     app.configure.start(a_browser())
-    app.configure.set_exposure(-6)
+    app.configure.set_exposure(16.0)
 
     app.choose_camera(NO_CAMERA)
 
@@ -1115,7 +1125,7 @@ def test_a_refreshed_browser_does_not_strand_the_dialogue(app):
     hardware = configurable(app)
     browser = a_browser()
     app.configure.start(browser)
-    app.configure.set_exposure(-6)
+    app.configure.set_exposure(16.0)
 
     app.browser_left(browser)
 
@@ -1593,6 +1603,35 @@ def test_turning_auto_back_on_catches_up(app):
     assert len(sent) == 1
 
 
+def test_deleting_a_scan_takes_it_out_says_so_and_rebuilds_without_it(app):
+    sent = solving_by_hand(
+        app, lambda request, _model: sorted({led.view_id for led in request.leds_2d})
+    )
+    app.state.name = "proj"
+    app.state.scans = [
+        Scan(view_id=0, detections=[Detection(0, 0.1, 0.2)]),
+        Scan(view_id=1, detections=[Detection(0, 0.3, 0.4)], label="Front"),
+        Scan(view_id=2, detections=[Detection(0, 0.5, 0.6)]),
+    ]
+    said = said_by(app)
+
+    app.scanning.delete(1)
+
+    assert [scan.view_id for scan in app.state.scans] == [0, 2]
+    assert said == [("Removed Front", False)]
+    assert sent == [[0, 2]], "the map was rebuilt from what is left"
+
+
+def test_deleting_a_scan_that_is_already_gone_changes_nothing_else(app):
+    app.state.scans = [Scan(view_id=0, detections=[Detection(0, 0.1, 0.2)])]
+    said = said_by(app)
+
+    app.scanning.delete(7)
+
+    assert [scan.view_id for scan in app.state.scans] == [0]
+    assert said == []
+
+
 def test_opening_a_project_shows_its_map_with_auto_off(app, tmp_path, monkeypatch):
     """The map is never saved; opening without one would show nothing."""
     from marimapper.ui import project as projects
@@ -1614,16 +1653,6 @@ def test_opening_a_project_shows_its_map_with_auto_off(app, tmp_path, monkeypatc
 
     assert app.state.auto_reconstruct is False
     assert len(sent) == 1
-
-
-def test_auto_reconstruct_is_saved_with_the_project():
-    state = MMState()
-    state.auto_reconstruct = False
-
-    loaded = MMState()
-    loaded.load_json(state.to_json())
-
-    assert loaded.auto_reconstruct is False
 
 
 def test_the_tab_says_what_it_is_doing(app):
@@ -1879,16 +1908,6 @@ def test_another_project_forgets_the_scans_left_to_check(app):
 def test_live_rebuilds_wait_a_second_by_default():
     """Every LED a rebuild kept the camera flickering in and out of the map."""
     assert MMState().reconstruct_delay == 1.0
-
-
-def test_the_delay_is_saved_with_the_project():
-    state = MMState()
-    state.reconstruct_delay = 2.5
-
-    loaded = MMState()
-    loaded.load_json(state.to_json())
-
-    assert loaded.reconstruct_delay == 2.5
 
 
 def test_the_delay_box_only_shows_with_auto_on(app):
@@ -2250,6 +2269,9 @@ class Opens:
 
     def camera_controls_exposure(self):
         return True
+
+    def camera_exposure_ms(self):
+        return None
 
     def poll(self):
         return []
@@ -2726,11 +2748,107 @@ def test_a_custom_backend_file_is_taken(tmp_path):
     assert parse_args(["--custom-backend", str(file)]).custom_backend == file
 
 
+def test_an_import_from_without_maps_stops_it_at_once(tmp_path, capsys):
+    from marimapper.ui.app import parse_args
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "notes.csv").write_text("not,a,map")
+    not_a_folder = tmp_path / "led_map_2d_0.csv"
+    not_a_folder.write_text("index,u,v\n0,0.1,0.1")
+    for where, said in (
+        (tmp_path / "nowhere", "is not a directory"),
+        (not_a_folder, "is not a directory"),
+        (empty, "No 2D maps in"),
+    ):
+        with pytest.raises(SystemExit) as stopped:
+            parse_args(["--import-from", str(where)])
+        assert stopped.value.code == 2
+        assert said in capsys.readouterr().err
+
+
+def test_an_import_from_with_maps_is_taken(tmp_path):
+    from marimapper.ui.app import parse_args
+
+    maps = some_maps(tmp_path)
+    assert parse_args(["--import-from", str(maps)]).import_from == maps
+
+
 def test_verbose_is_off_unless_asked_for():
     from marimapper.ui.app import parse_args
 
     assert parse_args([]).verbose is False
     assert parse_args(["-v"]).verbose is True
+
+
+class Launched:
+    """MarimapperUI as main() drives it: ticks until Ctrl-C, then shuts down."""
+
+    made = []
+
+    def __init__(self, import_from=None):
+        self.import_from = import_from
+        self.done = []
+        self.ticks = 0
+        self.projects = SimpleNamespace(save=lambda: self.done.append("saved"))
+        self.camera_watcher = SimpleNamespace(
+            stop=lambda: self.done.append("watcher stopped")
+        )
+        self.pipeline = SimpleNamespace(close=lambda: self.done.append("closed"))
+        Launched.made.append(self)
+
+    def open_in_browser(self):
+        self.done.append("opened")
+
+    def tick(self):
+        self.ticks += 1
+        if self.ticks == 3:
+            raise KeyboardInterrupt
+
+
+@pytest.fixture
+def launched(monkeypatch):
+    from marimapper.ui import app as app_module
+
+    Launched.made = []
+    monkeypatch.setattr(app_module, "MarimapperUI", Launched)
+    monkeypatch.setattr(app_module, "TICK_SECONDS", 0)
+    return app_module.main
+
+
+def test_ctrl_c_saves_and_puts_everything_down(launched):
+    launched([])
+
+    (ui,) = Launched.made
+    assert ui.ticks == 3
+    assert ui.done == ["opened", "saved", "watcher stopped", "closed"]
+
+
+def test_projects_and_an_import_are_passed_on(launched, tmp_path):
+    maps = some_maps(tmp_path)
+    launched(["--projects", str(tmp_path / "mine"), "--import-from", str(maps)])
+
+    assert project.projects_directory() == (tmp_path / "mine").resolve()
+    assert Launched.made[0].import_from == maps
+
+
+def test_a_custom_backend_is_offered_before_the_ui_starts(
+    launched, tmp_path, monkeypatch
+):
+    from marimapper.backends import backend_utils
+
+    file = tmp_path / "strip.py"
+    file.write_text("")
+    offered = []
+    monkeypatch.setattr(
+        backend_utils,
+        "use_custom_backend",
+        lambda path: offered.append((path, len(Launched.made))) or "strip",
+    )
+
+    launched(["--custom-backend", str(file)])
+
+    assert offered == [(file, 0)]
 
 
 # ------------------------------------------ what goes wrong is said, not fatal
@@ -2944,9 +3062,10 @@ def test_main_serves_until_interrupted_then_saves_and_puts_everything_down(
 
     monkeypatch.setattr(app_module, "MarimapperUI", Interrupted)
 
-    app_module.main(["--projects", str(tmp_path / "mine"), "--import-from", "maps"])
+    maps = some_maps(tmp_path)
+    app_module.main(["--projects", str(tmp_path / "mine"), "--import-from", str(maps)])
 
-    assert happened == [("built", "maps"), "browser", "saved", "watcher", "closed"]
+    assert happened == [("built", maps), "browser", "saved", "watcher", "closed"]
     assert project.projects_directory() == tmp_path / "mine"
 
 

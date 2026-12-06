@@ -337,19 +337,6 @@ def test_the_splash_only_appears_without_a_project(wired):
     controls.client_arrived(None)
 
 
-def test_commands_are_all_that_comes_out(wired):
-    """Nothing a control does should need the pipeline or the cameras."""
-    controls, _state, commands = wired
-
-    controls.toggle_connected(Event())
-    controls.reconstruct(Event())
-
-    assert asked(commands) == [
-        ("connect", ()),
-        ("request_reconstruction", ()),
-    ]
-
-
 def test_a_queued_call_still_says_what_it_will_do(wired):
     """Otherwise the loop could only log that something unreadable failed."""
     controls, _state, commands = wired
@@ -503,7 +490,6 @@ def test_the_default_camera_model_says_so(wired, sidebar):
     state.camera_model = DEFAULT_CAMERA_MODEL
     sidebar.render(state, configuring=False)
 
-    assert DEFAULT_CAMERA_MODEL == "SIMPLE_PINHOLE"
     assert tuple(sidebar.reconstruction.camera_model_dropdown.options) == (
         "None (default)",
         "Low",

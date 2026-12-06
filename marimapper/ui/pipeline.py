@@ -95,7 +95,7 @@ class Pipeline:
         try:
             camera = self._camera_loop.open(
                 device=spec.device,
-                dark_exposure=spec.exposure,
+                dark_exposure=spec.exposure_ms,
                 threshold=spec.threshold,
                 frame_queue=frames,
                 dark=spec.dark,
@@ -257,9 +257,13 @@ class Pipeline:
         """True with no camera open: there is nothing to say it can't."""
         return getattr(self._camera, "controls_exposure", True)
 
-    def set_exposure(self, exposure: int) -> None:
+    def camera_exposure_ms(self):
+        """The open camera's scanning exposure in milliseconds, or None."""
+        return getattr(self._camera, "exposure_ms", None)
+
+    def set_exposure(self, exposure_ms: float) -> None:
         if self._camera is not None:
-            self._camera.set_exposure(exposure)
+            self._camera.set_exposure(exposure_ms)
 
     def set_focus(self, focus) -> None:
         if self._camera is not None:

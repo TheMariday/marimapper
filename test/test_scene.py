@@ -261,12 +261,6 @@ def test_the_starting_view_takes_in_the_whole_grid():
             )
 
 
-def test_the_floor_is_laid_in_the_plane_the_scene_stands_on():
-    from marimapper.scene import GRID_PLANE
-
-    assert GRID_PLANE == "xz", "the scene is y-up, so the floor is xz"
-
-
 def test_there_is_one_camera_of_space_between_each():
     """Their image planes are the point of the row, so they want room."""
     from marimapper.scene import frustum_width, row_spacing

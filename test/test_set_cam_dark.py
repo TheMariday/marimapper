@@ -5,20 +5,20 @@ from unittest.mock import MagicMock
 from marimapper.detector import set_cam_dark
 
 
-def test_exposure_is_set_once_and_its_result_returned():
+def test_exposure_is_set_once_in_milliseconds_and_its_result_returned():
     cam = MagicMock()
-    cam.set_exposure.return_value = True
+    cam.set_exposure_ms.return_value = True
 
-    assert set_cam_dark(cam, -9) is True
-    cam.set_exposure.assert_called_once_with(-9)
+    assert set_cam_dark(cam, 2.0) is True
+    cam.set_exposure_ms.assert_called_once_with(2.0)
 
 
 def test_a_camera_that_refuses_exposure_is_said_so_once(caplog):
     cam = MagicMock()
-    cam.set_exposure.return_value = False
+    cam.set_exposure_ms.return_value = False
 
-    assert set_cam_dark(cam, -9) is False
-    cam.set_exposure.assert_called_once_with(-9)
+    assert set_cam_dark(cam, 2.0) is False
+    cam.set_exposure_ms.assert_called_once_with(2.0)
 
 
 def a_camera(backend=None, refuses=()):

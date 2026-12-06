@@ -66,6 +66,35 @@ def test_a_half_written_save_cannot_truncate_the_old_one(tmp_path, monkeypatch):
     assert project.load("precious", tmp_path) == {"keep": "me"}
 
 
+def test_a_save_held_up_by_a_scanner_is_tried_again(tmp_path, monkeypatch):
+    """Windows: an indexer or virus scanner holding the file for a moment."""
+    replace, refusals = os.replace, [2]
+
+    def held(source, destination):
+        if refusals[0]:
+            refusals[0] -= 1
+            raise PermissionError("in use")
+        replace(source, destination)
+
+    monkeypatch.setattr(project, "SAVE_RETRY_SECONDS", 0)
+    monkeypatch.setattr(project.os, "replace", held)
+
+    project.save("busy", {"kept": True}, tmp_path)
+
+    assert project.load("busy", tmp_path) == {"kept": True}
+
+
+def test_a_save_held_up_for_good_says_so(tmp_path, monkeypatch):
+    def held(_source, _destination):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(project, "SAVE_RETRY_SECONDS", 0)
+    monkeypatch.setattr(project.os, "replace", held)
+
+    with pytest.raises(PermissionError):
+        project.save("busy", {"kept": True}, tmp_path)
+
+
 def test_exists_says_whether_a_project_is_there(tmp_path):
     assert not project.exists("ghost", tmp_path)
 

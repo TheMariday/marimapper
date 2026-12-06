@@ -6,6 +6,8 @@ import numpy as np
 
 from marimapper import palette
 from marimapper.led import LEDInfo, LedMap
+from marimapper.ui import ranges
+from marimapper.ui.capture import Capture
 from marimapper.ui.state import Detection, MMState, Scan
 from marimapper.ui.status_strip import StatusStrip
 
@@ -75,4 +77,22 @@ def test_leds_no_enabled_scan_swept_are_dark_and_disabled_scans_count_for_nothin
         palette.STRIP_PENDING,
         palette.STRIP_SKIPPED,
         palette.STRIP_SKIPPED,
+    ]
+
+
+def test_the_scan_in_flight_is_drawn_as_it_goes():
+    """Before it is saved there is no scan in the project to draw it from."""
+    state = MMState()
+    state.scans = [a_scan(0, "0-1", [0, 1])]
+    capture = Capture(view_id=1, name="x", led_ids=ranges.parse("1-3"))
+    capture.detected(1, (0.5, 0.5))
+    capture.detected(2, (0.5, 0.5))
+
+    drawn = shades(StatusStrip.draw(state, LedMap.empty(), capture))
+
+    assert drawn == [
+        palette.YELLOW,  # the saved scan alone
+        palette.RED,  # both
+        palette.YELLOW,  # the scan in flight alone
+        palette.STRIP_PENDING,  # still to be swept
     ]

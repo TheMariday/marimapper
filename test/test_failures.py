@@ -63,20 +63,33 @@ def test_gap_filling_a_long_strip_is_quick():
 class Flaky:
     """A driver whose link drops every packet."""
 
+    def __init__(self):
+        self.tries = 0
+
     def get_led_count(self):
         return 10
 
     def set_led(self, led_id, on):
+        self.tries += 1
         raise ConnectionError("dropped")
 
 
+def dropped(driver: Flaky, count: int) -> bool:
+    """Wait until the blink has tried the driver count times."""
+    deadline = time.time() + 5
+    while driver.tries < count and time.time() < deadline:
+        time.sleep(0.01)
+    return driver.tries >= count
+
+
 def test_a_driver_failing_while_an_led_blinks_does_not_end_the_thread():
-    loop = BackendLoop(Flaky())
+    driver = Flaky()
+    loop = BackendLoop(driver)
     loop.start()
     try:
         loop.set_test_led(3, True)
-        time.sleep(0.6)  # a blink or two
 
+        assert dropped(driver, 3), "the blink stopped after a dropped packet"
         assert loop.is_alive(), "one dropped packet took the backend down"
     finally:
         loop.stop()
@@ -84,10 +97,11 @@ def test_a_driver_failing_while_an_led_blinks_does_not_end_the_thread():
 
 
 def test_a_driver_failing_on_the_way_out_still_lets_the_thread_end():
-    loop = BackendLoop(Flaky())
+    driver = Flaky()
+    loop = BackendLoop(driver)
     loop.start()
     loop.set_test_led(3, True)
-    time.sleep(0.5)
+    assert dropped(driver, 2)
 
     loop.stop()
     loop.join(timeout=5)

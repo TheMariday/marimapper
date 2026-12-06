@@ -36,7 +36,7 @@ class Cameras:
         resolution, fourcc = camera.capture()
         return CameraSpec(
             device=camera.opens(),
-            exposure=int(camera.exposure),
+            exposure_ms=camera.exposure_ms,
             threshold=int(camera.threshold),
             dark=dark,
             resolution=resolution,
@@ -81,6 +81,11 @@ class Cameras:
     def _refreshed(self, error) -> None:
         """Opened (still waiting for a picture) or closed, or why it couldn't."""
         self._state.camera_controls_exposure = self._pipeline.camera_controls_exposure()
+        if error is None and self._state.camera.exposure_ms is None:
+            # none chosen yet: start from what the camera itself was using
+            own = self._pipeline.camera_exposure_ms()
+            if own is not None:
+                self.change(exposure_ms=own)
         # whether it opened is not in the state, so nothing else asks for a redraw
         self._app.redraw()
 
@@ -157,10 +162,10 @@ class Cameras:
         """Change how the camera sees. Which camera it is goes through choose()."""
         self._state.camera = replace(self._state.camera, **changes)
 
-    def set_exposure(self, exposure: int) -> None:
+    def set_exposure(self, exposure_ms: float) -> None:
         """Saved, and handed to the open camera without reopening it."""
-        self.change(exposure=exposure)
-        self._pipeline.set_exposure(exposure)
+        self.change(exposure_ms=exposure_ms)
+        self._pipeline.set_exposure(exposure_ms)
 
     def set_threshold(self, threshold: int) -> None:
         """Saved, and handed to the open camera without reopening it."""

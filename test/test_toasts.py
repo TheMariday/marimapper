@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 
-from marimapper.ui.custom_ui_elements import TOAST_SECONDS, notify
+from marimapper.ui.custom_ui_elements import notify
 
 
 class Gui:
@@ -37,7 +37,6 @@ def test_a_toast_stays_up_a_minute():
 
     notify([client], "Scan complete")
 
-    assert TOAST_SECONDS == 60
     assert client.toasts == [("Scan complete", 60)]
 
 

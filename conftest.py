@@ -1,8 +1,21 @@
 import multiprocessing
+import sys
+from pathlib import Path
 
 import pytest
 
 from marimapper.ui import project
+
+sys.path.insert(0, str(Path(__file__).parent / "test"))
+from utils import TEST_DATA_MISSING, test_data_present
+
+
+def pytest_report_header(config):
+    """Said once at the top of the run, so a clone made without --recursive
+    knows why its image and reconstruction tests were skipped."""
+    if not test_data_present():
+        return f"NOTE: {TEST_DATA_MISSING}. Tests that need it will be skipped."
+    return None
 
 
 # Linux uses fork as its default start method, Windows and Mac use spawn.
@@ -12,6 +25,15 @@ from marimapper.ui import project
 @pytest.fixture(scope="session", autouse=True)
 def force_spawn():
     multiprocessing.set_start_method("spawn")
+
+
+@pytest.fixture(autouse=True)
+def no_blackout_grace(monkeypatch):
+    """A pretend controller applies a blackout at once; waiting a second
+    for it on every backend put down made up a sixth of the run."""
+    from marimapper.workers import backend_loop
+
+    monkeypatch.setattr(backend_loop, "BLACKOUT_GRACE_SECONDS", 0)
 
 
 @pytest.fixture(autouse=True)

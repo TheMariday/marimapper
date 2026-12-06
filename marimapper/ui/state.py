@@ -76,7 +76,9 @@ class CameraConfig:
     device: int | None = None  # the webcam's index, as the system numbers it
     address: str = ""  # the stream's address, once somebody has typed one
     label: str = ""
-    exposure: int = -10  # units depend on the camera: -10 on one, 1000 on another
+    # the scanning exposure in milliseconds, whatever the driver counts in;
+    # None until a camera is connected, which starts it from its own
+    exposure_ms: float | None = None
     threshold: int = 128  # how bright a pixel must be to count as an LED
     prepared: bool = False  # set by Configure's Done
     # what a webcam is asked to capture; a stream's is set where it comes from
