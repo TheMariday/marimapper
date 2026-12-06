@@ -168,19 +168,25 @@ class LedMap:
 
 
 def merge_duplicates(ids, positions, errors, seen_from) -> tuple:
-    """Rows sharing an LED id become one, between where they were: colmap can
-    place an LED twice from cameras that disagree. Returns the columns of a
-    map: ids, positions, errors, kinds and seen_from, ids ascending."""
+    """Rows sharing an LED id become one: colmap can place an LED twice from
+    cameras that disagree. The one kept is the copy seen from the most views,
+    the lower error breaking a tie: averaging put an LED halfway between it
+    and a reflection a few views took for it. Every view that saw either is
+    kept. Returns the columns of a map: ids, positions, errors, kinds and
+    seen_from, ids ascending."""
     ids = np.asarray(ids, dtype=np.int64)
     positions = np.asarray(positions, dtype=float).reshape(-1, 3)
     errors = np.asarray(errors, dtype=float)
     unique, rows, counts = np.unique(ids, return_inverse=True, return_counts=True)
 
-    merged_positions = np.zeros((len(unique), 3))
-    np.add.at(merged_positions, rows, positions)
-    merged_positions /= counts[:, None]
-    merged_errors = np.zeros(len(unique))
-    np.add.at(merged_errors, rows, errors)
+    # sorted by id, then most views first, then lowest error: each id's
+    # first row is the copy to keep
+    track_lengths = np.array([len(seen) for seen in seen_from], dtype=np.int64)
+    order = np.lexsort((errors, -track_lengths, ids))
+    starts = np.flatnonzero(np.diff(ids[order], prepend=-1))
+    first = order[starts]
+    merged_positions = positions[first]
+    merged_errors = errors[first]
 
     merged_seen = [[] for _ in unique]
     for row, views in zip(rows, seen_from, strict=True):
@@ -234,6 +240,37 @@ def recenter(led_map: LedMap) -> LedMap:
     )
 
 
+# how far either side of an LED, in ids, its neighbours say how far apart
+# LEDs are there
+LOCAL_SPACING_REACH = 25
+
+
+def local_spacing(led_map: LedMap, ids: np.ndarray) -> np.ndarray:
+    """For each id, the median step between placed neighbours within
+    LOCAL_SPACING_REACH ids of it; the whole map's spacing where none are,
+    and 1 (what rescale makes it) where the map has no neighbours at all."""
+    fallback = led_map.spacing() or 1.0
+    rows = led_map.neighbours()
+    steps = np.linalg.norm(
+        led_map.positions[rows + 1] - led_map.positions[rows], axis=1
+    )
+    keep = steps > 0
+    rows, steps = rows[keep], steps[keep]
+    if not len(rows):
+        return np.full(len(ids), fallback)
+
+    # neighbour ids are ascending, so each window is one slice
+    at = led_map.ids[rows]
+    starts = np.searchsorted(at, ids - LOCAL_SPACING_REACH, side="left")
+    ends = np.searchsorted(at, ids + LOCAL_SPACING_REACH, side="right")
+    return np.array(
+        [
+            np.median(steps[start:end]) if end > start else fallback
+            for start, end in zip(starts, ends, strict=True)
+        ]
+    )
+
+
 def fill_gaps(
     led_map: LedMap,
     min_distance: float = 0.8,
@@ -242,19 +279,25 @@ def fill_gaps(
 ) -> LedMap:
     """Place the LEDs missing between two placed ones, evenly along the line
     between them, where the gap is at most max_missing long and its ends
-    are about as far apart as that many LEDs should be."""
+    are about as far apart as that many LEDs should be.
+
+    How far apart LEDs should be is judged from the neighbours nearby, not
+    the whole map: one install can mix strips of different densities (a
+    tractor had LEDs four times closer on one run than the rest), and against
+    the whole map's spacing the gaps on the minority strip never fit."""
     if len(led_map) < 2:
         return led_map
 
     gaps = np.diff(led_map.ids) - 1
     lengths = np.linalg.norm(np.diff(led_map.positions, axis=0), axis=1)
     per_led = lengths / (gaps + 1)
-    fillable = np.flatnonzero(
-        (gaps >= 1)
-        & (gaps <= max_missing)
-        & (per_led > min_distance)
-        & (per_led < max_distance)
-    )
+    candidates = np.flatnonzero((gaps >= 1) & (gaps <= max_missing))
+    if not len(candidates):
+        return led_map
+
+    expected = local_spacing(led_map, led_map.ids[candidates])
+    ratio = per_led[candidates] / expected
+    fillable = candidates[(ratio > min_distance) & (ratio < max_distance)]
     if not len(fillable):
         return led_map
 

@@ -14,8 +14,14 @@ import pycolmap
 
 from marimapper.led import LED2D, get_view_ids
 
-# detections are normalised, so any frame size does if used throughout
-ARBITRARY_SCALE = 2000
+# How wide, in pixels, the frame detections are drawn on. Detections are
+# normalised so the geometry is the same at any size, but colmap's error
+# limits are in pixels, so this sets how far off a detection may be before it
+# is thrown out: about a webcam's width keeps those limits what colmap meant.
+# At 2000, good detections of LEDs close up (blobs, not points) were thrown
+# out and LEDs placed twice: a 300-view scan merged 290 LEDs, here 94, with
+# the gaps between neighbours as even. At 6000 it split into two maps.
+ARBITRARY_SCALE = 640
 
 # colmap's lens models, simplest first:
 # https://github.com/colmap/colmap/blob/main/src/colmap/sensor/models.h
@@ -75,11 +81,20 @@ def keypoints_by_view(leds: list[LED2D], views: set) -> np.ndarray:
     return features
 
 
-def shared_leds(view_1: np.ndarray, view_2: np.ndarray) -> np.ndarray:
-    return np.array(
-        [[i, i] for i in range(len(view_1)) if view_1[i].any() and view_2[i].any()],
-        dtype=np.uint32,
-    )
+def seen_by_view(leds: list[LED2D], views: set) -> np.ndarray:
+    """For each view, which LED ids it detected: a row of booleans per view."""
+    seen = np.zeros((max(views) + 1, max(led.led_id for led in leds) + 1), bool)
+    seen[[led.view_id for led in leds], [led.led_id for led in leds]] = True
+    return seen
+
+
+def shared_leds(seen_1: np.ndarray, seen_2: np.ndarray) -> np.ndarray:
+    """The LEDs both views saw, as colmap's matches: each keypoint to itself.
+
+    Done with arrays, not a loop over ids: a 300-view scan has 44,000 pairs,
+    and checking each id in Python took two minutes of every rebuild."""
+    both = np.flatnonzero(seen_1 & seen_2).astype(np.uint32)
+    return np.stack([both, both], axis=1)
 
 
 def populate_database(
@@ -92,6 +107,7 @@ def populate_database(
     logger.debug(f"Populating sfm database with {len(leds)} leds, path: {db_path}")
     views = get_view_ids(leds)
     features = keypoints_by_view(leds, views)
+    seen = seen_by_view(leds, views)
 
     db = pycolmap.Database(str(db_path))
     try:
@@ -108,7 +124,7 @@ def populate_database(
             db.write_keypoints(image_id, keypoints.astype(np.float32))
 
         for view_1_id, view_2_id in combinations(views, 2):
-            matches = shared_leds(features[view_1_id], features[view_2_id])
+            matches = shared_leds(seen[view_1_id], seen[view_2_id])
             if not len(matches):
                 continue
 

@@ -5,6 +5,7 @@ set of lens parameters for colmap to solve."""
 
 import sqlite3
 
+import numpy as np
 import pytest
 
 from marimapper.database_populator import populate_database
@@ -54,3 +55,26 @@ def test_the_field_of_view_sets_the_starting_focal_length(tmp_path, leds):
     # a narrower field of view means a longer focal length
     assert len(narrow) == 1 and len(wide) == 1
     assert narrow[0][0] != wide[0][0]
+
+
+def test_views_match_on_the_leds_both_saw():
+    from marimapper.database_populator import seen_by_view, shared_leds
+    from marimapper.led import LED2D
+
+    leds = [
+        LED2D(0, 0, 0.0, 0.0),  # at the frame's very corner: still seen
+        LED2D(2, 0, 0.5, 0.5),
+        LED2D(3, 0, 0.5, 0.5),
+        LED2D(0, 1, 0.1, 0.1),
+        LED2D(3, 1, 0.2, 0.2),
+        LED2D(4, 1, 0.2, 0.2),
+    ]
+    seen = seen_by_view(leds, {0, 1})
+
+    assert shared_leds(seen[0], seen[1]).tolist() == [[0, 0], [3, 3]]
+
+
+def test_views_that_share_nothing_have_no_matches():
+    from marimapper.database_populator import shared_leds
+
+    assert len(shared_leds(np.array([True, False]), np.array([False, True]))) == 0
