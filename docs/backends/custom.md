@@ -64,27 +64,6 @@ This is useful if you cannot upload the map directly, and turns on the **Downloa
 
 The map comes out the way it's turned in the 3D view, so line it up under **Orientation** first.
 
-## Extra credit
-
-Add either of these to your `Backend` and Marimapper will pick them up:
-
-```python
-class Backend:
-    ...
-
-    def close(self) -> None:
-        # Let go of any ports or threads, this is called when you press Disconnect
-        pass
-
-    def blackout(self, last_lit) -> None:
-        # Turn everything off! Every time marimapper turns an LED off, it comes through here
-        # last_lit is the only LED marimapper could have lit, so turning off just that one is fine
-        # It's None when marimapper doesn't know, like the first time after connecting,
-        # when your controller might still be playing its own show. Then, turn off the lot
-        # Without this, marimapper uses set_led(last_lit, False) instead, or LED 0 when it's None
-        pass
-```
-
 ## Settings boxes
 
 Need to be told something, like an IP address? Ask for it with `settings`, and each one gets a box under
@@ -98,19 +77,20 @@ class Backend:
     ]
 
     def __init__(self, server, brightness):
-        # server and brightness are whatever's in the boxes
-        pass
+        do_something_with(self.server)
+        do_something_with(self.brightness)
 ```
 
 Each one is `(name, label, default, hint)`, the hint being optional. The name is the `__init__` argument it's
 handed to, and the default decides the box: `True`/`False` gets a checkbox, a whole number gets a number box,
-anything else gets text. The boxes are greyed out while connected, so press **Disconnect** to change them.
+anything else gets text.
 
 ## But my backend requires a library! Like `requests`! What do?
 
 UV: `uv tool install git+https://github.com/TheMariday/marimapper --with requests`
 
-If you think others would find your backend useful (behave), please drop me a Github Issue,
-find me on Telegram or open a pull request so we can add it into Marimapper!
+## Oh no! I made something cool...
 
-There's a guide for that [here](../../marimapper/backends/backend_writing_guide.md)
+If you think others would find your backend useful (behave), please drop me a https://github.com/TheMariday/marimapper/issues,
+find me on [Telegram](https://t.me/themariday) or open a [pull request](https://github.com/TheMariday/marimapper/pulls) so we can add it into Marimapper!
+

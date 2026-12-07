@@ -130,31 +130,11 @@ It will start out looking a bit funky but should resolve as you add more scans.
 
 ## Step 7: Export
 
-On the **File** tab, under **Export**. Each file downloads through your browser, named after your project,
-so a project called `ceiling` gives `ceiling_led_map_3d.csv`:
+You can export your project as a CSV of 3D positions, 
+zip of 2D detections or 
+even upload it straight to your backend if it supports that!
 
-- **Download 2D Scans** - `<project>_led_maps_2d.zip`, with one `index,u,v` CSV per enabled scan
-- **Download 3D Map** - `<project>_led_map_3d.csv`, as `index,x,y,z,xn,yn,zn,error`
-
-Under **Backend export** is whatever the backend you picked on the **Capture** tab can do with your map, its buttons named after it.
-A greyed-out button says why in brackets, like **Upload Pixelblaze Map (not connected)**, or **(not supported)** for a backend
-that can't do anything with a map. For Pixelblaze:
-
-- **Download Pixelblaze Map** - `<project>_pixelblaze_map.json`, for pasting into Pixelblaze's mapper tab
-- **Upload Pixelblaze Map** - sends the map straight to your Pixelblaze. Make sure it's connected on the **Capture** tab first
-
-# Not working?
-
-Make sure you've read this readme all the way through and do give those error messages a good read too.
-
-They should be able to tell you at least roughly what area is going wrong.
-
-If you want a lot more reading material, run `marimapper -v` to put it into verbose mode.
-This will tell you pretty much everything Marimapper is doing under the hood.
-
-# FAQ
-- [Why isn't multi-camera supported?](https://github.com/TheMariday/marimapper/discussions/96)
-
+Keep in mind that the **File** tab will only show you export options for whatever backend you've selected in the **Capture** tab.
 
 # AI usage
 
@@ -167,7 +147,7 @@ I am still critical about the morality of its training, climate impact and gener
 However, clones of Marimapper are becoming more and more prevalent and the maintainer Mariday has a limited amount of time outside their
 day job to work on this fully by hand. 
 
-One thing still stands, the responsibility of ensuring Marimapper's reliability and quality remains with the maintainer, not a chatbot.
+One thing still stands, the responsibility of ensuring Marimapper's reliability and quality remains with humans, not a chatbot.
 
 If you would like to raise a PR with changes you do not understand, 
 then please raise it as a feature request so that it can be implemented inline with the goals of Marimapper.
@@ -178,12 +158,6 @@ I would really love to hear what you think and if you have any bugs or improveme
 line on [Telegram](https://t.me/themariday).
 
 You can also raise issues [on this repo's issues page](https://github.com/TheMariday/marimapper/issues)
-
-If you implement a backend that you think others might use,
-please raise a [pull request](https://github.com/TheMariday/marimapper/pulls)
-or just drop me a message on [Telegram](https://t.me/themariday)!
-
-You can find a guide on how to write backends [here](marimapper/backends/backend_writing_guide.md)
 
 # Support
 
