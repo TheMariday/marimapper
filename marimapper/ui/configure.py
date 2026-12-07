@@ -97,6 +97,12 @@ class Configure:
             state.test_led,
         )
 
+        # the slider can only show 0.1 to 30 ms: an exposure it can't show is
+        # set to the one it does, so what's applied is what's on screen
+        shown = exposure_slider_value(camera.exposure_ms)
+        if self.exposure_shown(state) and camera.exposure_ms != shown:
+            self._app.cameras.set_exposure(shown)
+
         self._app.cameras.set_dark(True)
         self._app.led_backend.set_test_led(True)
         state.ask_for_redraw()
@@ -202,8 +208,13 @@ class Configure:
         def _(event):
             self._app.commands.later(self.set_led, int(event.target.value))
 
+    @staticmethod
+    def exposure_shown(state: MMState) -> bool:
+        """Whether Configure has an Exposure slider, or a greyed-out box."""
+        return exposure_settable() and state.camera_controls_exposure
+
     def add_exposure(self, client, state: MMState) -> None:
-        if not (exposure_settable() and state.camera_controls_exposure):
+        if not self.exposure_shown(state):
             client.gui.add_text(
                 "Exposure (ms)", NO_EXPOSURE, disabled=True, hint=NO_EXPOSURE_HINT
             )
