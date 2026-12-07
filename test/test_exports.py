@@ -92,8 +92,8 @@ def test_a_switched_off_scan_is_not_written():
 
 
 def test_each_export_says_what_kind_of_file_it_is():
-    assert exports.SCANS_2D == "2D Scans (csv)"
-    assert exports.MAP_3D_KIND == "3D Map (csv)"
+    assert exports.SCANS_2D == "Download 2D Scans"
+    assert exports.MAP_3D_KIND == "Download 3D Map"
 
 
 def test_exporting_scans_with_none_to_export_says_so():

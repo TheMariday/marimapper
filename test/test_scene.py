@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+import viser.transforms
 
 from marimapper.led import LedMap, View
 from marimapper.scene import (
@@ -337,6 +338,11 @@ class Scene:
     def add_grid(self, name, **k):
         self.grid = Frame(name)
         return self.grid
+
+    def add_image(self, name, image, **k):
+        self.logo = Frame(name, **k)
+        self.logo.image = image
+        return self.logo
 
     def add_transform_controls(self, name, **k):
         gizmo = Gizmo(name, **k)
@@ -818,14 +824,33 @@ def test_turned_back_on_it_is_drawn_again():
     assert "/map/0/normals" in scene.paths
 
 
-def test_floor_grid_off_hides_the_grid_and_the_origin():
+def test_floor_grid_off_hides_the_grid_the_origin_and_the_logo():
     from marimapper.scene import Shown
 
     scene = rendered(Shown(floor_grid=False))
 
     assert scene.grid.visible is False
     assert scene.origin.visible is False
+    assert scene.logo.visible is False
     assert scene.removed == [], "hidden, not taken down"
+
+
+def test_the_logo_lies_faint_on_the_floor_under_the_origin():
+    from marimapper.scene import SceneRenderer
+
+    scene = Scene()
+    SceneRenderer(scene)
+    logo = scene.logo
+
+    assert logo.image.shape[2] == 4, "RGBA: faint by its own alpha"
+    assert logo.image[:, :, 3].max() <= 80, "never more than about a third opaque"
+    red, green, blue = (logo.image[:, :, i] for i in range(3))
+    assert (red == green).all() and (green == blue).all(), "greyscale"
+
+    rotation = viser.transforms.SO3(np.array(logo.wxyz)).as_matrix()
+    assert np.allclose(rotation @ [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]), "flat"
+    assert np.allclose(rotation @ [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), "top near"
+    assert np.allclose(logo.position, (0.0, 0.0, 0.0)), "under the origin"
 
 
 def test_camera_scale_scales_each_cameras_frame_and_spaces_the_row():
@@ -885,3 +910,24 @@ def test_a_camera_scale_of_nothing_still_draws_the_parked_row(typed):
     assert shown.camera_scale == CAMERA_SCALES[0]
     assert shown.label_scale > 0
     assert "/parked/unplaced/5/camera" in scene.made
+
+
+def test_led_scale_sizes_each_led_and_redraws_the_map():
+    from marimapper.scene import POINT_SIZE, SceneRenderer, Shown
+
+    scene = Scene()
+    renderer = SceneRenderer(scene)
+    leds = a_map()
+    renderer.render(leds)
+    assert scene.made["/map/0/leds"]["point_size"] == POINT_SIZE
+
+    renderer.render(leds, shown=Shown(led_scale=2.0))
+
+    assert scene.made["/map/0/leds"]["point_size"] == POINT_SIZE * 2
+
+
+@pytest.mark.parametrize("asked, held", [(0.0, 0.25), (10.0, 4.0), (1.5, 1.5)])
+def test_led_scale_is_held_to_its_range(asked, held):
+    from marimapper.scene import Shown
+
+    assert Shown(led_scale=asked).led_scale == held

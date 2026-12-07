@@ -372,10 +372,10 @@ def ready_to_scan(app):
     app.state.camera = replace(app.state.camera, prepared=True)
 
 
-def test_a_new_project_scans_the_first_ten_leds():
+def test_a_new_project_scans_0_to_128():
     from marimapper.ui.state import MMState
 
-    assert MMState().scan_range == "0-9"
+    assert MMState().scan_range == "0-128"
 
 
 def test_the_leds_box_is_greyed_while_start_scan_is_for_other_reasons(app):

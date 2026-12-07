@@ -6,6 +6,7 @@ pool it runs in: a request is a submit, its answer a Future, and a worker
 that dies is a `BrokenProcessPool` on that Future rather than a silence.
 """
 
+import multiprocessing
 import signal
 from concurrent.futures import Executor, ProcessPoolExecutor
 from dataclasses import dataclass
@@ -66,8 +67,17 @@ def _ignore_ctrl_c() -> None:
 
 
 def solver() -> Executor:
-    """The pool reconstructions run in: one worker, so one at a time."""
-    return ProcessPoolExecutor(max_workers=1, initializer=_ignore_ctrl_c)
+    """The pool reconstructions run in: one worker, so one at a time.
+
+    Spawned, as on Windows and macOS: Linux would fork it, copying a process
+    whose other threads (the camera, the backend, viser) may hold locks the
+    copy can never release.
+    """
+    return ProcessPoolExecutor(
+        max_workers=1,
+        mp_context=multiprocessing.get_context("spawn"),
+        initializer=_ignore_ctrl_c,
+    )
 
 
 def stop_now(executor: Executor) -> None:

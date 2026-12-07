@@ -473,6 +473,7 @@ def test_the_camera_model_is_a_project_setting(wired, sidebar):
     controls, state, _commands = wired
 
     assert state.camera_model in CAMERA_MODELS
+    assert sidebar.reconstruction.camera_model_dropdown.label == "Distortion correction"
     assert len(sidebar.reconstruction.camera_model_dropdown.options) == len(
         CAMERA_MODELS
     )
@@ -656,7 +657,7 @@ def test_the_scans_have_a_tab_of_their_own(wired, sidebar):
     dozen of them pushed everything else off the bottom."""
     controls, _state, _commands = wired
 
-    # Capture, Reconstruction, Scans, File. viser does not hand back a tab's
+    # Capture, Scans, Reconstruction, File. viser does not hand back a tab's
     # label, so the count is as close as this gets to naming them.
     assert len(sidebar.tabs._tab_handles) == 4
     assert sidebar.scans_tab is not None

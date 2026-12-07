@@ -45,7 +45,7 @@ def placed_led(led_id: int) -> LedMap:
     return LedMap.of({led_id: (1.0, 1.0, 1.0)}, normals={led_id: (0.0, 0.0, 1.0)})
 
 
-# a driver's own map download, as File -> Export offers it
+# a driver's own map download, as its Download Map button asks for it
 PIXELBLAZE = "PixelBlaze map"
 
 
@@ -951,15 +951,18 @@ def test_once_configured_a_scan_is_offered(app):
 
 
 def test_the_button_says_reconfigure_once_it_has_been_done(app):
+    from marimapper.ui.ui_style import CONFIGURE, RECONFIGURE
+
     configurable(app)
     app.sidebar.render(app.state, False)
-    assert app.sidebar.configure_button.label == "Configure"
+    button = app.sidebar.configure_button
+    assert (button.label, button.color) == ("Configure", CONFIGURE), "green"
 
     app.configure.start(a_browser())
     app.configure.done()
     app.sidebar.render(app.state, False)
 
-    assert app.sidebar.configure_button.label == "Reconfigure"
+    assert (button.label, button.color) == ("Reconfigure", RECONFIGURE), "blue"
 
 
 def test_configuring_survives_losing_the_hardware(app):
@@ -1228,7 +1231,7 @@ def test_renaming_another_project_leaves_the_open_one_alone(app):
     app.projects.rename("shed", "the-shed")
 
     assert app.state.name == "ceiling"
-    assert project.list_projects() == ["ceiling", "the-shed"]
+    assert sorted(project.list_projects()) == ["ceiling", "the-shed"]
 
 
 def test_a_renamed_project_can_be_opened_again(app):
@@ -1580,7 +1583,7 @@ def test_with_auto_on_a_change_rebuilds_the_map(app):
     app.scanning.update(0, enabled=True)
 
     assert len(sent) == 1
-    app.settle()  # as the loop does, once a tick
+    app.settle()
     assert app.state.reconstructing is True
 
 
@@ -1592,7 +1595,7 @@ def test_with_auto_off_a_change_leaves_the_map_alone(app):
     app.mapping.request_reconstruction()
 
     assert sent == []
-    app.settle()  # as the loop does, once a tick
+    app.settle()
     assert app.state.reconstructing is False
 
 
@@ -1783,7 +1786,7 @@ def test_one_view_is_not_handed_to_colmap(app):
     app.mapping.reconstruct_live()
 
     assert sent == []
-    app.settle()  # as the loop does, once a tick
+    app.settle()
     assert app.state.reconstructing is False
 
 
@@ -2064,7 +2067,7 @@ def test_the_view_folder_shows_the_project_s_choices(app):
 
     panel = app.sidebar.reconstruction
     assert panel.view_checkboxes["show_strips"].value is False
-    assert panel.view_checkboxes["show_normals"].value is True
+    assert panel.view_checkboxes["show_normals"].value is False, "off by default"
     assert panel.camera_scale_slider.value == 2.0
 
 
@@ -2077,6 +2080,19 @@ def test_a_scale_typed_out_of_range_is_kept_in_it(app):
         callback(SimpleNamespace(client=object(), target=slider))
 
     assert app.state.camera_scale == 0.1
+
+
+def test_led_scale_is_in_the_view_folder_and_reaches_the_scene(app):
+    from types import SimpleNamespace
+
+    slider = app.sidebar.reconstruction.led_scale_slider
+    assert slider.value == 1.0
+    slider.value = 2.5
+    for callback in slider._impl.update_cb:
+        callback(SimpleNamespace(client=object(), target=slider))
+
+    assert app.state.led_scale == 2.5
+    assert app.scene_feed.shown().led_scale == 2.5
 
 
 def test_cameras_off_greys_out_what_only_cameras_have(app):
@@ -2158,7 +2174,7 @@ def test_a_failed_reconstruction_keeps_the_last_map_and_says_so(app):
     app.handle(ReconstructFailed("ValueError: no"))
 
     assert app.mapping.leds_3d is last
-    app.settle()  # as the loop does, once a tick
+    app.settle()
     assert app.state.reconstructing is False
     assert said == [("Reconstruction failed: ValueError: no", True)]
 
@@ -2231,7 +2247,7 @@ def test_the_map_is_uploaded_as_shown(app):
     app.state.map_transform = Transform(position=(10.0, 0.0, 0.0))
 
     app.led_backend.upload_map()
-    app.settle()  # as the loop does, once a tick
+    app.settle()
     assert app.state.uploading_map is True, "the button says it is busy"
     app.jobs.wait()
 
@@ -2280,7 +2296,7 @@ def test_the_controllers_answer_frees_the_button_and_says_so(app):
     app.led_backend.upload_map()
     app.jobs.wait()
     app.tick()
-    app.settle()  # as the loop does, once a tick
+    app.settle()
     assert app.state.uploading_map is False
 
     def refuses(_positions):
@@ -2290,7 +2306,7 @@ def test_the_controllers_answer_frees_the_button_and_says_so(app):
     app.led_backend.upload_map()
     app.jobs.wait()
     app.tick()
-    app.settle()  # as the loop does, once a tick
+    app.settle()
     assert app.state.uploading_map is False
     assert said[-1] == "Map upload failed: no epe"
 
@@ -2301,16 +2317,15 @@ def test_backend_export_greys_out_and_says_why_for_a_driver_without_map_methods(
         app.led_backend.choose(name)
         app.render()
 
-        assert app.sidebar.backend_export_folder.label == (
-            f"{name} export" if name else "Backend export"
-        )
+        assert app.sidebar.backend_export_folder.label == "Backend export"
+        named = f" {name}" if name else ""
         for button, verb in (
-            (app.sidebar.download_map_button, "Download map"),
-            (app.sidebar.upload_map_button, "Upload map"),
+            (app.sidebar.download_map_button, "Download"),
+            (app.sidebar.upload_map_button, "Upload"),
         ):
             assert button.visible is True
             assert button.disabled is True
-            assert button.label == f"{verb} ({why})"
+            assert button.label == f"{verb}{named} Map ({why})"
 
 
 def test_a_saved_backend_not_offered_this_run_counts_as_none(app):
@@ -2321,8 +2336,8 @@ def test_a_saved_backend_not_offered_this_run_counts_as_none(app):
 
     sidebar = app.sidebar
     assert sidebar.backend_export_folder.label == "Backend export"
-    assert sidebar.download_map_button.label == "Download map (no backend)"
-    assert sidebar.upload_map_button.label == "Upload map (no backend)"
+    assert sidebar.download_map_button.label == "Download Map (no backend)"
+    assert sidebar.upload_map_button.label == "Upload Map (no backend)"
 
 
 def test_a_custom_driver_exports_under_backend_export(app, tmp_path, monkeypatch):
@@ -2339,7 +2354,10 @@ def test_a_custom_driver_exports_under_backend_export(app, tmp_path, monkeypatch
     app.render()
 
     assert app.sidebar.backend_export_folder.label == "Backend export"
-    assert app.sidebar.upload_map_button.label == "Upload map (not supported)"
+    assert (
+        app.sidebar.upload_map_button.label
+        == "Upload bench_backend Map (not supported)"
+    )
 
 
 def test_backend_export_says_why_the_chosen_drivers_map_buttons_are_greyed(app):
@@ -2348,21 +2366,21 @@ def test_backend_export_says_why_the_chosen_drivers_map_buttons_are_greyed(app):
     app.render()
 
     sidebar = app.sidebar
-    assert sidebar.backend_export_folder.label == "PixelBlaze export"
-    assert sidebar.download_map_button.label == "Download map (no map yet)"
+    assert sidebar.backend_export_folder.label == "Backend export"
+    assert sidebar.download_map_button.label == "Download PixelBlaze Map (no map yet)"
     assert sidebar.download_map_button.disabled
-    assert sidebar.upload_map_button.label == "Upload map (not connected)"
+    assert sidebar.upload_map_button.label == "Upload PixelBlaze Map (not connected)"
     assert sidebar.upload_map_button.disabled
 
     app.state.backend_connected = True
     app.render()
-    assert sidebar.upload_map_button.label == "Upload map (no map yet)"
+    assert sidebar.upload_map_button.label == "Upload PixelBlaze Map (no map yet)"
 
     app.mapping.show_map(LedMap.of({0: (1.0, 2.0, 3.0)}))
     app.render()
-    assert sidebar.download_map_button.label == "Download map"
+    assert sidebar.download_map_button.label == "Download PixelBlaze Map"
     assert not sidebar.download_map_button.disabled
-    assert sidebar.upload_map_button.label == "Upload map"
+    assert sidebar.upload_map_button.label == "Upload PixelBlaze Map"
     assert not sidebar.upload_map_button.disabled
 
 
@@ -3081,13 +3099,13 @@ def test_connecting_brings_a_real_driver_up_and_down(app, tmp_path, monkeypatch)
     count.value = 50
     try:
         app.led_backend.connect()
-        app.settle()  # as the loop does, once a tick
+        app.settle()
         assert app.state.connecting is True, "the button says it is busy"
         app.jobs.wait()
         app.tick()
 
         assert app.state.backend_connected is True
-        app.settle()  # as the loop does, once a tick
+        app.settle()
         assert app.state.connecting is False
         assert app.pipeline.led_count() == 50
         assert "50 LEDs" in said[-1][0]
@@ -3120,7 +3138,7 @@ def test_a_setting_the_driver_refuses_reaches_the_browser(app):
             True,
         )
     ]
-    app.settle()  # as the loop does, once a tick
+    app.settle()
     assert app.state.connecting is False, "the button is not left saying busy"
     assert app.state.backend_connected is False
 
@@ -3230,7 +3248,7 @@ def test_an_upload_refused_as_busy_does_not_leave_the_button_saying_uploading(ap
     with pytest.raises(Busy):
         app.led_backend.upload_map()
 
-    app.settle()  # as the loop does, once a tick
+    app.settle()
 
     assert app.state.uploading_map is False
     app.jobs.wait()
@@ -3383,3 +3401,12 @@ def test_no_map_counts_nothing_filled_or_merged(app):
     app.mapping.clear_map()
 
     assert (app.state.gap_filled_count, app.state.merged_count) == (0, 0)
+
+
+def test_a_new_project_hides_normals_and_shows_the_rest():
+    from marimapper.ui.state import MMState
+
+    state = MMState()
+    assert state.show_normals is False
+    assert state.show_cameras and state.show_camera_names
+    assert state.show_strips and state.show_floor_grid

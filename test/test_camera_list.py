@@ -60,3 +60,18 @@ def test_a_paused_watcher_asks_nothing():
         assert asked == []
     finally:
         watcher.stop()
+
+
+def test_the_watcher_leaves_thread_s_own_stop_alone():
+    """Python calls Thread._stop() on every thread after a fork; an Event in its
+    place raised "'Event' object is not callable" on Linux."""
+    import threading
+
+    watcher = CameraWatcher(lister=lambda: [], seconds=0.01)
+    assert "_stop" not in vars(watcher)
+    assert watcher._stop.__func__ is threading.Thread._stop
+
+    watcher.start()
+    watcher.stop()
+    watcher.join(timeout=2)
+    assert not watcher.is_alive()

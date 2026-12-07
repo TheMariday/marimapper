@@ -75,6 +75,10 @@ CONNECT = palette.GREEN_BUTTON
 DISCONNECT = palette.RED_BUTTON
 CONNECTING = None
 
+# Configure until it has been done once, then Reconfigure
+CONFIGURE = palette.GREEN_BUTTON
+RECONFIGURE = palette.BLUE_BUTTON
+
 
 def connect_colour(connected: bool, busy: bool):
     return CONNECTING if busy else (DISCONNECT if connected else CONNECT)

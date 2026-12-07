@@ -81,15 +81,19 @@ class FakeGui:
         self.folders = getattr(self, "folders", []) + [title]
         return FakeModal(title)
 
-    def add_text(self, label, value, **_kwargs):
-        return self._handle(label, value)
+    def add_text(self, label, value, disabled=False, **_kwargs):
+        handle = self._handle(label, value)
+        handle.disabled = disabled
+        return handle
 
     def add_markdown(self, content, **_kwargs):
         self.notes = getattr(self, "notes", []) + [content]
         return FakeHandle("markdown", content)
 
-    def add_button(self, label, **_kwargs):
-        return self._handle(label)
+    def add_button(self, label, color=None, **_kwargs):
+        handle = self._handle(label)
+        handle.color = color
+        return handle
 
 
 class FakeClient:
@@ -184,7 +188,7 @@ def test_every_control_only_queues(opened):
     _dialogue, client, app, _state = opened
 
     change(client, "LED", 12)
-    change(client, "Exposure (ms)", "16")
+    change(client, "Exposure (ms)", 16.0)
     change(client, "Threshold", 200)
     press(client, "Done")
     press(client, "Cancel")
@@ -201,21 +205,27 @@ def test_every_control_only_queues(opened):
 # ------------------------------------------------------------- exposure
 
 
-def test_exposure_is_typed_starting_from_the_saved_value():
+def exposure_slider(exposure_ms):
     app, client, state = FakeApp(), FakeClient(), MMState()
-    state.camera.exposure_ms = 0.5
+    state.camera.exposure_ms = exposure_ms
     Configure(app).open(client, state)
+    return client.gui.handles["Exposure (ms)"]
 
-    assert client.gui.handles["Exposure (ms)"].value == "0.5"
+
+def test_exposure_is_a_slider_from_0_to_30_ms():
+    slider = exposure_slider(0.5)
+
+    assert slider.range == (0.1, 30.0), "never 0: no camera looks for no time"
+    assert slider.value == 0.5, "starting from the saved value"
 
 
-def test_an_exposure_never_chosen_starts_empty():
-    app, client, state = FakeApp(), FakeClient(), MMState()
-    assert state.camera.exposure_ms is None
-
-    Configure(app).open(client, state)
-
-    assert client.gui.handles["Exposure (ms)"].value == ""
+@pytest.mark.parametrize(
+    "saved, shown",
+    [(None, 1.0), (16.7, 16.7), (125.0, 30.0), (0.01, 0.1)],
+)
+def test_the_slider_starts_inside_its_range(saved, shown):
+    """None: never chosen. A camera's own exposure can be far past 30 ms."""
+    assert exposure_slider(saved).value == shown
 
 
 def test_it_opens_with_how_to_use_it(opened):
@@ -229,13 +239,11 @@ def test_it_opens_with_how_to_use_it(opened):
         assert f"**{step}**" in HOW_TO_NOTE
 
 
-def test_it_says_what_range_exposure_might_be(opened):
+def test_exposure_has_no_note(opened):
     _dialogue, client, _app, _state = opened
 
-    from marimapper.ui.configure import EXPOSURE_NOTE
-
-    assert client.gui.notes[1] == EXPOSURE_NOTE
-    assert "milliseconds" in EXPOSURE_NOTE
+    assert client.gui.handles["Exposure (ms)"].disabled is False
+    assert len(client.gui.notes) == 2, "how to use it, and focus and gain's"
 
 
 @pytest.mark.parametrize(
@@ -247,49 +255,51 @@ def test_only_macos_cant_set_exposure(platform, settable):
     assert exposure_settable(platform) is settable
 
 
-def test_macos_gets_its_own_note_not_a_box(monkeypatch):
-    """Not the units for other OSes, for a box that would change nothing."""
-    from marimapper.ui.configure import MAC_EXPOSURE_NOTE
+def unavailable(client) -> bool:
+    """The Exposure box greyed out, saying it would change nothing."""
+    from marimapper.ui.configure import NO_EXPOSURE
 
+    box = client.gui.handles["Exposure (ms)"]
+    return box.disabled is True and box.value == NO_EXPOSURE
+
+
+def test_on_macos_exposure_is_greyed_out(monkeypatch):
     monkeypatch.setattr("marimapper.ui.configure.exposure_settable", lambda: False)
     app, client, state = FakeApp(), FakeClient(), MMState()
 
     Configure(app).open(client, state)
 
-    assert "Exposure (ms)" not in client.gui.handles
-    assert client.gui.notes[1] == MAC_EXPOSURE_NOTE
-    assert "macOS" in MAC_EXPOSURE_NOTE
+    assert unavailable(client)
+    assert client.gui.handles["Exposure (ms)"].updated is None, "nothing to send"
     assert "Threshold" in client.gui.handles, "threshold still works"
     assert "Focus and gain" in client.gui.folders, "only exposure is missing"
 
 
-def test_it_says_what_focus_and_gain_usually_take(opened):
+def test_it_says_to_leave_focus_and_gain_at_zero(opened):
     from marimapper.ui.configure import FOCUS_AND_GAIN_NOTE
 
     _dialogue, client, _app, _state = opened
 
     assert FOCUS_AND_GAIN_NOTE in client.gui.notes
-    assert "0 to 255" in FOCUS_AND_GAIN_NOTE
+    assert "zero" in FOCUS_AND_GAIN_NOTE
 
 
-@pytest.mark.parametrize(
-    "typed, sent", [("1", 1.0), ("0.25", 0.25), (" 33.3 ", 33.3), ("1000", 1000.0)]
-)
-def test_any_positive_number_of_milliseconds_goes_through(opened, typed, sent):
+@pytest.mark.parametrize("slid", [0.1, 0.25, 1.0, 16.7, 30.0])
+def test_the_slider_s_milliseconds_go_through(opened, slid):
     _dialogue, client, app, _state = opened
 
-    change(client, "Exposure (ms)", typed)
+    change(client, "Exposure (ms)", slid)
 
-    assert asked(app) == [("set_exposure", (sent,))]
+    assert asked(app) == [("set_exposure", (slid,))]
 
 
-@pytest.mark.parametrize("typed", ["", ".", "abc", "0", "0.", "-1", "nan", "inf"])
-def test_something_that_is_not_an_exposure_yet_is_left_alone(opened, typed):
-    """Typed a keystroke at a time: "0." is on the way to "0.5". And no
-    camera can look for no time, or less."""
+@pytest.mark.parametrize("slid", [0.0, -1.0, 30.1, float("nan")])
+def test_nothing_outside_the_slider_goes_through(opened, slid):
+    """viser holds its number box to the slider's range; this is the backstop.
+    No camera can look for no time, or less."""
     _dialogue, client, app, _state = opened
 
-    change(client, "Exposure (ms)", typed)
+    change(client, "Exposure (ms)", slid)
 
     assert asked(app) == []
 
@@ -331,16 +341,14 @@ def test_frames_are_dropped_once_it_has_closed(opened):
     dialogue.show_frame("a frame")
 
 
-def test_a_camera_that_ignores_exposure_gets_a_note_not_a_box():
-    """A box that changes nothing reads as one that is broken."""
+def test_a_camera_that_ignores_exposure_has_it_greyed_out():
+    """Greyed out and saying so: a box that changes nothing reads as broken."""
     app, client, state = FakeApp(), FakeClient(), MMState()
     state.camera_controls_exposure = False
 
     Configure(app).open(client, state)
 
-    assert "Exposure (ms)" not in client.gui.handles
-    _how_to, note = client.gui.notes
-    assert "doesn't let its exposure be set" in note
+    assert unavailable(client)
     assert "Threshold" in client.gui.handles, "threshold still works"
 
 
@@ -395,3 +403,12 @@ def test_a_stream_gets_no_focus_or_gain():
 
     assert "Focus" not in client.gui.handles
     assert "Gain" not in client.gui.handles
+
+
+def test_done_is_green_and_cancel_red(opened):
+    from marimapper import palette
+
+    _dialogue, client, _app, _state = opened
+
+    assert client.gui.handles["Done"].color == palette.GREEN_BUTTON
+    assert client.gui.handles["Cancel"].color == palette.RED_BUTTON

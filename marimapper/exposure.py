@@ -77,19 +77,3 @@ def starting_ms(value, units: Optional[str]) -> Optional[float]:
         return None
     low, high = SANE_MS
     return round(ms, 3) if low <= ms < high else None
-
-
-def parse_ms(text: str) -> Optional[float]:
-    """The milliseconds typed, or None while it isn't a positive number yet."""
-    try:
-        ms = float(text.strip())
-    except ValueError:
-        return None
-    return ms if ms > 0 and math.isfinite(ms) else None
-
-
-def ms_text(ms: Optional[float]) -> str:
-    """1.0 as "1", 0.25 as "0.25": no trailing zeros to type over."""
-    if ms is None:
-        return ""
-    return f"{ms:.3f}".rstrip("0").rstrip(".")

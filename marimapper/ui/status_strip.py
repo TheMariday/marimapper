@@ -99,3 +99,68 @@ class StatusStrip:
 
         span = (low or 0, high or 0)
         return status_image(span, swept, cameras, info)
+
+
+# the Gaps folder lists this many, largest first, and counts the rest
+GAPS_LISTED = 20
+
+
+def gaps(state, leds_3d) -> list:
+    """Runs of LEDs an enabled scan swept that aren't in the map, as (first,
+    last), the longest first and, among equals, the lowest. LEDs no scan
+    swept are no gap: skipped on purpose, or past the end of the strip."""
+    swept = {led for scan in state.active_scans() for led in swept_by(scan)}
+    missing = sorted(swept - {int(led) for led in leds_3d.ids})
+
+    runs = []
+    for led in missing:
+        if runs and led == runs[-1][1] + 1:
+            runs[-1][1] = led
+        else:
+            runs.append([led, led])
+    return sorted(
+        ((first, last) for first, last in runs), key=lambda r: (r[0] - r[1], r[0])
+    )
+
+
+def gap_line(first: int, last: int) -> str:
+    """- 40-52 (13 LEDs), or - 7 (1 LED)."""
+    count = last - first + 1
+    named = str(first) if count == 1 else f"{first}-{last}"
+    return f"- {named} ({count} LED{'' if count == 1 else 's'})"
+
+
+def gaps_text(runs: list) -> str:
+    if not runs:
+        return "No gaps: every LED a scan swept is in the map."
+    lines = [gap_line(first, last) for first, last in runs[:GAPS_LISTED]]
+    rest = runs[GAPS_LISTED:]
+    if rest:
+        leds = sum(last - first + 1 for first, last in rest)
+        lines.append(f"- and {len(rest)} smaller, {leds} LEDs between them")
+    return "\n".join(lines)
+
+
+class GapList:
+    """The Gaps folder: worked out again only when the map or the scans change."""
+
+    def __init__(self, gui):
+        self.folder = gui.add_folder("Gaps", expand_by_default=False, visible=False)
+        with self.folder:
+            self.text = gui.add_markdown("")
+        self._drawn_from = None
+
+    def render(self, state, leds_3d) -> None:
+        key = (Same(leds_3d), same_each(state.scans))
+        if key == self._drawn_from:
+            return
+        self._drawn_from = key
+
+        shown = bool(state.active_scans())
+        if self.folder.visible != shown:
+            self.folder.visible = shown
+        if not shown:
+            return
+        runs = gaps(state, leds_3d)
+        self.folder.label = f"Gaps ({len(runs)})"
+        self.text.content = gaps_text(runs)

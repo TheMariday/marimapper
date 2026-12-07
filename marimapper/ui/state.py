@@ -138,7 +138,7 @@ class Project:
     backend: str = ""  # none chosen yet
     # driver name -> {setting: value}, so switching drivers keeps what was typed
     backend_settings: dict = field(default_factory=dict)
-    scan_range: str = "0-9"  # "0-600", "0,45,100-200"
+    scan_range: str = "0-128"  # "0-600", "0,45,100-200"
     camera: CameraConfig = field(default_factory=CameraConfig)
     map_transform: Transform = field(default_factory=Transform)
     test_led: int = 0
@@ -154,10 +154,11 @@ class Project:
     show_cameras: bool = True  # every camera, with its dots and name
     show_camera_names: bool = True
     show_strips: bool = True
-    show_normals: bool = True
+    show_normals: bool = False
     show_floor_grid: bool = True  # and the origin's axes
     camera_scale: float = 1.0  # of each camera, its dots with it
     label_scale: float = 1.0  # of each camera's name
+    led_scale: float = 1.0  # of each LED in the map
     scans: list[Scan] = field(default_factory=list)
 
     def active_scans(self) -> list:

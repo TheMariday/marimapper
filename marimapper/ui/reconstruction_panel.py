@@ -3,10 +3,10 @@
 import viser
 
 from marimapper.database_populator import CAMERA_MODELS, DEFAULT_CAMERA_MODEL
-from marimapper.scene import CAMERA_SCALES, LABEL_SCALES, within
+from marimapper.scene import CAMERA_SCALES, LABEL_SCALES, LED_SCALES, within
 from marimapper.ui.custom_ui_elements import bind, set_value
 from marimapper.ui.state import MMState
-from marimapper.ui.status_strip import StatusStrip
+from marimapper.ui.status_strip import GapList, StatusStrip
 from marimapper.ui.ui_style import (
     GAP_FILLED_TEXT,
     MERGED_TEXT,
@@ -93,11 +93,22 @@ class ReconstructionPanel:
                 icon=viser.Icon.REFRESH,
                 visible=not state.auto_reconstruct,
             )
+            self.camera_model_dropdown = gui.add_dropdown(
+                "Distortion correction",
+                tuple(model_label(model) for model in CAMERA_MODELS),
+                initial_value=model_label(state.camera_model),
+                hint="How much lens distortion to correct for. Start with None; "
+                "go up only if straight runs of LEDs come out curved. Each "
+                "step needs more LEDs, and too few makes the map worse or "
+                "leaves cameras unplaced. (colmap's SIMPLE_PINHOLE, "
+                "SIMPLE_RADIAL, OPENCV and FULL_OPENCV.)",
+            )
 
         with gui.add_folder("Statistics"):
             self.statistics = gui.add_markdown("some statistics here")
             # every LED from the lowest to the highest any scan swept
             self.status_strip = StatusStrip(gui)
+            self.gap_list = GapList(gui)
 
         with gui.add_folder("Post-processing"):
             self.gap_fill_number = gui.add_number(
@@ -118,17 +129,6 @@ class ReconstructionPanel:
                 "to be filled. 0.2 is within 20%. -1 is no limit.",
             )
 
-            self.camera_model_dropdown = gui.add_dropdown(
-                "Lens distortion",
-                tuple(model_label(model) for model in CAMERA_MODELS),
-                initial_value=model_label(state.camera_model),
-                hint="How much lens bending to correct for. Start with None; "
-                "go up only if straight runs of LEDs come out curved. Each "
-                "step needs more LEDs, and too few makes the map worse or "
-                "leaves cameras unplaced. (colmap's SIMPLE_PINHOLE, "
-                "SIMPLE_RADIAL, OPENCV and FULL_OPENCV.)",
-            )
-
         with gui.add_folder("Orientation"):
             self.reset_transform_button = gui.add_button(
                 "Reset transform",
@@ -144,6 +144,14 @@ class ReconstructionPanel:
                 )
                 for field_name, label, hint in VIEW_TOGGLES
             }
+            self.led_scale_slider = gui.add_slider(
+                "LED scale",
+                min=LED_SCALES[0],
+                max=LED_SCALES[1],
+                step=0.25,
+                initial_value=state.led_scale,
+                hint="How big each LED in the map is drawn.",
+            )
             self.camera_scale_slider = gui.add_slider(
                 "Camera scale",
                 min=CAMERA_SCALES[0],
@@ -165,6 +173,12 @@ class ReconstructionPanel:
         for field_name, checkbox in self.view_checkboxes.items():
             bind(checkbox, state, field_name)
         # its number box takes anything typed, 0 on the way to 0.1 included
+        bind(
+            self.led_scale_slider,
+            state,
+            "led_scale",
+            lambda value: within(value, LED_SCALES),
+        )
         bind(
             self.camera_scale_slider,
             state,
@@ -200,6 +214,7 @@ class ReconstructionPanel:
             f"{colored_number(state.merged_count, MERGED_TEXT)} merged"
         )
         self.status_strip.render(state, leds_3d, capture)
+        self.gap_list.render(state, leds_3d)
 
         set_value(self.gap_fill_number, state.led_fill)
         set_value(self.spacing_error_number, state.interpolation_max_error)
@@ -211,6 +226,7 @@ class ReconstructionPanel:
             set_value(checkbox, getattr(state, field_name))
         # no cameras, no names to show on them
         self.view_checkboxes["show_camera_names"].disabled = not state.show_cameras
+        set_value(self.led_scale_slider, state.led_scale)
         set_value(self.camera_scale_slider, state.camera_scale)
         set_value(self.label_scale_slider, state.label_scale)
         self.camera_scale_slider.disabled = not state.show_cameras

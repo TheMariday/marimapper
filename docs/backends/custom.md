@@ -40,7 +40,7 @@ Then press **Configure** and your chosen LED should blink. If it does, you're re
 
 If your controller supports uploading a completed 3D map, add the following function.
 
-This turns on the **Upload map** button under **File** → **Backend export**, for when your map is complete. Without it, the button reads **Upload map (not supported)**.
+This turns on the **Upload my_backend Map** button under **File** → **Backend export**, for when your map is complete. Without it, the button reads **Upload my_backend Map (not supported)**.
 
 ```python
     def upload_map(self, positions: dict) -> None:
@@ -51,7 +51,7 @@ This turns on the **Upload map** button under **File** → **Backend export**, f
 
 You can also add a function to handle exporting the 3D map as a file.
 
-This is useful if you cannot upload the map directly, and turns on the **Download map** button under **File** → **Backend export**.
+This is useful if you cannot upload the map directly, and turns on the **Download my_backend Map** button under **File** → **Backend export**.
 
 ```python
     @staticmethod

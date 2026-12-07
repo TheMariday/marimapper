@@ -12,8 +12,8 @@ from marimapper.ui import scans
 from marimapper.ui.state import MMState, Scan
 
 # the buttons, saying what comes out
-SCANS_2D = "2D Scans (csv)"
-MAP_3D_KIND = "3D Map (csv)"
+SCANS_2D = "Download 2D Scans"
+MAP_3D_KIND = "Download 3D Map"
 # and one per driver offering its own map file: backend_utils.downloads()
 
 # when it was taken and what it swept: led_map_2d_26-Nov-10-49-56_0-127.csv

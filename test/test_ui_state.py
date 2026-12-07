@@ -74,15 +74,18 @@ def test_a_scan_keeps_its_detections_through_a_round_trip():
 
 def test_detections_are_saved_as_one_line_per_scan():
     """The file is written indented for a person; detections must not blow it up."""
-    state = MMState(name="highbeam")
-    state.scans.append(
-        Scan(view_id=0, detections=[Detection(i, 0.5, 0.5) for i in range(100)])
+
+    def lines(detections: int) -> int:
+        state = MMState(name="highbeam")
+        found = [Detection(i, 0.5, 0.5) for i in range(detections)]
+        state.scans.append(Scan(view_id=0, detections=found))
+        return len(json.dumps(state.to_json(), indent=4).splitlines())
+
+    # however many settings the project gains, 100 detections cost no lines
+    assert lines(100) == lines(1)
+    assert isinstance(
+        MMState(scans=[Scan(view_id=0)]).to_json()["scans"][0]["detections"], str
     )
-
-    written = json.dumps(state.to_json(), indent=4)
-
-    assert isinstance(state.to_json()["scans"][0]["detections"], str)
-    assert len(written.splitlines()) < 60  # not 100 more for the detections
 
 
 def test_a_detection_saved_with_more_precision_than_it_needs_still_loads():

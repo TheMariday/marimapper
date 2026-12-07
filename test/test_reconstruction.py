@@ -58,7 +58,7 @@ def test_reconstruction():
 
     check_dimensions(
         map_3d,
-        max_error=0.01,  # needs to have a max deviation of less than 1%
+        max_error=0.01,
     )
 
 
@@ -73,7 +73,7 @@ def test_sparse_reconstruction():
 
     check_dimensions(
         map_3d,
-        max_error=0.03,  # needs to have a max deviation of less than 3%
+        max_error=0.03,
     )
 
 

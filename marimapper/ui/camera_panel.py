@@ -35,8 +35,8 @@ SAME_CAMERA_WARNING = (
 )
 # the same, once the scans say what size they were taken at
 SAME_SIZE_WARNING = (
-    "**This project already has scans, taken at {taken}.** Use the camera "
-    "they were taken with, at {taken}: a different one won't line up with them."
+    "**This project already has scans**, ensure that new scans use the same "
+    "camera at the same resolution ({taken})"
 )
 OTHER_SIZE_WARNING = (
     "**This project has scans taken at {taken}, not {now}.** Scans with "

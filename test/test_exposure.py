@@ -103,26 +103,6 @@ def test_one_not_worth_starting_from_is_none(value, units):
     assert exposure.starting_ms(value, units) is None
 
 
-# ----------------------------------------------------------------- typing
-
-
-@pytest.mark.parametrize("text, ms", [("1", 1.0), (" 0.25 ", 0.25), ("33.3", 33.3)])
-def test_milliseconds_are_typed_as_any_positive_number(text, ms):
-    assert exposure.parse_ms(text) == ms
-
-
-@pytest.mark.parametrize("text", ["", ".", "0", "-1", "abc", "nan", "inf"])
-def test_anything_else_is_not_one_yet(text):
-    assert exposure.parse_ms(text) is None
-
-
-@pytest.mark.parametrize(
-    "ms, text", [(1.0, "1"), (0.25, "0.25"), (31.25, "31.25"), (None, "")]
-)
-def test_shown_without_zeros_to_type_over(ms, text):
-    assert exposure.ms_text(ms) == text
-
-
 # ---------------------------------------------------------------- the camera
 
 

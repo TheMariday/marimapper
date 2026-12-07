@@ -9,7 +9,9 @@ its LED's colour, with its name on the camera. The colours are palette's.
 """
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
+import cv2
 import numpy as np
 import viser
 import viser.transforms
@@ -66,6 +68,22 @@ ROW_DISTANCE = GRID_SIZE / 2
 START_POSITION = (0.0, 26.0, 44.0)
 START_LOOK_AT = (0.0, 0.0, 0.0)
 
+# the logo, lying on the floor under the origin. Faint by its own alpha:
+# viser's images take no opacity
+FLOOR_LOGO_FILE = Path(__file__).with_name("floor_logo.png")
+FLOOR_LOGO_WIDTH = 24.0
+FLOOR_LOGO_HEIGHT = FLOOR_LOGO_WIDTH / 2
+# a quarter turn about x, the other way from lying face up: the image's top
+# towards the near edge
+FLOOR_LOGO_ROTATION = (float(np.sqrt(0.5)), float(np.sqrt(0.5)), 0.0, 0.0)
+
+
+def floor_logo() -> np.ndarray:
+    """The logo as RGBA, for viser: cv2 reads it BGRA."""
+    return cv2.cvtColor(
+        cv2.imread(str(FLOOR_LOGO_FILE), cv2.IMREAD_UNCHANGED), cv2.COLOR_BGRA2RGBA
+    )
+
 
 @dataclass
 class UnplacedView:
@@ -86,6 +104,7 @@ class UnplacedView:
 # camera scaled to nothing spaces the parked row by nothing, and divides by it
 CAMERA_SCALES = (0.1, 3.0)
 LABEL_SCALES = (0.25, 3.0)
+LED_SCALES = (0.25, 4.0)
 
 
 def within(value: float, limits: tuple) -> float:
@@ -106,6 +125,7 @@ class Shown:
     floor_grid: bool = True  # and the origin's axes
     camera_scale: float = 1.0  # of each camera and its dots, not its name
     label_scale: float = 1.0  # of each camera's name, on screen
+    led_scale: float = 1.0  # of each LED in the map
 
     def __post_init__(self):
         """A box typed into passes through 0 on its way to 0.1: held in range."""
@@ -113,6 +133,7 @@ class Shown:
             self, "camera_scale", within(self.camera_scale, CAMERA_SCALES)
         )
         object.__setattr__(self, "label_scale", within(self.label_scale, LABEL_SCALES))
+        object.__setattr__(self, "led_scale", within(self.led_scale, LED_SCALES))
 
 
 def camera_color(view: UnplacedView, placed: bool = False) -> tuple:
@@ -239,6 +260,17 @@ class SceneRenderer:
             section_size=GRID_SECTION,
             section_color=GRID_SECTION_COLOR,
         )
+        self._logo = scene.add_image(
+            "/floor_logo",
+            floor_logo(),
+            render_width=FLOOR_LOGO_WIDTH,
+            render_height=FLOOR_LOGO_HEIGHT,
+            format="png",
+            cast_shadow=False,
+            receive_shadow=False,
+            wxyz=FLOOR_LOGO_ROTATION,
+            position=(0, 0, 0),
+        )
 
     def gizmo(self, index: int = 0):
         """The handle that moves this map, made once: rebuilt, it would snap back mid-drag."""
@@ -356,7 +388,7 @@ class SceneRenderer:
             # a reconstruction is a new list each time: which list says if it changed
             self._put(
                 f"{root}/map",
-                (Same(leds), shown.strips, shown.normals),
+                (Same(leds), shown.strips, shown.normals, shown.led_scale),
                 lambda: self.draw_map(leds, root, shown),
             )
             wanted.update(self._map_nodes)
@@ -372,11 +404,12 @@ class SceneRenderer:
         self._paths = wanted
 
     def show_floor(self, shown: bool) -> None:
-        """The grid and the origin's axes, hidden rather than removed."""
+        """The grid, the origin's axes and the logo, hidden rather than removed."""
         if self._floor_shown == shown:
             return  # each of these is a message to every browser
         self._floor.visible = shown
         self._origin.visible = shown
+        self._logo.visible = shown
         self._floor_shown = shown
 
     def place(self, path: str, position, wxyz) -> None:
@@ -471,7 +504,7 @@ class SceneRenderer:
             f"{root}/leds",
             points=positions,
             colors=leds.colors(),
-            point_size=POINT_SIZE,
+            point_size=POINT_SIZE * shown.led_scale,
         )
         self._map_nodes = {f"{root}/leds"}
 

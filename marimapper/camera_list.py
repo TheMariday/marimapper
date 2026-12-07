@@ -45,15 +45,16 @@ class CameraWatcher(Thread):
         super().__init__(daemon=True)
         self._lister = lister
         self._seconds = seconds
-        self._stop = Event()
+        # not _stop: that is Thread's own, which Python calls after a fork
+        self._stopping = Event()
         self.paused = False
         self.cameras: tuple = tuple(lister())
 
     def run(self):
-        while not self._stop.wait(self._seconds):
+        while not self._stopping.wait(self._seconds):
             if not self.paused:
                 # one assignment of a whole tuple: the loop never sees half
                 self.cameras = tuple(self._lister())
 
     def stop(self):
-        self._stop.set()
+        self._stopping.set()

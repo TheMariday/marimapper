@@ -74,6 +74,7 @@ class SceneFeed:
             floor_grid=state.show_floor_grid,
             camera_scale=state.camera_scale,
             label_scale=state.label_scale,
+            led_scale=state.led_scale,
         )
 
     def seen(self) -> Seen:

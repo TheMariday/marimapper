@@ -12,8 +12,10 @@ from marimapper.ui.scan_control import ScanControl
 from marimapper.ui.state import MMState
 from marimapper.ui.ui_style import (
     BELOW_EVERYTHING,
+    CONFIGURE,
     CONNECT,
     CONNECT_ICONS,
+    RECONFIGURE,
     draw_toggle,
 )
 
@@ -45,16 +47,16 @@ def chosen_spec(state: MMState):
     return backend_utils.BY_NAME.get(state.backend)
 
 
-def backend_export_label(state: MMState) -> str:
-    """The File tab's folder for the chosen backend's map exports: PixelBlaze
-    export. A custom driver is named after its file, so it's Backend export."""
+DOWNLOAD = "Download"
+UPLOAD = "Upload"
+
+
+def map_button_label(verb: str, state: MMState) -> str:
+    """Download PixelBlaze Map: named after the backend chosen under Capture,
+    or just Download Map with none."""
     spec = chosen_spec(state)
-    named = spec is not None and not spec.custom
-    return f"{spec.name if named else 'Backend'} export"
+    return f"{verb} {spec.name} Map" if spec is not None else f"{verb} Map"
 
-
-DOWNLOAD_MAP = "Download map"
-UPLOAD_MAP = "Upload map"
 
 NO_BACKEND = "no backend"
 NOT_SUPPORTED = "not supported"
@@ -64,7 +66,7 @@ SCANNING = "scanning"
 
 
 def with_reason(label: str, why: str) -> str:
-    """A greyed-out button says why: Upload map (not connected)."""
+    """A greyed-out button says why: Upload PixelBlaze Map (not connected)."""
     return f"{label} ({why})" if why else label
 
 
@@ -119,7 +121,7 @@ class MarimapperSidebar:
 
         self.tabs = gui.add_tab_group()
 
-        with self.tabs.add_tab("Capture", icon=viser.Icon.DEVICE_COMPUTER_CAMERA):
+        with self.tabs.add_tab("Capture", icon=viser.Icon.CAPTURE):
             # filled in by CameraPanel
             self.camera_folder = gui.add_folder("Camera")
 
@@ -142,6 +144,7 @@ class MarimapperSidebar:
             with gui.add_folder("Configure"):
                 self.configure_button = gui.add_button(
                     "Configure",
+                    color=CONFIGURE,
                     icon=viser.Icon.ADJUSTMENTS,
                     hint="Look through the camera at the exposure a scan uses, "
                     "and set what counts as an LED. Scanning waits for this.",
@@ -175,20 +178,20 @@ class MarimapperSidebar:
                     icon=viser.Icon.DOWNLOAD,
                     hint="Downloads the reconstruction as index,x,y,z with normals.",
                 )
-            # what the backend chosen under Capture does with a map, named
-            # after it; empty for one that does nothing with it, or for none
+            # what the backend chosen under Capture does with a map; its
+            # buttons are named after it
             self.backend_export_folder = gui.add_folder("Backend export")
             with self.backend_export_folder:
                 # both always there: greyed out, their labels say why
                 self.download_map_button = gui.add_button(
-                    DOWNLOAD_MAP,
+                    f"{DOWNLOAD} Map",
                     icon=viser.Icon.DOWNLOAD,
                     hint="Downloads the reconstruction as a map file for the "
                     "backend chosen under Capture.",
                 )
                 self.upload_map_button = gui.add_button(
-                    UPLOAD_MAP,
-                    icon=viser.Icon.SEND,
+                    f"{UPLOAD} Map",
+                    icon=viser.Icon.UPLOAD,
                     hint="Sends the reconstruction to the connected controller. "
                     "Connect it under Capture first.",
                 )
@@ -227,28 +230,26 @@ class MarimapperSidebar:
 
         set_value(self.backend_dropdown, backends.chosen(state.backend))
 
-        self.configure_button.label = (
-            "Reconfigure" if state.camera.prepared else "Configure"
-        )
+        prepared = state.camera.prepared
+        self.configure_button.label = "Reconfigure" if prepared else "Configure"
+        self.configure_button.color = RECONFIGURE if prepared else CONFIGURE
         self.configure_button.disabled = bool(state.why_not_configure()) or configuring
 
         self.file_project_load_button.disabled = state.mid_scan()
         self.file_project_new_button.disabled = state.mid_scan()
 
-        export_label = backend_export_label(state)
-        if self.backend_export_folder.label != export_label:
-            self.backend_export_folder.label = export_label
-
         self.export_2d_button.disabled = not state.active_scans()
         self.export_3d_button.disabled = state.reconstructed_count == 0
         download_why = why_not_download(state)
-        self.download_map_button.label = with_reason(DOWNLOAD_MAP, download_why)
+        self.download_map_button.label = with_reason(
+            map_button_label(DOWNLOAD, state), download_why
+        )
         self.download_map_button.disabled = bool(download_why)
 
         self.upload_map_button.label = (
             "Uploading..."
             if state.uploading_map
-            else with_reason(UPLOAD_MAP, why_not_upload(state))
+            else with_reason(map_button_label(UPLOAD, state), why_not_upload(state))
         )
         self.upload_map_button.disabled = bool(state.why_not_upload())
 

@@ -124,15 +124,15 @@ If it doesn't look quite right, add some more scans!
 On the **File** tab, under **Export**. Each file downloads through your browser, named after your project,
 so a project called `ceiling` gives `ceiling_led_map_3d.csv`:
 
-- **2D Scans (csv)** - `<project>_led_maps_2d.zip`, with one `index,u,v` CSV per enabled scan
-- **3D Map (csv)** - `<project>_led_map_3d.csv`, as `index,x,y,z,xn,yn,zn,error`
+- **Download 2D Scans** - `<project>_led_maps_2d.zip`, with one `index,u,v` CSV per enabled scan
+- **Download 3D Map** - `<project>_led_map_3d.csv`, as `index,x,y,z,xn,yn,zn,error`
 
-Under the folder named after your backend, like **PixelBlaze export**, is whatever the backend you picked on the **Capture** tab can do with your map.
-A greyed-out button says why in brackets, like **Upload map (not connected)**, or **(not supported)** for a backend
+Under **Backend export** is whatever the backend you picked on the **Capture** tab can do with your map, its buttons named after it.
+A greyed-out button says why in brackets, like **Upload PixelBlaze Map (not connected)**, or **(not supported)** for a backend
 that can't do anything with a map. For PixelBlaze:
 
-- **Download map** - `<project>_pixelblaze_map.json`, for pasting into PixelBlaze's mapper tab
-- **Upload map** - sends the map straight to your PixelBlaze. Make sure it's connected on the **Capture** tab first
+- **Download PixelBlaze Map** - `<project>_pixelblaze_map.json`, for pasting into PixelBlaze's mapper tab
+- **Upload PixelBlaze Map** - sends the map straight to your PixelBlaze. Make sure it's connected on the **Capture** tab first
 
 # Not working?
 

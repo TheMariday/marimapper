@@ -9,11 +9,12 @@ from typing import Optional
 
 import viser
 
-from marimapper.exposure import ms_text, parse_ms
+from marimapper.exposure import DEFAULT_MS
 from marimapper.ui.commands import from_a_person
 from marimapper.ui.custom_ui_elements import PerBrowser, set_prop
 from marimapper.events import PipelineError
 from marimapper.ui.state import MMState
+from marimapper.ui.ui_style import Color
 
 PREVIEW_SIZE = (480, 640, 3)
 
@@ -21,18 +22,19 @@ PREVIEW_SIZE = (480, 640, 3)
 FOCUS_RANGE = (0, 255)
 GAIN_RANGE = (0, 255)
 
+# the Exposure slider, in milliseconds: never 0, as no camera can look for no
+# time; 30 is far brighter than any scan wants, and finer steps than 0.1 change
+# nothing a webcam can do
+EXPOSURE_RANGE = (0.1, 30.0)
+EXPOSURE_STEP = 0.1
 
-# typed in milliseconds, whatever the driver counts in (marimapper.exposure)
-EXPOSURE_NOTE = (
-    "Exposure is in milliseconds. Around 1 ms suits a dim room. Some cameras "
-    "only take certain steps, Windows ones halvings, and go to the nearest."
-)
 
-
-MAC_EXPOSURE_NOTE = (
-    "Exposure can't be set from here on macOS. "
-    "Darken the picture in the camera's own settings or app, "
-    "or dim the room, until only the LED shows, then set the threshold below."
+# what the Exposure box says, greyed out, when it would change nothing
+NO_EXPOSURE = "Exposure control not available"
+NO_EXPOSURE_HINT = (
+    "This camera can't have its exposure set from here, and no camera can on "
+    "macOS. Darken the picture in the camera's own settings or app, or dim "
+    "the room, until only the LED shows, then set the threshold below."
 )
 
 
@@ -43,21 +45,20 @@ HOW_TO_NOTE = (
 )
 
 
+def exposure_slider_value(ms: Optional[float]) -> float:
+    """Where the slider starts: the project's exposure, held to its range. A
+    camera's own can be far past 30 ms; none chosen yet starts at 1 ms."""
+    low, high = EXPOSURE_RANGE
+    return min(max(DEFAULT_MS if ms is None else float(ms), low), high)
+
+
 def exposure_settable(platform: Optional[str] = None) -> bool:
     """Whether this OS lets OpenCV set a camera's exposure: macOS doesn't
     (https://github.com/TheMariday/marimapper/issues/51)."""
     return (platform or sys.platform) != "darwin"
 
 
-# OpenCV can't ask a camera its ranges, so this says what's usual
-FOCUS_AND_GAIN_NOTE = "Most webcams take 0 to 255 for both, often in steps of 5."
-
-NO_EXPOSURE_NOTE = (
-    "This camera doesn't let its exposure be set from here. "
-    "Darken the picture in the camera's own settings or app, "
-    "or dim the room, until only the LED "
-    "shows, then set the threshold below."
-)
+FOCUS_AND_GAIN_NOTE = "Leaving focus and gain at zero usually produces the best results"
 
 
 def placeholder():
@@ -177,10 +178,10 @@ class Configure:
             self.add_threshold(client, state)
             self.add_focus_and_gain(client, state)
 
-            done = client.gui.add_button("Done", icon=viser.Icon.CHECK)
+            done = client.gui.add_button("Done", icon=viser.Icon.CHECK, color=Color.YES)
             done.on_click(lambda _: self._app.commands.later(self.done))
 
-            cancel = client.gui.add_button("Cancel", icon=viser.Icon.X)
+            cancel = client.gui.add_button("Cancel", icon=viser.Icon.X, color=Color.NO)
             cancel.on_click(lambda _: self._app.commands.later(self.cancel))
 
         return modal
@@ -202,28 +203,27 @@ class Configure:
             self._app.commands.later(self.set_led, int(event.target.value))
 
     def add_exposure(self, client, state: MMState) -> None:
-        if not exposure_settable():
-            client.gui.add_markdown(MAC_EXPOSURE_NOTE)
+        if not (exposure_settable() and state.camera_controls_exposure):
+            client.gui.add_text(
+                "Exposure (ms)", NO_EXPOSURE, disabled=True, hint=NO_EXPOSURE_HINT
+            )
             return
 
-        if not state.camera_controls_exposure:
-            client.gui.add_markdown(NO_EXPOSURE_NOTE)
-            return
-
-        client.gui.add_markdown(EXPOSURE_NOTE)
-        exposure = client.gui.add_text(
+        exposure = client.gui.add_slider(
             "Exposure (ms)",
-            ms_text(state.camera.exposure_ms),
+            *EXPOSURE_RANGE,
+            EXPOSURE_STEP,
+            exposure_slider_value(state.camera.exposure_ms),
             hint="How long the camera looks for each frame while scanning, in "
             "milliseconds. Lower is darker. It starts at what the camera "
-            "itself was using.",
+            "itself was using, or as far as the slider goes.",
         )
 
         @exposure.on_update
         @from_a_person
         def _(event):
-            value = parse_ms(event.target.value)
-            if value is not None:
+            value = float(event.target.value)
+            if EXPOSURE_RANGE[0] <= value <= EXPOSURE_RANGE[1]:
                 self._app.commands.later(self.set_exposure, value)
 
     def add_threshold(self, client, state: MMState) -> None:

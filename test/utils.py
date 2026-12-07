@@ -29,7 +29,7 @@ def get_test_dir(path: str) -> Path:
 
 
 # What the tests read their sample scans with. These were the V3 command
-# line's; the app reads scans its own way (ui/imports.py), so they live with
+# line's; the app reads scans its own way (ui/projects.py), so they live with
 # the tests that still need them.
 
 

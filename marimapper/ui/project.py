@@ -94,16 +94,16 @@ def path_for(name: str, directory=None) -> Path:
 
 
 def list_projects(directory=None) -> list:
+    """Every project's name, the most recently saved first, then by name."""
     root = _root(directory)
     root.mkdir(parents=True, exist_ok=True)
 
     found = []
     for filename in os.listdir(root):
-        if not filename.endswith(SUFFIX):
-            continue
-        if (root / filename).is_file():
-            found.append(filename[: -len(SUFFIX)])
-    return sorted(found)
+        path = root / filename
+        if filename.endswith(SUFFIX) and path.is_file():
+            found.append((-path.stat().st_mtime, filename[: -len(SUFFIX)]))
+    return [name for _newest, name in sorted(found)]
 
 
 def exists(name: str, directory=None) -> bool:

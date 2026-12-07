@@ -28,7 +28,27 @@ def test_a_saved_project_is_listed(tmp_path):
     project.save("one", {"name": "one"}, tmp_path)
     project.save("two", {"name": "two"}, tmp_path)
 
-    assert project.list_projects(tmp_path) == ["one", "two"]
+    assert sorted(project.list_projects(tmp_path)) == ["one", "two"]
+
+
+def test_projects_are_listed_newest_first(tmp_path):
+    import os
+
+    for name, saved_at in (("old", 1000), ("newest", 3000), ("middle", 2000)):
+        project.save(name, {"name": name}, tmp_path)
+        os.utime(project.path_for(name, tmp_path), (saved_at, saved_at))
+
+    assert project.list_projects(tmp_path) == ["newest", "middle", "old"]
+
+
+def test_projects_saved_at_the_same_moment_are_listed_by_name(tmp_path):
+    import os
+
+    for name in ("b", "c", "a"):
+        project.save(name, {"name": name}, tmp_path)
+        os.utime(project.path_for(name, tmp_path), (1000, 1000))
+
+    assert project.list_projects(tmp_path) == ["a", "b", "c"]
 
 
 def test_other_files_are_not_projects(tmp_path):

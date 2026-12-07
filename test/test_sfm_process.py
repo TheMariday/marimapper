@@ -97,3 +97,15 @@ def test_quitting_mid_reconstruction_does_not_hang(tmp_path):
 
     assert finished.returncode == 0, finished.stderr
     assert "stopped" in finished.stdout
+
+
+def test_the_solver_is_spawned_not_forked_on_every_os():
+    """Forked on Linux, it copied the camera and backend threads' locks, and
+    Python's after-fork tidy-up hit CameraWatcher's _stop."""
+    from marimapper.workers.sfm_process import solver, stop_now
+
+    pool = solver()
+    try:
+        assert pool._mp_context.get_start_method() == "spawn"
+    finally:
+        stop_now(pool)

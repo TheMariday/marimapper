@@ -8,7 +8,6 @@ import viser.transforms as viser_transforms
 
 from marimapper.led import LedMap, View, merge_duplicates
 
-# colmap stores world-to-camera; the scene wants where the camera was
 WXYZ = [3, 0, 1, 2]  # pycolmap gives quaternions xyzw; viser wants wxyz
 
 # colmap's world is y-down; the scene is y-up. A half turn about x stands
@@ -18,6 +17,7 @@ UPRIGHT = viser_transforms.SO3(np.array([0.0, 1.0, 0.0, 0.0]))
 
 def view_for(image: pycolmap.Image) -> View:
     """Where one scan's camera turned out to be. colmap ids are view_id + 1."""
+    # colmap stores world-to-camera; the scene wants where the camera was
     world_from_camera = image.cam_from_world.inverse()
     rotation = viser_transforms.SO3(np.asarray(world_from_camera.rotation.quat)[WXYZ])
 
