@@ -12,12 +12,13 @@ change fought whoever was using the list, and could leave viser showing none
 of them until the tab was collapsed and opened again.
 """
 
+import statistics
 from dataclasses import dataclass, field
 
 import viser
 
 from marimapper import palette
-from marimapper.ui import ranges, scans
+from marimapper.ui import movement, ranges, scans
 from marimapper.ui.commands import CommandQueue, from_a_person
 from marimapper.ui.custom_ui_elements import get_confirmation, progress_image, stretched
 from marimapper.ui.state import MMState, Scan
@@ -34,6 +35,49 @@ NO_SCANS = "_No scans yet_"
 DISABLE = "Disable"
 ENABLE = "Enable"
 DELETE = "Delete"
+
+
+# a scan's error over the median of the placed scans' that makes it poor, and
+# bad. On the highbeam example all eight sat within 0.049-0.053% of the width,
+# and a camera knocked 0.5% of the width halfway through a scan doubled its
+# error, 1% nearly quadrupled it. On the tractor (298 scans) these flagged 6,
+# and leaving those 6 out cut the map's error 4.5%; 6 random scans, under 1%
+POOR = 2.0
+BAD = 3.0
+# fewer placed scans than this have no median worth judging by
+JUDGED_FROM = 3
+
+
+def error_ratings(errors: dict) -> dict:
+    """view id -> how its error compares: "", "poor" or "bad".
+    errors: view id -> RMS error, as a share of the width, of placed scans."""
+    if len(errors) < JUDGED_FROM:
+        return {view_id: "" for view_id in errors}
+    middle = statistics.median(errors.values())
+    ratings = {}
+    for view_id, error in errors.items():
+        if middle > 0 and error > BAD * middle:
+            ratings[view_id] = "bad"
+        elif middle > 0 and error > POOR * middle:
+            ratings[view_id] = "poor"
+        else:
+            ratings[view_id] = ""
+    return ratings
+
+
+RATING_COLORS = {
+    "poor": palette.YELLOW,
+    "bad": palette.RED,
+}
+
+
+def error_text(error: float, rating: str = "") -> str:
+    """· error 0.05%, and why it stands out in its colour if it does."""
+    said = f"error {movement.percent(error, places=2)}"
+    if not rating:
+        return f" · {said}"
+    colour = hex_color(RATING_COLORS[rating])
+    return f' · <span style="color: {colour}"><strong>{said}, {rating}</strong></span>'
 
 
 def actions_for(scan: Scan) -> tuple:
@@ -80,12 +124,19 @@ def describe(scan: Scan) -> str:
 
 
 def title(
-    scan: Scan, reconstructed=frozenset(), left_out=frozenset(), overlap=None
+    scan: Scan,
+    reconstructed=frozenset(),
+    left_out=frozenset(),
+    overlap=None,
+    error=None,
+    rating="",
 ) -> str:
-    """The row's first line, its name then whether it is in the map, all in
-    the colour of its camera."""
+    """The row's name, then under it whether it is in the map and, placed,
+    how far off its LEDs land: all in the colour of its camera."""
     said = status(scan, reconstructed, left_out, overlap)
-    line = f"<strong>{describe(scan)}</strong> · {said}"
+    line = f"<strong>{describe(scan)}</strong><br>{said}"
+    if said == RECONSTRUCTED and error is not None:
+        line += error_text(error, rating)
     colour = LINE_COLORS.get(said)
     if colour is None:
         return line
@@ -136,9 +187,15 @@ class ScanList:
         rows = [handle for row in self._rows.values() for handle in row.handles]
         return ([self._none] if self._none is not None else []) + rows
 
-    def render(self, state: MMState, reconstructed=frozenset(), left_out=frozenset()):
+    def render(
+        self,
+        state: MMState,
+        reconstructed=frozenset(),
+        left_out=frozenset(),
+        errors=None,
+    ):
         """reconstructed and left_out: view ids whose camera the map placed,
-        and couldn't place."""
+        and couldn't place. errors: view id -> each placed scan's RMS error."""
         if self._none is None:
             with self._container:
                 self._none = self._gui.add_markdown(NO_SCANS)
@@ -157,19 +214,44 @@ class ScanList:
 
         span = scans.span(state)
         overlaps = scans.overlaps(state.active_scans())
+        # judged against the scans in the map now: enabled and placed
+        active = {scan.view_id for scan in state.active_scans()}
+        errors = {
+            view_id: error
+            for view_id, error in (errors or {}).items()
+            if view_id in active and view_id in reconstructed
+        }
+        ratings = error_ratings(errors)
         for scan in state.scans:
             row = self._rows.get(scan.view_id)
             if row is None:
                 self._rows[scan.view_id] = self.add_row(scan, span)
                 row = self._rows[scan.view_id]
             overlap = overlaps.get(scan.view_id)
-            self.update_row(row, scan, span, reconstructed, left_out, overlap)
+            self.update_row(
+                row,
+                scan,
+                span,
+                reconstructed,
+                left_out,
+                overlap,
+                errors.get(scan.view_id),
+                ratings.get(scan.view_id, ""),
+            )
 
     def update_row(
-        self, row: Row, scan: Scan, span, reconstructed, left_out, overlap=None
+        self,
+        row: Row,
+        scan: Scan,
+        span,
+        reconstructed,
+        left_out,
+        overlap=None,
+        error=None,
+        rating="",
     ):
         row.name = scans.name_of(scan)
-        said = title(scan, reconstructed, left_out, overlap)
+        said = title(scan, reconstructed, left_out, overlap, error, rating)
         if row.title.content != said:
             row.title.content = said
         actions = actions_for(scan)

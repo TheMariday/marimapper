@@ -27,6 +27,9 @@ class View:
     view_id: int
     position: np.ndarray = field(default_factory=lambda: np.zeros(3))
     rotation: tuple = (1.0, 0.0, 0.0, 0.0)
+    # how far its LEDs land from where it saw them, once the map is solved:
+    # root mean square, as a share of the frame's width. None: not measured
+    error: float | None = None
 
     def moved(self, position) -> "View":
         return replace(self, position=np.asarray(position, dtype=float))

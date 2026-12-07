@@ -236,7 +236,10 @@ class MarimapperUI:
         )
         self.scene.set_transform(self.state.map_transform)
         self.scan_list.render(
-            self.state, self.mapping.reconstructed(), self.mapping.left_out()
+            self.state,
+            self.mapping.reconstructed(),
+            self.mapping.left_out(),
+            self.mapping.view_errors(),
         )
         self.camera_panel.render(self.state)
         self.configure.render(self.state)

@@ -333,7 +333,7 @@ def test_the_status_ends_the_scan_s_name():
 
     rows.render(state, reconstructed={0}, left_out={1})
 
-    assert "<strong>Scan 0 (3 LEDs)</strong> · " + RECONSTRUCTED in (
+    assert "<strong>Scan 0 (3 LEDs)</strong><br>" + RECONSTRUCTED in (
         rows._rows[0].title.content
     )
     assert POOR_OVERLAP in rows._rows[1].title.content
@@ -476,3 +476,52 @@ def test_delete_asks_first_and_deletes_only_on_yes(monkeypatch):
     assert message == "Delete Scan 4?"
     yes()
     assert queued(commands) == [((4,), {})]
+
+
+# ------------------------------------------------------- each scan's error
+
+
+def test_scans_are_judged_against_the_median():
+    from marimapper.ui.scan_list import error_ratings
+
+    errors = {0: 0.0005, 1: 0.0005, 2: 0.0005, 3: 0.0011, 4: 0.0019}
+
+    assert error_ratings(errors) == {
+        0: "",
+        1: "",
+        2: "",
+        3: "poor",
+        4: "bad",
+    }
+
+
+def test_too_few_scans_are_not_judged():
+    from marimapper.ui.scan_list import error_ratings
+
+    assert error_ratings({0: 0.0005, 1: 0.01}) == {0: "", 1: ""}
+
+
+def test_a_placed_scan_s_row_ends_with_its_error():
+    from marimapper.ui.scan_list import title
+
+    line = title(a_scan(0, found=3), reconstructed={0}, error=0.00051)
+
+    assert line.endswith(" · error 0.05%</span>")
+
+
+def test_a_scan_that_stands_out_says_so_in_its_colour():
+    from marimapper import palette
+    from marimapper.ui.scan_list import title
+    from marimapper.ui.ui_style import hex_color
+
+    line = title(a_scan(0, found=3), reconstructed={0}, error=0.0019, rating="bad")
+
+    assert "error 0.19%, bad" in line
+    assert hex_color(palette.RED) in line
+
+
+def test_only_a_placed_scan_shows_an_error():
+    from marimapper.ui.scan_list import title
+
+    assert "error" not in title(a_scan(0, found=3), left_out={0}, error=0.001)
+    assert "error" not in title(a_scan(0, found=3), error=0.001), "not yet"

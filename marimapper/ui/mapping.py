@@ -192,6 +192,14 @@ class Mapping:
         self._state.map_transform = transform.identity()
         self._app.scene.set_transform(self._state.map_transform)
 
+    def view_errors(self) -> dict:
+        """view id -> each placed scan's RMS error, as a share of the width."""
+        return {
+            view_id: view.error
+            for view_id, view in self.leds_3d.cameras.items()
+            if view.error is not None
+        }
+
     def placed_view_ids(self) -> set:
         """The views the map placed, worked out once a map."""
         return set(self.leds_3d.cameras)

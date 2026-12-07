@@ -327,3 +327,34 @@ def test_the_first_scan_s_camera_always_faces_the_same_way():
 
     assert first.view_id == 0
     assert np.allclose(np.abs(first.rotation), np.abs(UPRIGHT.wxyz), atol=1e-9)
+
+
+def test_every_placed_scan_says_how_far_off_its_leds_land():
+    """On the example, every scan's LEDs land within 0.1% of the frame's
+    width of where it saw them; a knocked camera is several times that."""
+    cameras = highbeam_scans(8).cameras
+
+    assert len(cameras) == 8
+    for view in cameras.values():
+        assert view.error is not None
+        assert 0 < view.error < 0.001, f"scan {view.view_id}: {view.error:.3%}"
+
+
+def test_a_scan_knocked_halfway_through_stands_out():
+    from marimapper.led import LED2D
+    from marimapper.ui.scan_list import POOR
+    from marimapper.workers.sfm_process import reconstruct
+
+    leds = get_project_2d_led_maps(HIGHBEAM)
+    seen = sorted(led.led_id for led in leds if led.view_id == 3)
+    half = seen[len(seen) // 2]
+    knocked = [
+        LED2D(led.led_id, led.view_id, led.u + 0.01, led.v)
+        if led.view_id == 3 and led.led_id >= half
+        else led
+        for led in leds
+    ]
+    errors = {v: c.error for v, c in reconstruct(knocked).cameras.items()}
+
+    others = sorted(e for v, e in errors.items() if v != 3)
+    assert errors[3] > POOR * others[len(others) // 2]

@@ -159,9 +159,9 @@ def test_a_scan_in_flight_shows_its_dots_once_a_live_map_places_it(app):
 
 
 def statuses(app) -> dict:
-    """Each row's status: the end of its name."""
+    """Each row's status: the line under its name."""
     return {
-        view_id: row.title.content.rsplit(" · ", 1)[1].removesuffix("</span>")
+        view_id: row.title.content.split("<br>", 1)[1].removesuffix("</span>")
         for view_id, row in app.scan_list._rows.items()
     }
 
@@ -512,3 +512,21 @@ def test_scans_turned_off_are_parked_with_what_they_saw(app):
     assert off.view_id == 1 and off.disabled
     assert off.detections == [(0.3, 0.4)]
     assert 1 not in app.scene_feed.scan_views()
+
+
+def test_each_placed_scan_shows_its_error_and_the_odd_one_out_is_flagged(app):
+    from marimapper.ui.scan_list import RECONSTRUCTED
+
+    errors = {0: 0.0005, 1: 0.0005, 2: 0.0005, 3: 0.002}
+    app.state.scans = [Scan(view_id=view_id) for view_id in errors]
+    app.mapping.leds_3d = LedMap.of(
+        {0: (0.0, 0.0, 0.0)},
+        [View(view_id, error=error) for view_id, error in errors.items()],
+        seen_from={0: tuple(errors)},
+    )
+    app.render()
+
+    lines = {v: row.title.content for v, row in app.scan_list._rows.items()}
+    assert all(RECONSTRUCTED in line for line in lines.values())
+    assert "error 0.05%" in lines[0] and "bad" not in lines[0]
+    assert "error 0.2%, bad" in lines[3]
