@@ -80,8 +80,7 @@ class ScanControl:
     def render(self, state: MMState, capture=None):
         """capture is the scan in flight, which the strip and speed line show."""
         set_value(self.scan_range_text, state.scan_range)
-        available = state.backend_leds if state.backend_connected else None
-        self.scan_range_summary.content = ranges.describe(state.scan_range, available)
+        self.scan_range_summary.content = ranges.describe(state.scan_range)
         # greyed out with Start Scan, unless the range itself is what's wrong
         self.scan_range_text.disabled = bool(state.why_not_ready_to_scan())
 
@@ -91,7 +90,7 @@ class ScanControl:
                 capture.led_ids, capture.results(), lit=capture.lit()
             )
         else:
-            self.scan_progress.show(ranges.selection(state.scan_range, available))
+            self.scan_progress.show(ranges.selection(state.scan_range))
 
         self.scan_speed.visible = state.scanning
         if capture is not None:

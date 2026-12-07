@@ -1,5 +1,4 @@
 import re
-from functools import partial
 
 import requests
 
@@ -10,10 +9,6 @@ TIMEOUT = (3.0, 5.0)
 # an IP address or a dotted host name such as wled.local, with a port if it
 # has one. A bare word is far more often a typo than a host on the network.
 ADDRESS = re.compile(r"^([A-Za-z0-9\-]+\.)+[A-Za-z0-9\-]+(:\d{1,5})?$")
-
-
-def factory(server):
-    return partial(Backend, server)
 
 
 def base_url(address: str) -> str:
@@ -31,20 +26,28 @@ def base_url(address: str) -> str:
 
 
 class Backend:
-    def __init__(self, wled_base_url):
-        url = base_url(wled_base_url)
+    # saved in projects: never rename it
+    name = "WLED"
+    settings = [
+        ("server", "Server", "4.3.2.1", "The WLED controller's IP address."),
+    ]
+
+    def __init__(self, server):
+        url = base_url(server)
         self.state_endpoint = f"{url}/json/state"
         self.info_endpoint = f"{url}/json/info"
         # one connection kept open, rather than a new one for every LED
         self.session = requests.Session()
+        self.lit = None  # the one LED lit; reset_wled() starts it all dark
         try:
-            self.led_count = self.get_led_count()
+            self.led_count = self.read_led_count()
             self.reset_wled()
         except Exception:
             self.session.close()
             raise
 
-    def get_led_count(self):
+    def read_led_count(self) -> int:
+        """How long the strip is, for clearing all of it in one request."""
         response = self.session.get(self.info_endpoint, timeout=TIMEOUT)
 
         if response.status_code != 200:
@@ -86,13 +89,20 @@ class Backend:
             "turn the LEDs off",
         )
 
-    def blackout(self, last_lit) -> None:
-        """All of them out at once, whatever was lit: one request either way."""
-        self.post({"seg": {"i": [0, self.led_count, "000000"]}}, "turn the LEDs off")
-
-    def set_led(self, led_index: int, on: bool):
-        payload = {"seg": {"i": [led_index, "FFFFFF" if on else "000000"]}}
-        self.post(payload, "set LED state")
+    def light(self, led_id: int | None) -> None:
+        """One request either way: the LED lit before out, this one lit."""
+        if led_id is None and self.lit is None:
+            # all of them, as nothing says what else might be showing
+            changes = [0, self.led_count, "000000"]
+        else:
+            changes = []
+            if self.lit is not None and self.lit != led_id:
+                changes += [self.lit, "000000"]
+            if led_id is not None:
+                changes += [led_id, "FFFFFF"]
+        if changes:
+            self.post({"seg": {"i": changes}}, "set LED state")
+        self.lit = led_id
 
     def close(self):
         """Put the connection down; asked for by the loop when it stops."""

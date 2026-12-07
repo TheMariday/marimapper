@@ -96,15 +96,3 @@ def span(state: MMState) -> tuple:
         return (0, 0)
 
     return (min(low for low, _ in found), max(high for _, high in found))
-
-
-def led_count(state: MMState) -> int:
-    """One past the highest LED any scan saw: a floor for the strip's length."""
-    return max(
-        (
-            detection.led_id + 1
-            for scan in state.active_scans()
-            for detection in scan.detections
-        ),
-        default=0,
-    )

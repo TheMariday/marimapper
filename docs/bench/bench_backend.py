@@ -1,5 +1,8 @@
 """A custom backend for the bench test: every extra method, every call said out loud.
 
+It has set_led rather than light, as a V3 backend does, so it's driven
+through marimapper's SetLed.
+
     marimapper --custom-backend docs/bench/bench_backend.py
 
 It lights the FCMega's LEDs through marimapper's own FCMega backend, and
@@ -12,8 +15,7 @@ so a fault goes in or out with Disconnect and Connect, no restart.
 import json
 from pathlib import Path
 
-from marimapper.backends.fcmega.fcmega_backend import Backend as FCMega
-from marimapper.ui.settings import Setting
+from marimapper.backends.fcmega import LED_COUNT, Backend as FCMega
 
 UPLOADED = Path(__file__).with_name("bench_backend_uploaded.json")
 NONE = -1  # no LED: the fault is off
@@ -25,26 +27,26 @@ def say(message: str) -> None:
 
 
 class Backend:
-    settings = (
-        Setting(
+    settings = [
+        (
             "skip_first_off",
             "Skip first off",
             NONE,
             "Ignore the first time this LED is put out. -1 for none.",
         ),
-        Setting(
+        (
             "never_off",
             "Never off",
             NONE,
             "Ignore every time this LED is put out. -1 for none.",
         ),
-        Setting(
+        (
             "fail_connect",
             "Fail connect with",
             "",
             "Raise this from __init__, so Connect fails with it. Empty for none.",
         ),
-    )
+    ]
 
     def __init__(
         self,
@@ -64,15 +66,10 @@ class Backend:
         self.never_off = None if never_off == NONE else never_off
 
         self.inner = FCMega()
-        say(f"driving the FCMega, which reports {self.get_led_count()} LEDs")
-
-    def get_led_count(self) -> int:
-        return self.inner.get_led_count()
+        say(f"driving the FCMega, which has {LED_COUNT} LEDs")
 
     def ignores_off(self, led_index) -> bool:
         """Whether this time LED led_index is put out goes missing."""
-        if led_index is None:
-            return False
         if led_index == self.never_off:
             say(f"  ...and ignored it: LED {led_index} never goes out")
             return True
@@ -83,21 +80,11 @@ class Backend:
         return False
 
     def set_led(self, led_index: int, on: bool) -> None:
+        """set_led, as a V3 backend has: marimapper drives it through SetLed."""
         say(f"set_led({led_index}, {on})")
         if not on and self.ignores_off(led_index):
             return
-        self.inner.set_led(led_index, on)
-
-    def blackout(self, last_lit) -> None:
-        say(f"blackout({last_lit})")
-        if self.ignores_off(last_lit):
-            return
-        if last_lit is not None:
-            self.inner.set_led(last_lit, False)
-        else:
-            # nobody knows what's lit: the lot
-            for led in range(self.get_led_count()):
-                self.inner.set_led(led, False)
+        self.inner.leds[led_index] = (100, 100, 100) if on else (0, 0, 0)
 
     def close(self) -> None:
         say("close()")
@@ -111,10 +98,9 @@ class Backend:
         )
 
     @staticmethod
-    def download_map(positions: dict, led_count: int) -> tuple:
-        say(f"download_map, given {len(positions)} positions and led_count {led_count}")
+    def download_map(positions: dict) -> tuple:
+        say(f"download_map, given {len(positions)} positions")
         body = {
-            "led_count": led_count,
             "positions": {str(led): list(xyz) for led, xyz in positions.items()},
         }
         return "bench_map.json", json.dumps(body, indent=1).encode()

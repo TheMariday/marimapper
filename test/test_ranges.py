@@ -115,26 +115,13 @@ def test_a_mistake_comes_with_examples_of_what_works():
     )
 
 
-# --------------------------------------------- past the end of the strip
+# ------------------------------- whether the controller has them is yours
 
 
-def test_leds_the_backend_does_not_have_make_the_range_wrong():
-    """Bench step S12: refused, rather than quietly scanning less."""
-    assert (
-        problem("0-9999", available=9600) == "LEDs only go up to 9599 on this backend"
-    )
-    assert describe("0-9999", available=9600) == (
-        "**LEDs only go up to 9599 on this backend.**"
-    )
-
-
-def test_a_range_that_fits_has_no_problem():
-    assert problem("0-127", available=128) == ""
-    assert problem("0-127") == "", "no backend: only how it is written counts"
-
-
-def test_a_backend_with_no_leds_says_so():
-    assert problem("0-9", available=0) == "This backend reports no LEDs"
+def test_only_how_a_range_is_written_can_make_it_wrong():
+    """Whether the controller has these LEDs is down to whoever typed them."""
+    assert problem("0-127") == ""
+    assert problem("0-9999") == ""
 
 
 # ----------------------------------------------- half-typed, not yet wrong
@@ -251,11 +238,8 @@ def test_bounds_do_not_build_the_range():
     assert time.time() - started < 0.05, "it built the range to measure it"
 
 
-def test_a_range_past_the_backend_s_last_led_selects_nothing():
-    """No strip is drawn for LEDs the backend doesn't have."""
-    assert selection("0-9999", available=9600) == []
-    assert selection("0-9", available=10) == list(range(10))
-    assert selection("0-9999") == list(range(10000)), "nothing connected"
+def test_a_long_range_selects_every_led_in_it():
+    assert selection("0-9999") == list(range(10000))
 
 
 def test_the_ceiling_says_it_is_marimapper_s_not_the_hardware_s():

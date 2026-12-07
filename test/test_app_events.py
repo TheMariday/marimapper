@@ -389,23 +389,21 @@ def test_a_discarded_scan_is_not_recorded(app):
 
 
 def test_connecting_with_a_camera_says_so(app):
-    app.led_backend.connected(has_camera=True, led_count=12, error=None)
+    app.led_backend.connected(has_camera=True, error=None)
 
     assert app.state.backend_connected
     assert not app.state.connecting
 
 
 def test_connecting_without_a_camera_says_so(app):
-    app.led_backend.connected(has_camera=False, led_count=12, error=None)
+    app.led_backend.connected(has_camera=False, error=None)
 
     assert app.state.backend_connected
 
 
 def test_a_connection_that_failed_is_not_reported_as_connected(app):
     with pytest.raises(RuntimeError):
-        app.led_backend.connected(
-            has_camera=True, led_count=0, error=RuntimeError("no backend")
-        )
+        app.led_backend.connected(has_camera=True, error=RuntimeError("no backend"))
 
     assert not app.state.backend_connected
     assert not app.state.connecting
@@ -467,8 +465,8 @@ def test_exporting_without_a_project_says_so(app):
         app.apply(partial(app.export, exports.MAP_3D_KIND, Browser()))
 
 
-def test_the_pixelblaze_map_covers_every_led_a_scan_saw(app):
-    """The strip is at least as long as the highest LED anything found."""
+def test_the_pixelblaze_map_runs_to_the_last_led_placed(app):
+    """LEDs a scan saw but never placed have no position to put in it."""
     app.state.name = "proj"
     app.state.scans = [Scan(view_id=0, detections=[Detection(5, 0.1, 0.1)])]
     app.mapping.leds_3d = placed_led(0)
@@ -478,7 +476,7 @@ def test_the_pixelblaze_map_covers_every_led_a_scan_saw(app):
 
     filename, content, _ = browser.downloads[0]
     assert filename == "proj_pixelblaze_map.json"
-    assert len(json.loads(content)) == 6
+    assert len(json.loads(content)) == 1
 
 
 # --------------------------------- work the loop owes, and what has to wait
@@ -590,13 +588,9 @@ def test_the_calls_that_do_not_want_it_are_let_through(app, verb):
 class Hardware:
     """A backend and camera that record what they were asked to do."""
 
-    def __init__(self, leds=600):
-        self.leds = leds
+    def __init__(self):
         self.lit = []
         self.dark = []
-
-    def led_count(self):
-        return self.leds
 
     def set_test_led(self, led_id, on):
         self.lit.append((led_id, on))
@@ -634,14 +628,13 @@ def a_browser():
     return FakeClient()
 
 
-def configurable(app, leds=600):
+def configurable(app):
     """An app with a backend and a camera that are already connected."""
-    hardware = Hardware(leds)
+    hardware = Hardware()
     app.pipeline = hardware
     app.cameras.live = lambda: True
     app.state.name = "proj"
     app.state.backend_connected = True
-    app.state.backend_leds = 600
     app.state.camera_connected = True
     return hardware
 
@@ -887,7 +880,6 @@ def test_a_pipeline_that_falls_over_closes_the_dialogue(app):
     assert app.configure.is_open() is False
     app.sidebar.render(app.state, app.configure.is_open())
     app.state.backend_connected = True
-    app.state.backend_leds = 600
     app.sidebar.render(app.state, app.configure.is_open())
     assert app.sidebar.configure_button.disabled is False
 
@@ -1081,7 +1073,6 @@ def test_the_loop_draws_every_panel(app):
     notice that the app never does.
     """
     app.state.backend_connected = True
-    app.state.backend_leds = 600
     app.render()
 
     empty = [name for name, panel in panels(app).items() if not panel._handles]
@@ -1546,7 +1537,6 @@ def test_the_next_scan_uses_the_movement_check_as_it_is_now(app):
     app.pipeline.connected = lambda: True
     app.cameras.live = lambda: True
     app.state.backend_connected = True
-    app.state.backend_leds = 10
     app.state.camera_connected = True
     app.cameras.change(prepared=True)
 
@@ -1567,7 +1557,6 @@ def test_a_scan_keeps_the_size_and_format_it_was_taken_at(app):
     app.pipeline.connected = lambda: True
     app.cameras.live = lambda: True
     app.state.backend_connected = True
-    app.state.backend_leds = 10
     app.state.camera_connected = True
     app.cameras.change(prepared=True)
 
@@ -2905,7 +2894,7 @@ def test_connecting_without_a_camera_points_at_the_camera_panel(app):
     said = []
     app.say = lambda message, error=False: said.append(message)
 
-    app.led_backend.connected(False, 50, None)
+    app.led_backend.connected(False, None)
 
     assert "Line up" not in said[-1]
     assert "Camera" in said[-1]
@@ -3118,13 +3107,10 @@ def test_a_job_whose_answer_breaks_is_logged_and_the_loop_carries_on(app, caplog
 
 SIMULATED_STRIP = """
 class Backend:
-    settings = [("led_count", "LEDs", 0)]
+    settings = [("server", "Server", "")]
 
-    def __init__(self, led_count):
-        self.led_count = int(led_count)
-
-    def get_led_count(self):
-        return self.led_count
+    def __init__(self, server):
+        self.server = server
 
     def set_led(self, led_index, on):
         pass
@@ -3144,8 +3130,8 @@ def test_connecting_brings_a_real_driver_up_and_down(app, tmp_path, monkeypatch)
     said = said_by(app)
     app.projects.started("rig")
     app.led_backend.choose("strip")
-    (count,) = app.led_backend.ui.handles.values()
-    count.value = 50
+    (server,) = app.led_backend.ui.handles.values()
+    server.value = "10.0.0.2"
     try:
         app.led_backend.connect()
         app.settle()
@@ -3156,8 +3142,7 @@ def test_connecting_brings_a_real_driver_up_and_down(app, tmp_path, monkeypatch)
         assert app.state.backend_connected is True
         app.settle()
         assert app.state.connecting is False
-        assert app.pipeline.led_count() == 50
-        assert "50 LEDs" in said[-1][0]
+        assert "Connected to the backend" in said[-1][0]
 
         app.led_backend.disconnect()
         app.jobs.wait()
@@ -3170,14 +3155,16 @@ def test_connecting_brings_a_real_driver_up_and_down(app, tmp_path, monkeypatch)
 
 
 def test_a_setting_the_driver_refuses_reaches_the_browser(app):
-    """ArtNet checks its counts in its factory, before any job: that used to
-    be logged and nothing else, so Connect just didn't."""
+    """ArtNet checks its counts as it is built, in the Connecting job: a
+    refusal from there reaches the browser, not just the log."""
     said = said_by(app)
     app.projects.started("rig")
     app.led_backend.choose("ArtNet")
     app.led_backend.ui.handles["fixture_count"].value = -1
 
     app.commands.later(app.led_backend.connect)
+    app.tick()
+    app.jobs.wait()
     app.tick()
 
     assert said == [

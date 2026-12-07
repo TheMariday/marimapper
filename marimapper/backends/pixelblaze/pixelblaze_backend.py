@@ -2,7 +2,6 @@ import logging
 import warnings
 import json
 from ipaddress import ip_address
-from functools import partial
 
 logger = logging.getLogger(__name__)
 
@@ -22,10 +21,6 @@ def client_class():
         import pixelblaze
 
     return pixelblaze.Pixelblaze
-
-
-def factory(server):
-    return partial(Backend, server)
 
 
 def coordinates(positions: dict, led_count: int = 0) -> list:
@@ -50,16 +45,22 @@ def coordinates(positions: dict, led_count: int = 0) -> list:
 
 
 class Backend:
-    def __init__(self, pixelblaze_ip: str):
+    # saved in projects: never rename it
+    name = "Pixelblaze"
+    settings = [
+        ("server", "Server", "4.3.2.1", "The Pixelblaze's IP address."),
+    ]
+
+    def __init__(self, server: str):
 
         try:
-            ip_address(pixelblaze_ip)
+            ip_address(server)
         except ValueError:
             raise RuntimeError(
-                f"Pixelblaze backend failed to start due as {pixelblaze_ip} is not a valid IP address"
+                f"Pixelblaze backend failed to start due as {server} is not a valid IP address"
             ) from None
 
-        self.pb = client_class()(pixelblaze_ip)
+        self.pb = client_class()(server)
         try:
             self.pb.setActivePatternByName(
                 "marimapper"
@@ -73,22 +74,24 @@ class Backend:
             else:
                 raise e
 
-    def get_led_count(self):
-        pixel_count = self.pb.getPixelCount()
-        logger.info(f"Pixelblaze reports {pixel_count} pixels")
-        return pixel_count
-
-    def set_led(self, led_index: int, on: bool):
-        self.pb.setActiveVariables({"pixel_to_light": led_index, "turn_on": on})
+    def light(self, led_id: int | None) -> None:
+        """The marimapper pattern lights pixel_to_light and nothing else."""
+        if led_id is None:
+            self.pb.setActiveVariables({"turn_on": False})
+        else:
+            self.pb.setActiveVariables({"pixel_to_light": led_id, "turn_on": True})
 
     def upload_map(self, positions: dict) -> None:
         """Send the map to the controller, padded to the strip it reports."""
-        self.set_map_coordinates(coordinates(positions, self.get_led_count()))
+        pixel_count = self.pb.getPixelCount()
+        logger.info(f"Pixelblaze reports {pixel_count} pixels")
+        self.set_map_coordinates(coordinates(positions, pixel_count))
 
     @staticmethod
-    def download_map(positions: dict, led_count: int) -> tuple:
-        """The map as a file to paste into the Pixelblaze's mapper tab."""
-        return MAP_FILE, json.dumps(coordinates(positions, led_count)).encode()
+    def download_map(positions: dict) -> tuple:
+        """The map as a file to paste into the Pixelblaze's mapper tab: it runs
+        to the last LED placed, as there's no controller to ask how long the strip is."""
+        return MAP_FILE, json.dumps(coordinates(positions)).encode()
 
     def set_map_coordinates(self, pixelmap: list):
         result = self.pb.setMapCoordinates(pixelmap)

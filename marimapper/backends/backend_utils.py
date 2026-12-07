@@ -1,49 +1,154 @@
-"""Which LED drivers there are, and what each one needs to be told.
+"""Which LED backends there are, and how any one of them is read, built and checked.
 
-A driver may also offer a map to its controller, both optional:
+A backend is a class called Backend, built in or from a python file named on
+the command line. Both are handled the same way here: the only difference is
+where the class comes from.
 
-upload_map(self, positions)          send it to the connected controller
-download_map(positions, led_count)   a staticmethod -> (filename, bytes)
+name                           the dropdown's name for it, saved in projects
+settings                       [(name, label, default, hint)]: a box each, handed
+                               to __init__ by name on Connect
+light(self, led_id: int | None)  that LED lit and every other one out; None: all out
 
-positions is {led_id: (x, y, z)}, the map as shown. A custom driver is a
-file named on the command line, offered under the file's own name.
+or instead of light, as every V3 backend has:
+
+set_led(self, led_index, on)   one LED on or off, driven through SetLed
+
+and, optionally:
+
+upload_map(self, positions)    send the map to the connected controller
+download_map(positions)        a staticmethod -> (filename, bytes)
+close(self)                    let go of a port or a thread, on Disconnect
+
+positions is {led_id: (x, y, z)}, the map as shown.
 """
 
+import importlib.util
+import os
 from dataclasses import dataclass, field
-from functools import partial
+from functools import lru_cache, partial
+from inspect import signature
 from pathlib import Path
-from typing import Callable
 
-from marimapper.backends.artnet import artnet_backend
-from marimapper.backends.custom import custom_backend
-from marimapper.backends.fadecandy import fadecandy_backend
-from marimapper.backends.fcmega import fcmega_backend
-from marimapper.backends.pixelblaze import pixelblaze_backend
-from marimapper.backends.wled import wled_backend
+from marimapper.backends import artnet, fadecandy, fcmega, pixelblaze, wled
 from marimapper.ui.settings import Setting
+
+UPLOAD = "upload_map"
+DOWNLOAD = "download_map"
+
+
+# ------------------------------------------------- any Backend class at all
+
+
+def settings_of(driver_class) -> tuple:
+    """The boxes a Backend asks for: one for each (name, label, default, hint)
+    in its settings attribute, the hint being optional."""
+    asked = getattr(driver_class, "settings", ()) if driver_class else ()
+    return tuple(Setting(*each) for each in asked)
+
+
+def resolve(driver):
+    """The class itself, from a class or something that loads one."""
+    return driver if isinstance(driver, type) else driver()
+
+
+def build(driver, values: dict = None):
+    """Build the backend from what was typed into its boxes, and check it.
+
+    driver is the class, or something that loads it, such as a custom file:
+    loaded here, so a file that won't load is said on Connect like anything else.
+    """
+    backend = resolve(driver)(**(values or {}))
+    try:
+        check(backend)
+    except Exception:
+        # it may hold a port or a thread already, and nobody else has it to close
+        close = getattr(backend, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # the check's failure is the one to say
+                pass
+        raise
+    return backend
+
+
+def check(backend) -> None:
+    """Raise, saying why, if this isn't something Marimapper can drive:
+    light(led_id), or set_led(led_index, on) as every V3 backend has."""
+    if callable(getattr(backend, "light", None)):
+        if len(signature(backend.light).parameters) != 1:
+            raise RuntimeError(
+                "Your backend light function should only take one argument"
+            )
+        return
+
+    if not callable(getattr(backend, "set_led", None)):
+        raise RuntimeError(
+            "Your backend needs a light(led_id) function, "
+            "or a set_led(led_index, on) one"
+        )
+
+    if len(signature(backend.set_led).parameters) != 2:
+        raise RuntimeError(
+            "Your backend set_led function should only take two arguments"
+        )
+
+
+# --------------------------------------- a Backend from a file, for --custom-backend
+
+
+@lru_cache(maxsize=None)
+def load_custom_class(backend_file: Path):
+    """The Backend class in the file, without building one.
+
+    Enough to ask what it offers -- a map download, say -- before anything
+    is connected. Read once per file.
+    """
+    if not os.path.isfile(backend_file):
+        raise RuntimeError(f"path {backend_file} does not exist")
+
+    spec = importlib.util.spec_from_file_location("custom_backend", backend_file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    return module.Backend
+
+
+def load_custom_backend(backend_file: Path, values: dict = None):
+    return build(load_custom_class(Path(backend_file)), values)
+
+
+# ------------------------------------------------------ the dropdown's entries
 
 
 @dataclass(frozen=True)
 class BackendSpec:
-    """One LED driver. The name is saved in projects, so do not rename it."""
+    """One entry in the Backend type dropdown. The name is saved in projects,
+    so do not rename it."""
 
     name: str
-    build: Callable
-    settings: tuple = field(default_factory=tuple)
-    # the driver's class, or something that loads it, for what it offers
+    # the Backend class, or something that loads it, such as a custom file
     driver: object = None
-    # from a file named on the command line, named after the file
+    # from a file named on the command line
     custom: bool = False
+    # what its settings attribute asks for, read once: each is a box
+    settings: tuple = field(init=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "settings", settings_of(self.driver_class()))
 
     def factory(self, values: dict) -> partial:
-        return self.build(**{s.name: values[s.name] for s in self.settings})
+        """The backend, ready to build from what was typed in: built in the
+        Connecting job, so anything it refuses is said from there."""
+        typed = {s.name: values[s.name] for s in self.settings}
+        return partial(build, self.driver, typed)
 
     def driver_class(self):
-        """The driver's class, without connecting to anything. None if unknown."""
-        if self.driver is None or isinstance(self.driver, type):
-            return self.driver
+        """The Backend class, without connecting to anything. None if unknown."""
+        if self.driver is None:
+            return None
         try:
-            return self.driver()
+            return resolve(self.driver)
         except Exception:  # a custom file that will not load offers nothing
             return None
 
@@ -54,57 +159,22 @@ class BackendSpec:
         return f"{self.name} map"
 
 
-UPLOAD = "upload_map"
-DOWNLOAD = "download_map"
-
-
-BACKENDS = (
-    BackendSpec(
-        "Pixelblaze",
-        pixelblaze_backend.factory,
-        (Setting("server", "Server", "4.3.2.1", "The Pixelblaze's IP address."),),
-        driver=pixelblaze_backend.Backend,
-    ),
-    BackendSpec("FCMega", fcmega_backend.factory, driver=fcmega_backend.Backend),
-    BackendSpec(
-        "WLED",
-        wled_backend.factory,
-        (Setting("server", "Server", "4.3.2.1", "The WLED controller's IP address."),),
-        driver=wled_backend.Backend,
-    ),
-    BackendSpec(
-        "FadeCandy",
-        fadecandy_backend.factory,
-        (
-            Setting("server", "Server", "localhost:7890", "host:port of the server."),
-            Setting(
-                "led_count",
-                "LEDs",
-                fadecandy_backend.DEFAULT_LED_COUNT,
-                "How many LEDs the server drives: 64 per output, 512 on one board.",
-            ),
-        ),
-        driver=fadecandy_backend.Backend,
-    ),
-    BackendSpec(
-        "ArtNet",
-        artnet_backend.factory,
-        (
-            Setting("fixture_count", "Fixtures", 160),
-            Setting("base_universe", "Base universe", 0),
-            Setting("channels_per_fixture", "Channels per fixture", 4),
-            Setting("server", "Server", "255.255.255.255"),
-            Setting("broadcast", "Broadcast", False),
-        ),
-        driver=artnet_backend.Backend,
-    ),
+BACKENDS = tuple(
+    BackendSpec(driver.name, driver)
+    for driver in (
+        pixelblaze.Backend,
+        fcmega.Backend,
+        wled.Backend,
+        fadecandy.Backend,
+        artnet.Backend,
+    )
 )
 
 BY_NAME = {spec.name: spec for spec in BACKENDS}
 
 
 def downloads() -> list:
-    """Every driver offering a map download, whichever one is in use."""
+    """Every backend offering a map download, whichever one is in use."""
     return [spec for spec in BACKENDS if spec.offers(DOWNLOAD)]
 
 
@@ -113,15 +183,18 @@ def by_download_label(label: str):
 
 
 def use_custom_backend(path) -> str:
-    """Offer a driver from a file, first in the list. Returns its name."""
+    """Offer a backend from a file, first in the list. Returns its name: its
+    own, or the file's when it doesn't give one."""
     global BACKENDS, BY_NAME
 
     path = Path(path)
+    try:
+        name = getattr(load_custom_class(path), "name", None) or path.stem
+    except Exception:  # Connect says what's wrong with it
+        name = path.stem
     spec = BackendSpec(
-        path.stem,
-        lambda **values: custom_backend.factory(path, **values),
-        settings=custom_backend.settings_of(path),
-        driver=lambda: custom_backend.load_custom_class(path),
+        str(name),
+        driver=lambda: load_custom_class(path),
         custom=True,
     )
 

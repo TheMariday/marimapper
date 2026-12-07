@@ -265,7 +265,6 @@ def test_a_connected_backend_does_not_stop_the_camera_opening():
     """Connecting brings up the LED driver and leaves the camera alone."""
     cameras, state, pipeline, _recorder, context = build(device=0)
     state.backend_connected = True
-    state.backend_leds = 600
 
     cameras.connect()
     settle(context)

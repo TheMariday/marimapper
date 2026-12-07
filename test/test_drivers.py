@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from marimapper.backends.artnet import artnet_backend
-from marimapper.backends.wled import wled_backend
+from marimapper.backends import artnet as artnet_backend
+from marimapper.backends import wled as wled_backend
 
 # ---------------------------------------------------------------- ArtNet
 
@@ -45,7 +45,7 @@ def artnet(monkeypatch):
             broadcast=False,
         )
         settings.update(changes)
-        return artnet_backend.factory(**settings)()
+        return artnet_backend.Backend(**settings)
 
     return build
 
@@ -61,7 +61,7 @@ def test_the_default_settings_can_send(artnet):
     """255.255.255.255 with Broadcast unticked refused every packet."""
     backend = artnet()
 
-    backend.set_led(0, True)
+    backend.light(0)
 
     assert backend.sock.sent
 
@@ -75,10 +75,14 @@ def test_a_unicast_address_is_not_made_a_broadcast(artnet):
 def test_rgb_fixtures_are_170_to_a_universe_and_never_split(artnet):
     backend = artnet(base_universe=2)
 
-    backend.set_led(170, True)
+    backend.light(170)
+    first = {dmx(packet)[0] for packet, _ in backend.sock.sent[:-1]}
+    assert first == {2, 3, 4}, "every universe goes dark the first time"
+    backend.sock.sent.clear()
+    backend.light(170)
 
     dmx_packets = [dmx(packet) for packet, _ in backend.sock.sent[:-1]]
-    assert {universe for universe, _ in dmx_packets} == {3}, "only its universe"
+    assert {universe for universe, _ in dmx_packets} == {3}, "then only its universe"
     _, channels = dmx_packets[0]
     assert list(channels[:3]) == [255, 255, 255]
     assert not any(channels[3:])
@@ -86,7 +90,7 @@ def test_rgb_fixtures_are_170_to_a_universe_and_never_split(artnet):
 
 def test_a_fixture_past_the_last_is_not_lit(artnet):
     with pytest.raises(IndexError):
-        artnet(fixture_count=10).set_led(10, True)
+        artnet(fixture_count=10).light(10)
 
 
 @pytest.mark.parametrize("channels", [0, 513])
@@ -158,8 +162,8 @@ def test_wled_puts_every_led_out_in_one_request(wled):
 
 
 def test_wled_never_waits_for_good(wled):
-    wled.set_led(5, True)
-    wled.blackout(5)
+    wled.light(5)
+    wled.light(None)
 
     assert all(kwargs.get("timeout") for *_, kwargs in wled.session.calls)
 
@@ -168,7 +172,7 @@ def test_wled_never_waits_for_good(wled):
 
 
 def test_an_fcmega_that_stops_answering_says_so(monkeypatch):
-    from marimapper.backends.fcmega import fcmega
+    from marimapper.backends import fcmega
 
     class Silent:
         is_open = True
@@ -192,7 +196,7 @@ def test_an_fcmega_that_stops_answering_says_so(monkeypatch):
 
 
 def test_an_fcmega_that_fell_over_fails_the_next_led(monkeypatch):
-    from marimapper.backends.fcmega import fcmega_backend
+    from marimapper.backends import fcmega
 
     class Unplugged:
         def set_pixels(self, _pixels):
@@ -204,12 +208,12 @@ def test_an_fcmega_that_fell_over_fails_the_next_led(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(fcmega_backend, "FCMega", Unplugged)
-    backend = fcmega_backend.Backend()
+    monkeypatch.setattr(fcmega, "FCMega", Unplugged)
+    backend = fcmega.Backend()
     backend.update_thread.join(timeout=5)
 
     with pytest.raises(ConnectionError, match="unplugged"):
-        backend.set_led(0, True)
+        backend.light(0)
     backend.close()
 
 
@@ -222,13 +226,7 @@ def test_a_custom_driver_named_twice_is_offered_once(tmp_path, monkeypatch):
     monkeypatch.setattr(backend_utils, "BACKENDS", backend_utils.BACKENDS)
     monkeypatch.setattr(backend_utils, "BY_NAME", backend_utils.BY_NAME)
     driver = Path(tmp_path, "mine.py")
-    driver.write_text(
-        "class Backend:\n"
-        "    def get_led_count(self):\n"
-        "        return 1\n"
-        "    def set_led(self, led, on):\n"
-        "        pass\n"
-    )
+    driver.write_text("class Backend:\n    def set_led(self, led, on):\n        pass\n")
 
     backend_utils.use_custom_backend(driver)
     backend_utils.use_custom_backend(driver)

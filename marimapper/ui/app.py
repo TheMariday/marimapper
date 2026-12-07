@@ -306,7 +306,6 @@ class MarimapperUI:
                 kind,
                 self.state,
                 self.mapping.map_as_shown(),
-                self.pipeline.led_count(),
             )
         except (exports.NothingToExport, exports.NoSuchExport) as why:
             raise PipelineError(str(why)) from why
@@ -359,7 +358,7 @@ def parse_args(argv=None):
         "--custom-backend",
         metavar="FILE",
         type=existing_file,
-        help="A python file with get_led_count and set_led in it. It is "
+        help="A python file with a Backend class with light (or set_led) in it. It is "
         "offered in the backend dropdown under that file's own name.",
     )
     parser.add_argument(

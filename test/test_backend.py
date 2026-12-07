@@ -12,18 +12,15 @@ class Backend:
     def __init__(self):
         pass
 
-    def get_led_count(self):
-        return 1
-
     def set_led(self, led_index, on):
         pass
 """)
-    from marimapper.backends.custom.custom_backend import load_custom_backend
+    from marimapper.backends.backend_utils import load_custom_backend
 
     temp_backend_file.close()
     backend = load_custom_backend(Path(temp_backend_file.name))
 
-    assert backend.get_led_count() == 1
+    backend.set_led(0, True)
 
 
 def test_invalid_backend_due_to_missing_function():
@@ -34,18 +31,31 @@ class Backend:
         def __init__(self):
             pass
 
-        def get_leds(self): # Should be get_led_count()
-            return 1
-
-        def set_led(self, led_index, on):
+        def set_leds(self, led_index, on): # Should be set_led()
             pass
     """)
     temp_backend_file.close()
 
-    from marimapper.backends.custom.custom_backend import load_custom_backend
+    from marimapper.backends.backend_utils import load_custom_backend
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="set_led"):
         load_custom_backend(Path(temp_backend_file.name))
+
+
+def test_set_led_is_all_a_backend_needs():
+    temp_backend_file = tempfile.NamedTemporaryFile(delete=False, suffix=".py")
+    temp_backend_file.write(b"""
+class Backend:
+    def set_led(self, led_index, on):
+        pass
+""")
+    temp_backend_file.close()
+
+    from marimapper.backends.backend_utils import load_custom_backend
+
+    backend = load_custom_backend(Path(temp_backend_file.name))
+
+    assert backend is not None
 
 
 def test_invalid_backend_due_to_missing_function_arguments():
@@ -56,15 +66,12 @@ class Backend:
         def __init__(self):
             pass
 
-        def get_led_count(self) -> int:
-            return 1
-
         def set_led(self, led_index): # this is missing the on parameter
             pass
     """)
     temp_backend_file.close()
 
-    from marimapper.backends.custom.custom_backend import load_custom_backend
+    from marimapper.backends.backend_utils import load_custom_backend
 
     with pytest.raises(RuntimeError):
         load_custom_backend(Path(temp_backend_file.name))
@@ -96,12 +103,12 @@ class OpcServer:
 def test_fadecandy_sends_open_pixel_control_frames():
     import time
 
-    from marimapper.backends.fadecandy import fadecandy_backend
+    from marimapper.backends import fadecandy
 
     server = OpcServer()
     try:
-        backend = fadecandy_backend.Backend(server.address, 2)
-        backend.set_led(1, True)
+        backend = fadecandy.Backend(server.address, 2)
+        backend.light(1)
         backend.close()
         server.thread.join(timeout=5)
     finally:
@@ -112,15 +119,15 @@ def test_fadecandy_sends_open_pixel_control_frames():
     lit = bytes([0, 0, 0, 6]) + bytes(3) + bytes([255, 255, 255])
     # dark on connecting, then the LED lit, sent twice
     assert bytes(server.received) == dark + lit + lit
-    assert backend.get_led_count() == 2
+    assert backend.led_count == 2
 
 
 def test_fadecandy_counts_64_leds_unless_told():
-    from marimapper.backends.fadecandy import fadecandy_backend
+    from marimapper.backends import fadecandy
 
     server = OpcServer()
     try:
-        assert fadecandy_backend.Backend(server.address).get_led_count() == 64
+        assert fadecandy.Backend(server.address).led_count == 64
     finally:
         server.close()
 
@@ -128,28 +135,28 @@ def test_fadecandy_counts_64_leds_unless_told():
 def test_a_fadecandy_server_that_is_not_there_is_said_so():
     import socket
 
-    from marimapper.backends.fadecandy import fadecandy_backend
+    from marimapper.backends import fadecandy
 
     with socket.create_server(("127.0.0.1", 0)) as taken:
         free = taken.getsockname()[1]  # nothing listens once it is closed
 
     with pytest.raises(ConnectionError, match="fcserver"):
-        fadecandy_backend.Backend(f"127.0.0.1:{free}")
+        fadecandy.Backend(f"127.0.0.1:{free}")
 
 
 @pytest.mark.parametrize("address", ["localhost", ":7890", "localhost:port"])
 def test_a_fadecandy_address_needs_a_host_and_a_port(address):
-    from marimapper.backends.fadecandy import fadecandy_backend
+    from marimapper.backends import fadecandy
 
     with pytest.raises(RuntimeError, match="host:port"):
-        fadecandy_backend.Backend(address)
+        fadecandy.Backend(address)
 
 
 def test_a_fadecandy_count_nobody_could_have_is_refused():
-    from marimapper.backends.fadecandy import fadecandy_backend
+    from marimapper.backends import fadecandy
 
     with pytest.raises(RuntimeError, match="LEDs"):
-        fadecandy_backend.factory("localhost:7890", 0)()
+        fadecandy.Backend("localhost:7890", 0)
 
 
 def test_wled(monkeypatch):
@@ -168,12 +175,12 @@ def test_wled(monkeypatch):
     monkeypatch.setattr(requests.Session, "post", return_response_patch)
     monkeypatch.setattr(requests.Session, "get", return_response_patch)
 
-    from marimapper.backends.wled import wled_backend
+    from marimapper.backends import wled
 
-    wled_backend.Backend("1.2.3.4")
+    wled.Backend("1.2.3.4")
 
     with pytest.raises(RuntimeError):
-        wled_backend.Backend("bananas")
+        wled.Backend("bananas")
 
 
 def test_wled_keeps_one_connection_for_every_led(monkeypatch):
@@ -200,11 +207,11 @@ def test_wled_keeps_one_connection_for_every_led(monkeypatch):
             return Ok()
 
     monkeypatch.setattr(requests, "Session", Recording)
-    from marimapper.backends.wled import wled_backend
+    from marimapper.backends import wled
 
-    driver = wled_backend.Backend("1.2.3.4")
-    driver.set_led(0, True)
-    driver.set_led(0, False)
+    driver = wled.Backend("1.2.3.4")
+    driver.light(0)
+    driver.light(None)
     driver.close()
 
     assert len(sessions) == 1
@@ -239,11 +246,11 @@ def test_fcmega(monkeypatch):
     monkeypatch.setattr(serial, "Serial", SerialPatch)
     monkeypatch.setattr(serial.tools.list_ports, "comports", comports_patch)
 
-    from marimapper.backends.fcmega import fcmega_backend
+    from marimapper.backends import fcmega
 
-    backend = fcmega_backend.Backend()
+    backend = fcmega.Backend()
     try:
-        assert backend.get_led_count() == 24 * 400
+        assert len(backend.leds) == fcmega.LED_COUNT == 24 * 400
     finally:
         # it writes to the serial port from its own thread, and monkeypatch
         # puts the real serial back the moment this test ends. Leaving it
@@ -277,7 +284,7 @@ def test_fcmega_opens_the_port_by_the_path_linux_gives_it(monkeypatch):
     monkeypatch.setattr(serial, "Serial", SerialPatch)
     monkeypatch.setattr(serial.tools.list_ports, "comports", comports_patch)
 
-    from marimapper.backends.fcmega.fcmega import FCMega
+    from marimapper.backends.fcmega import FCMega
 
     FCMega()
 
@@ -286,7 +293,7 @@ def test_fcmega_opens_the_port_by_the_path_linux_gives_it(monkeypatch):
 
 def test_pixelblaze(monkeypatch):
 
-    from marimapper.backends.pixelblaze import pixelblaze_backend
+    from marimapper.backends import pixelblaze
 
     class PixelblazePatch:
         def __init__(self, _):
@@ -295,12 +302,14 @@ def test_pixelblaze(monkeypatch):
         def setActivePatternByName(self, _):
             pass
 
-    monkeypatch.setattr(pixelblaze_backend, "client_class", lambda: PixelblazePatch)
+    monkeypatch.setattr(
+        pixelblaze.pixelblaze_backend, "client_class", lambda: PixelblazePatch
+    )
 
-    pixelblaze_backend.Backend("1.2.3.4")
+    pixelblaze.Backend("1.2.3.4")
 
     with pytest.raises(RuntimeError):
-        pixelblaze_backend.Backend("bananas")
+        pixelblaze.Backend("bananas")
 
 
 # --------------------------------- every driver can be built from its own spec
@@ -311,9 +320,13 @@ def test_every_backend_builds_from_its_declared_settings():
     it asked for --server and then read args.uri, so it could never start."""
     from marimapper.backends.backend_utils import BACKENDS
 
+    from inspect import signature
+
     for spec in BACKENDS:
         factory = spec.factory({s.name: s.default for s in spec.settings})
         assert callable(factory), spec.name
+        # each setting is handed to __init__ by its name, so it has to have one
+        signature(factory.func).bind(*factory.args, **factory.keywords)
 
 
 def test_the_dropdown_offers_every_backend():
@@ -374,18 +387,12 @@ class Holder:
     def __init__(self):
         self.closed = False
 
-    def get_led_count(self):
-        return 4
-
     def close(self):
         self.closed = True
 
 
 class Simple:
     """A driver that is not. Most of them: a socket the OS tidies up."""
-
-    def get_led_count(self):
-        return 4
 
 
 def test_a_driver_that_can_be_closed_is():
@@ -436,9 +443,6 @@ class TakesAMap:
     def __init__(self, fails=None):
         self.uploaded = []
         self.fails = fails
-
-    def get_led_count(self):
-        return 4
 
     def set_led(self, led_id, on):
         pass
@@ -522,12 +526,10 @@ def test_a_custom_driver_can_offer_a_download_too(tmp_path, monkeypatch):
     written = tmp_path / "my_rig.py"
     written.write_text(
         "class Backend:\n"
-        "    def get_led_count(self):\n"
-        "        return 1\n"
         "    def set_led(self, led_id, on):\n"
         "        pass\n"
         "    @staticmethod\n"
-        "    def download_map(positions, led_count):\n"
+        "    def download_map(positions):\n"
         "        return 'rig.txt', b'hello'\n"
     )
     monkeypatch.setattr(backend_utils, "BACKENDS", backend_utils.BACKENDS)
@@ -541,7 +543,7 @@ def test_a_custom_driver_can_offer_a_download_too(tmp_path, monkeypatch):
 def test_a_custom_file_that_will_not_load_offers_nothing(tmp_path):
     from marimapper.backends.backend_utils import BackendSpec
 
-    spec = BackendSpec("broken", lambda: None, driver=lambda: 1 / 0)
+    spec = BackendSpec("broken", driver=lambda: 1 / 0)
 
     assert spec.driver_class() is None
     assert not spec.offers("download_map")
@@ -584,12 +586,14 @@ class FakePixelblaze:
 
 @pytest.fixture
 def a_pixelblaze(monkeypatch):
-    from marimapper.backends.pixelblaze import pixelblaze_backend
+    from marimapper.backends import pixelblaze
 
     FakePixelblaze.missing_pattern = False
     FakePixelblaze.map_refused = False
-    monkeypatch.setattr(pixelblaze_backend, "client_class", lambda: FakePixelblaze)
-    return pixelblaze_backend.Backend
+    monkeypatch.setattr(
+        pixelblaze.pixelblaze_backend, "client_class", lambda: FakePixelblaze
+    )
+    return pixelblaze.Backend
 
 
 def test_a_pixelblaze_without_the_pattern_says_to_upload_it(a_pixelblaze):
@@ -602,13 +606,12 @@ def test_a_pixelblaze_without_the_pattern_says_to_upload_it(a_pixelblaze):
 def test_a_pixelblaze_lights_one_led_through_the_pattern_s_variables(a_pixelblaze):
     backend = a_pixelblaze("1.2.3.4")
 
-    backend.set_led(3, True)
-    backend.set_led(3, False)
+    backend.light(3)
+    backend.light(None)
 
-    assert backend.get_led_count() == 6
     assert backend.pb.variables == [
         {"pixel_to_light": 3, "turn_on": True},
-        {"pixel_to_light": 3, "turn_on": False},
+        {"turn_on": False},
     ]
 
 
@@ -645,9 +648,6 @@ class Backend:
     def __init__(self, server, leds):
         self.server, self.leds = server, leds
 
-    def get_led_count(self):
-        return self.leds
-
     def set_led(self, led_index, on):
         pass
 """)
@@ -662,14 +662,118 @@ class Backend:
         ("leds", "LEDs", 50),
     ]
     backend = spec.factory({"server": "10.0.0.2", "leds": 7})()
-    assert (backend.server, backend.get_led_count()) == ("10.0.0.2", 7)
+    assert (backend.server, backend.leds) == ("10.0.0.2", 7)
 
 
 def test_a_custom_file_that_won_t_load_asks_for_nothing(tmp_path):
     """Connect is where its error is said, not startup."""
-    from marimapper.backends.custom.custom_backend import settings_of
+    from marimapper.backends.backend_utils import settings_of
 
     file = tmp_path / "broken.py"
     file.write_text("this isn't python")
 
     assert settings_of(file) == ()
+
+
+# ------------------------- built-in drivers work just as custom ones do
+
+
+def test_built_in_settings_are_read_off_the_class_like_a_custom_one():
+    from marimapper.backends.backend_utils import BACKENDS
+    from marimapper.backends.backend_utils import settings_of
+
+    for spec in BACKENDS:
+        assert spec.settings == settings_of(spec.driver), spec.name
+
+
+def test_the_built_in_setting_names_saved_in_projects_stay_put():
+    """Projects save what was typed in under these names: renaming one loses it."""
+    from marimapper.backends.backend_utils import BY_NAME
+
+    named = {name: [s.name for s in BY_NAME[name].settings] for name in BY_NAME}
+
+    assert named["Pixelblaze"] == ["server"]
+    assert named["FCMega"] == []
+    assert named["WLED"] == ["server"]
+    assert named["FadeCandy"] == ["server", "led_count"]
+    assert named["ArtNet"] == [
+        "fixture_count",
+        "base_universe",
+        "channels_per_fixture",
+        "server",
+        "broadcast",
+    ]
+
+
+def test_a_built_in_driver_is_checked_like_a_custom_one():
+    from marimapper.backends.backend_utils import BackendSpec
+
+    class Backend:
+        def set_led(self, led_index):  # missing on
+            pass
+
+    with pytest.raises(RuntimeError, match="set_led"):
+        BackendSpec("broken", Backend).factory({})()
+
+
+def test_a_driver_that_fails_its_check_is_closed():
+    """Built, it may already hold a port: failing the check must let it go."""
+    from marimapper.backends import backend_utils as driver
+
+    closed = []
+
+    class Backend:
+        def set_led(self, led_index):  # missing on
+            pass
+
+        def close(self):
+            closed.append(True)
+
+    with pytest.raises(RuntimeError, match="set_led"):
+        driver.build(Backend)
+
+    assert closed == [True]
+
+
+def test_a_close_that_fails_after_a_failed_check_still_says_the_check():
+    from marimapper.backends import backend_utils as driver
+
+    class Backend:
+        def set_led(self, led_index):
+            pass
+
+        def close(self):
+            raise OSError("port already gone")
+
+    with pytest.raises(RuntimeError, match="set_led"):
+        driver.build(Backend)
+
+
+def test_the_built_in_names_saved_in_projects_stay_put():
+    """Each comes from its class's name: renaming one loses it from projects."""
+    from marimapper.backends.backend_utils import BACKENDS
+
+    assert [spec.name for spec in BACKENDS] == [
+        "Pixelblaze",
+        "FCMega",
+        "WLED",
+        "FadeCandy",
+        "ArtNet",
+    ]
+
+
+def test_a_custom_file_can_name_itself(tmp_path, monkeypatch):
+    from marimapper.backends import backend_utils
+
+    file = tmp_path / "rig_v2_final.py"
+    file.write_text("""
+class Backend:
+    name = "Ceiling rig"
+
+    def set_led(self, led_index, on):
+        pass
+""")
+    monkeypatch.setattr(backend_utils, "BACKENDS", backend_utils.BACKENDS)
+    monkeypatch.setattr(backend_utils, "BY_NAME", backend_utils.BY_NAME)
+
+    assert backend_utils.use_custom_backend(file) == "Ceiling rig"

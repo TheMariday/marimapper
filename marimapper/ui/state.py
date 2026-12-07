@@ -170,7 +170,6 @@ class Session:
     """What the app is doing right now. Never saved."""
 
     backend_connected: bool = False
-    backend_leds: int = 0  # how many the connected backend reports
     # the scan in flight's stage (NOT_SCANNING, RUNNING, STOPPING or
     # UNDECIDED): a copy of Capture.stage, written only by Scanning._stage_is
     scan_stage: str = "not scanning"
@@ -266,9 +265,7 @@ class MMState(Project, Session):
         return ""
 
     def why_not_scan(self) -> str:
-        return self.why_not_ready_to_scan() or ranges.problem(
-            self.scan_range, self.backend_leds if self.backend_connected else None
-        )
+        return self.why_not_ready_to_scan() or ranges.problem(self.scan_range)
 
     def why_not_ready_to_scan(self) -> str:
         """Every reason but the LEDs asked for: while there is one, the LEDs box

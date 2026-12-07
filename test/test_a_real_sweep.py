@@ -71,9 +71,6 @@ class Strip:
         # LEDs whose first "off" is lost on its way, so they stay lit
         self.lose_off = set(lose_off)
 
-    def get_led_count(self):
-        return self.count
-
     def set_led(self, led_id, on):
         if on and led_id in self.when_lit:
             self.when_lit.pop(led_id)()

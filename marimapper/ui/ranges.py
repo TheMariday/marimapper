@@ -72,11 +72,9 @@ def _parse_led(value: str, part: str) -> int:
 EXAMPLES = "Try `0-99`, `0,5,10` or `0-49,100-149`."
 
 
-def problem(text: str, available: int = None) -> str:
-    """Why these LEDs can't be scanned, or "" when they can.
-
-    available: how many LEDs the backend reports, when one is connected.
-    """
+def problem(text: str) -> str:
+    """Why these LEDs can't be scanned, or "" when they can. Whether the
+    controller has them is down to whoever typed them in."""
     try:
         leds = parse(text)
     except BadRange as wrong:
@@ -84,21 +82,14 @@ def problem(text: str, available: int = None) -> str:
 
     if not leds:
         return "No LEDs selected"
-    if available is not None and leds[-1] >= available:
-        if available == 0:
-            return "This backend reports no LEDs"
-        return f"LEDs only go up to {available - 1} on this backend"
     return ""
 
 
-def describe(text: str, available: int = None) -> str:
+def describe(text: str) -> str:
     """The line under the LEDs box: what is selected, or what is wrong with it."""
     written_wrong = problem(text)
     if written_wrong:
         return f"**{written_wrong}.** {EXAMPLES}"
-    too_far = problem(text, available)
-    if too_far:
-        return f"**{too_far}.**"
 
     leds = parse(text)
     if len(leds) == 1:
@@ -107,10 +98,9 @@ def describe(text: str, available: int = None) -> str:
     return f"_{len(leds)} LEDs, {leds[0]} to {leds[-1]}_"
 
 
-def selection(text: str, available: int = None) -> list:
-    """The LEDs this text asks for, or none while it is half typed or reaches
-    past the backend's last LED."""
-    if problem(text, available):
+def selection(text: str) -> list:
+    """The LEDs this text asks for, or none while it is half typed."""
+    if problem(text):
         return []
     return parse(text)
 

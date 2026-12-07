@@ -67,7 +67,7 @@ class LedBackend:
         # read on the loop, so the job touches nothing shared
         try:
             factory = self.ui.factory()
-        except Exception as failure:  # a setting the driver refuses, like ArtNet's
+        except Exception as failure:  # a custom file that won't load, say
             raise PipelineError(
                 f"Could not open the LED backend: {failure}"
             ) from failure
@@ -76,31 +76,25 @@ class LedBackend:
         self._app.jobs.start(
             jobs.CONNECTING,
             start,
-            lambda led_count, error: self.connected(
-                self._app.cameras.live(), led_count, error
-            ),
+            lambda _result, error: self.connected(self._app.cameras.live(), error),
             lane=jobs.BACKEND,
         )
 
-    def connected(self, has_camera: bool, led_count, error) -> None:
+    def connected(self, has_camera: bool, error) -> None:
         state = self._state
         if error is not None:
             raise error
 
-        state.backend_leds = led_count
         state.backend_connected = True
         # a custom driver may only say what it offers once built
         if not state.upload_to and self._pipeline.can_upload_map():
             state.upload_to = state.backend
 
         if has_camera:
-            self._app.say(
-                "Connected to the camera and the backend, "
-                f"which reports {led_count} LEDs."
-            )
+            self._app.say("Connected to the camera and the backend.")
         else:
             self._app.say(
-                f"Connected to the backend, which reports {led_count} LEDs. "
+                "Connected to the backend. "
                 "Choose a camera under Camera to configure and scan."
             )
 
@@ -133,7 +127,6 @@ class LedBackend:
         # closing Configure puts out its LED, so before forgetting which
         self._app.hardware_lost(reason)
         self._state.backend_connected = False
-        self._state.backend_leds = 0
         self._test_led_lit = None
 
     def set_test_led(self, on: bool) -> None:

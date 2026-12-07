@@ -9,6 +9,7 @@ than handing over an empty file.
 import io
 import json
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -129,7 +130,7 @@ def test_a_driver_download_is_the_drivers_file():
 
     spec = backend_utils.BY_NAME["Pixelblaze"]
 
-    download = exports.driver_download(spec, placed(0, 1.0, 2.0, 3.0), 0)
+    download = exports.driver_download(spec, placed(0, 1.0, 2.0, 3.0))
 
     assert download.filename == "pixelblaze_map.json"
     assert json.loads(download.content) == [[1.0, 2.0, 3.0]]
@@ -139,7 +140,7 @@ def test_a_driver_download_with_nothing_placed_says_so():
     from marimapper.backends import backend_utils
 
     with pytest.raises(exports.NothingToExport):
-        exports.driver_download(backend_utils.BY_NAME["Pixelblaze"], LedMap.empty(), 0)
+        exports.driver_download(backend_utils.BY_NAME["Pixelblaze"], LedMap.empty())
 
 
 # --------------------------------------------------- the Pixelblaze's map
@@ -147,7 +148,7 @@ def test_a_driver_download_with_nothing_placed_says_so():
 
 def test_an_led_that_was_never_placed_still_gets_a_slot():
     """A pixelblaze map is read by index, so a gap would shift every LED after it."""
-    from marimapper.backends.pixelblaze.pixelblaze_backend import coordinates
+    from marimapper.backends.pixelblaze import coordinates
 
     assert coordinates({0: (1.0, 1.0, 1.0), 3: (4.0, 4.0, 4.0)}) == [
         [1.0, 1.0, 1.0],
@@ -159,7 +160,7 @@ def test_an_led_that_was_never_placed_still_gets_a_slot():
 
 def test_the_map_runs_to_the_end_of_the_strip():
     """The LEDs past the last one reconstructed are on the strip all the same."""
-    from marimapper.backends.pixelblaze.pixelblaze_backend import coordinates
+    from marimapper.backends.pixelblaze import coordinates
 
     assert coordinates({0: (1.0, 1.0, 1.0)}, 4) == [
         [1.0, 1.0, 1.0],
@@ -171,7 +172,7 @@ def test_the_map_runs_to_the_end_of_the_strip():
 
 def test_a_strip_shorter_than_the_reconstruction_does_not_truncate_it():
     """Whatever the strip is said to be, every placed LED keeps its slot."""
-    from marimapper.backends.pixelblaze.pixelblaze_backend import coordinates
+    from marimapper.backends.pixelblaze import coordinates
 
     found = coordinates({5: (1.0, 1.0, 1.0)}, 2)
 
@@ -183,9 +184,9 @@ def test_the_pixelblaze_file_is_json_a_pixelblaze_would_accept():
     """Positions are often numpy scalars, which json cannot write without help."""
     import numpy as np
 
-    from marimapper.backends.pixelblaze.pixelblaze_backend import Backend
+    from marimapper.backends.pixelblaze import Backend
 
-    filename, content = Backend.download_map({0: tuple(np.array([1.0, 2.0, 3.0]))}, 0)
+    filename, content = Backend.download_map({0: tuple(np.array([1.0, 2.0, 3.0]))})
 
     assert filename == "pixelblaze_map.json"
     for coordinate in json.loads(content):
@@ -194,17 +195,18 @@ def test_the_pixelblaze_file_is_json_a_pixelblaze_would_accept():
 
 def test_upload_and_download_are_the_same_map():
     """One coordinates() for both, so the file and the upload cannot differ."""
-    from marimapper.backends.pixelblaze.pixelblaze_backend import Backend
+    from marimapper.backends.pixelblaze import Backend
 
     sent = []
     driver = Backend.__new__(Backend)  # no controller: nothing to connect to
-    driver.get_led_count = lambda: 4
+    # a strip as long as the map, as the file has no strip to pad to
+    driver.pb = SimpleNamespace(getPixelCount=lambda: 2)
     driver.set_map_coordinates = sent.append
     positions = {1: (1.0, 2.0, 3.0)}
 
     driver.upload_map(positions)
 
-    _, content = Backend.download_map(positions, 4)
+    _, content = Backend.download_map(positions)
     assert sent == [json.loads(content)]
 
 
@@ -215,7 +217,7 @@ def test_a_kind_nobody_offers_is_said_so():
     from marimapper.ui.state import MMState
 
     with pytest.raises(exports.NoSuchExport):
-        exports.build("a format from the future", MMState(), LedMap.empty(), 0)
+        exports.build("a format from the future", MMState(), LedMap.empty())
 
 
 def test_build_picks_the_builder_the_button_names():
@@ -225,6 +227,6 @@ def test_build_picks_the_builder_the_button_names():
     state = MMState()
     state.scans = [Scan(view_id=0, detections=[Detection(0, 0.5, 0.5)])]
 
-    download = exports.build(exports.SCANS_2D, state, LedMap.empty(), 0)
+    download = exports.build(exports.SCANS_2D, state, LedMap.empty())
 
     assert download.filename == exports.SCANS_ARCHIVE

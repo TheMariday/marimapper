@@ -90,40 +90,6 @@ def test_removing_a_scan_drops_only_that_one():
     assert [s.view_id for s in scans.without(original, 0)] == [1]
 
 
-# ----------------------------------- how much of the strip a project has seen
-
-
-def test_a_project_with_no_scans_has_seen_nothing():
-    assert scans.led_count(MMState()) == 0
-
-
-def test_the_count_runs_one_past_the_highest_led_seen():
-    state = MMState()
-    state.scans = [Scan(view_id=0, detections=[Detection(7, 0.1, 0.1)])]
-
-    assert scans.led_count(state) == 8
-
-
-def test_the_count_takes_the_highest_across_every_scan():
-    state = MMState()
-    state.scans = [
-        Scan(view_id=0, detections=[Detection(4, 0.1, 0.1)]),
-        Scan(view_id=1, detections=[Detection(11, 0.2, 0.2)]),
-    ]
-
-    assert scans.led_count(state) == 12
-
-
-def test_a_switched_off_scan_does_not_count_towards_the_strip():
-    state = MMState()
-    state.scans = [
-        Scan(view_id=0, detections=[Detection(4, 0.1, 0.1)]),
-        Scan(view_id=1, enabled=False, detections=[Detection(99, 0.2, 0.2)]),
-    ]
-
-    assert scans.led_count(state) == 5
-
-
 # ------------------------------------------- scans the reconstruction missed
 
 

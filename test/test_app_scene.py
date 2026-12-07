@@ -336,7 +336,6 @@ def test_scanning_with_no_camera_says_so_rather_than_saying_disconnected(app):
     app.state.name = "proj"
     app.pipeline.connected = lambda: True
     app.state.backend_connected = True
-    app.state.backend_leds = 600
 
     with pytest.raises(PipelineError, match="No camera"):
         app.scanning.begin()
@@ -356,7 +355,6 @@ def test_the_scan_button_waits_for_prepare(app):
     from dataclasses import replace
 
     app.state.backend_connected = True
-    app.state.backend_leds = 600
     app.state.camera_connected = True
     app.sidebar.render(app.state)
     assert app.sidebar.scan_control.scan_button.disabled is True
@@ -371,7 +369,6 @@ def ready_to_scan(app):
     from dataclasses import replace
 
     app.state.backend_connected = True
-    app.state.backend_leds = 10
     app.state.camera_connected = True
     app.state.camera = replace(app.state.camera, prepared=True)
 
@@ -395,17 +392,14 @@ def test_the_leds_box_is_greyed_while_start_scan_is_for_other_reasons(app):
     assert app.sidebar.scan_control.scan_range_text.disabled is False
 
 
-def test_a_range_past_the_strip_greys_start_scan_but_not_the_leds_box(app):
+def test_a_range_written_wrong_greys_start_scan_but_not_the_leds_box(app):
     """So the range that is wrong can still be put right."""
     ready_to_scan(app)
-    app.state.scan_range = "0-20"
+    app.state.scan_range = "0-banana"
     app.sidebar.render(app.state)
 
     assert app.sidebar.scan_control.scan_button.disabled is True
     assert app.sidebar.scan_control.scan_range_text.disabled is False
-    assert "LEDs only go up to 9 on this backend" in (
-        app.sidebar.scan_control.scan_range_summary.content
-    )
 
 
 def test_a_range_written_wrong_offers_examples(app):
@@ -436,7 +430,6 @@ def test_the_backend_button_changes_colour_when_it_is_up(app):
     free = app.sidebar.led_driver_connect.color
 
     app.state.backend_connected = True
-    app.state.backend_leds = 600
     app.sidebar.render(app.state)
 
     assert app.sidebar.led_driver_connect.color != free

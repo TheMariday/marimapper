@@ -84,19 +84,12 @@ def map_positions(leds_3d: LedMap) -> dict:
     }
 
 
-def driver_download(spec, leds_3d: LedMap, led_count: int) -> Download:
-    filename, content = spec.driver_class().download_map(
-        map_positions(a_map(leds_3d)), led_count
-    )
+def driver_download(spec, leds_3d: LedMap) -> Download:
+    filename, content = spec.driver_class().download_map(map_positions(a_map(leds_3d)))
     return Download(filename, content)
 
 
-def strip_length(state: MMState, backend_leds: int) -> int:
-    """How many LEDs a driver's map file needs room for: a floor, not the answer."""
-    return max(backend_leds, scans.led_count(state))
-
-
-def build(kind: str, state: MMState, leds_3d: LedMap, backend_leds: int) -> Download:
+def build(kind: str, state: MMState, leds_3d: LedMap) -> Download:
     """The file a button names. Raises NothingToExport or NoSuchExport."""
     if kind == SCANS_2D:
         return scans_2d(state)
@@ -106,4 +99,4 @@ def build(kind: str, state: MMState, leds_3d: LedMap, backend_leds: int) -> Down
     spec = backend_utils.by_download_label(kind)
     if spec is None:
         raise NoSuchExport(f"No such export: {kind}")
-    return driver_download(spec, leds_3d, strip_length(state, backend_leds))
+    return driver_download(spec, leds_3d)

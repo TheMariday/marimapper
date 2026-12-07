@@ -28,9 +28,6 @@ class Strip:
         self.changes = []
         self.threads = set()
 
-    def get_led_count(self):
-        return self.count
-
     def set_led(self, led_id, on):
         self.threads.add(threading.get_ident())
         self.changes.append((led_id, on))
@@ -123,7 +120,6 @@ def test_a_scan_s_calls_are_done_on_the_backend_thread_in_order(running):
     scanning.join(timeout=PATIENCE)
 
     assert strip.changes == [
-        (0, False),  # what was showing, cleared before the first LED
         (0, True),
         (0, False),
         (1, True),
@@ -148,7 +144,7 @@ def test_each_call_has_happened_by_the_time_it_returns(running):
 def test_a_call_returns_what_the_driver_gave(running):
     backend = running(Strip(count=7))
 
-    assert backend.call(lambda driver: driver.get_led_count()) == 7
+    assert backend.call(lambda driver: driver.count) == 7
 
 
 def test_a_driver_that_raises_says_why(running):
@@ -189,13 +185,13 @@ def test_a_driver_failing_to_light_an_led_ends_the_scan(running, driver, why):
         backend.light(9)
 
 
-class BrokenBlackout(Strip):
-    def blackout(self, last_lit):
-        raise AttributeError("'BrokenBlackout' object has no attribute 'sokcet'")
+class BrokenDark:
+    def light(self, led_id):
+        raise AttributeError("'BrokenDark' object has no attribute 'sokcet'")
 
 
-def test_a_blackout_that_fails_says_so_rather_than_leaving_the_led_lit(running):
-    backend = running(BrokenBlackout())
+def test_going_dark_that_fails_says_so_rather_than_leaving_the_led_lit(running):
+    backend = running(BrokenDark())
 
     with pytest.raises(BackendGone, match="sokcet"):
         backend.go_dark()
@@ -213,18 +209,18 @@ def test_a_driver_that_hangs_is_given_up_on_after_the_timeout(running):
         stuck.set()
 
 
-# ------------------------------------------------- blackout, and going dark
+# ------------------------------------------- light(), and set_led behind it
 
 
-class Controller(Strip):
-    """A driver with blackout(): it can clear what it was showing itself."""
+class Controller:
+    """A driver with light(): one call for each change, that LED or none."""
 
-    def __init__(self, count=4):
-        super().__init__(count)
+    def __init__(self):
+        self.changes = []
         self.closed = False
 
-    def blackout(self, last_lit):
-        self.changes.append(("blackout", last_lit))
+    def light(self, led_id):
+        self.changes.append(led_id)
 
     def close(self):
         self.closed = True
@@ -235,29 +231,62 @@ def stopped(backend):
     backend.join(timeout=PATIENCE)
 
 
-def test_every_off_goes_through_blackout_with_the_last_led_lit(running):
+def test_every_change_is_one_light_call(running):
     controller = Controller()
     backend = running(controller)
 
     backend.light(2)
     backend.put_out(2)
+    backend.light(3)
     backend.go_dark()
 
-    assert controller.changes == [
-        ("blackout", None),  # nothing known about what it was showing
-        (2, True),
-        ("blackout", 2),
-        ("blackout", 2),
-    ]
+    assert controller.changes == [2, None, 3, None]
 
 
-def test_without_blackout_an_unknown_strip_puts_out_led_zero(running):
+def test_a_set_led_driver_has_the_lit_led_put_out_first(running):
+    """A V3 backend: lighting the next LED puts out the last."""
+    strip = Strip()
+    backend = running(strip)
+
+    backend.light(1)
+    backend.light(2)
+
+    assert strip.changes == [(1, True), (1, False), (2, True)]
+
+
+def test_a_set_led_driver_asked_to_go_dark_again_puts_out_its_led_again(running):
+    """An "off" can be lost on its way: asked again, it is sent again."""
+    strip = Strip()
+    backend = running(strip)
+
+    backend.light(1)
+    backend.put_out(1)
+    backend.put_out(1)
+
+    assert strip.changes == [(1, True), (1, False), (1, False)]
+
+
+def test_a_set_led_driver_that_has_lit_nothing_is_left_alone(running):
+    """What it was showing isn't known, so there's nothing it can put out."""
     strip = Strip()
     backend = running(strip)
 
     backend.go_dark()
 
-    assert strip.changes == [(0, False)]
+    assert strip.changes == []
+
+
+def test_a_set_led_driver_keeps_its_other_methods():
+    from marimapper.workers.backend_loop import lightable
+
+    class OldBackend:
+        def set_led(self, led_index, on):
+            pass
+
+        def close(self):
+            return "closed"
+
+    assert lightable(OldBackend()).close() == "closed"
 
 
 def test_connecting_and_disconnecting_leaves_the_show_alone():
@@ -280,7 +309,7 @@ def test_disconnecting_after_lighting_puts_it_out(running):
 
     stopped(backend)
 
-    assert controller.changes[-1] == ("blackout", 3)
+    assert controller.changes[-1] is None
     assert controller.closed
 
 

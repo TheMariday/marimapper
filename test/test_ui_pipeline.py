@@ -229,9 +229,6 @@ def test_a_camera_closing_is_not_the_pipeline_falling_over():
 class FakeDriver:
     """An LED driver that opened, as backend_factory() returns."""
 
-    def get_led_count(self):
-        return 42
-
 
 class FakeProcess:
     """Records how it was built and what it was asked to do."""
@@ -404,19 +401,6 @@ def test_a_backend_that_will_not_open_says_what_went_wrong(fakes):
     assert pipeline.connected() is False
 
 
-def test_a_backend_that_cannot_count_its_leds_is_not_connected(fakes):
-    class Mute:
-        def get_led_count(self):
-            raise OSError("the strip is not answering")
-
-    pipeline = piped(fakes)
-
-    with pytest.raises(PipelineError, match="not answering"):
-        pipeline.start(backend_factory=Mute)
-
-    assert pipeline.connected() is False
-
-
 def test_a_camera_that_will_not_open_says_why():
     """The camera's own reason reaches the browser, such as the size it gave."""
 
@@ -467,27 +451,6 @@ def test_dark_mode_reaches_the_camera(fakes):
 def test_dark_mode_with_no_camera_is_quiet(fakes):
     """The panel can ask before one is open without having to check."""
     piped(fakes).set_dark(True)
-
-
-def test_a_driver_that_fails_to_start_is_still_put_down(fakes):
-    """It may already hold a port and a thread, and after this nothing has
-    a reference to it: if it is not closed here it is never closed."""
-
-    class HalfOpen:
-        closed = False
-
-        def get_led_count(self):
-            raise RuntimeError("no strip on the other end")
-
-        def close(self):
-            HalfOpen.closed = True
-
-    pipeline = piped(fakes)
-
-    with pytest.raises(PipelineError, match="no strip"):
-        pipeline.start(backend_factory=HalfOpen)
-
-    assert HalfOpen.closed, "the driver was dropped while still holding things"
 
 
 def test_a_driver_that_cannot_even_be_built_says_so(fakes):

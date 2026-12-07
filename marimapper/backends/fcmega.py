@@ -1,7 +1,12 @@
-import serial
-import struct
-import serial.tools.list_ports
+"""The FCMega: a serial board driving 24 outputs of 400 LEDs."""
+
 import logging
+import struct
+import threading
+import time
+
+import serial
+import serial.tools.list_ports
 
 logger = logging.getLogger(__name__)
 
@@ -61,3 +66,52 @@ class FCMega:
         if len(reply) != 1:
             raise ConnectionError("The FCMega stopped answering")
         return struct.unpack("<B", reply)[0]
+
+
+# Long enough for a write and a read of the reply to finish; the loop sleeps
+# 0.02 between passes.
+STOP_SECONDS = 2.0
+# 24 outputs of 400 LEDs
+LED_COUNT = 24 * 400
+
+
+class Backend:
+    # saved in projects: never rename it
+    name = "FCMega"
+
+    def __init__(self):
+        self.fc_mega = FCMega()
+        self.leds = [(0, 0, 0) for _ in range(LED_COUNT)]
+        self.lit = None  # the one LED lit; the thread sends the rest dark
+        self.running = True
+        # why the update thread stopped, said by the next light(): a pulled
+        # cable otherwise left every LED unlit and every scan finding nothing
+        self.failure = None
+        self.update_thread = threading.Thread(target=self._run, daemon=True)
+        self.update_thread.start()
+
+    def light(self, led_id: int | None) -> None:
+        if self.failure is not None:
+            raise ConnectionError(f"The FCMega has stopped: {self.failure}")
+        if led_id is not None and not 0 <= led_id < LED_COUNT:
+            raise IndexError(f"the FCMega has no LED {led_id}")
+        if self.lit is not None:
+            self.leds[self.lit] = (0, 0, 0)
+        if led_id is not None:
+            self.leds[led_id] = (100, 100, 100)
+        self.lit = led_id
+
+    def close(self):
+        self.running = False
+        self.update_thread.join(timeout=STOP_SECONDS)
+        self.fc_mega.close()
+
+    def _run(self):
+        try:
+            while self.running:
+                self.fc_mega.set_pixels(self.leds)
+                self.fc_mega.update()
+                time.sleep(0.02)
+        except Exception as failure:  # unplugged, or a port that went away
+            self.failure = str(failure) or type(failure).__name__
+            self.running = False

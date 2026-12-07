@@ -8,7 +8,7 @@ import logging
 from functools import partial
 from typing import Optional
 
-from marimapper.workers.backend_loop import BackendGone, BackendLoop, backend_close
+from marimapper.workers.backend_loop import BackendGone, BackendLoop
 from marimapper.workers.camera_loop import MOVEMENT_TOLERANCE, CameraLoop
 from marimapper.workers.camera_loop import EventQueue, FrameQueue
 from marimapper.workers.sfm_process import solver as solver_pool
@@ -53,7 +53,6 @@ class Pipeline:
         # other, and hid every event for the minute a webcam can take to open
         self._backend_changing = False
         self._updates = EventQueue()
-        self._led_count = 0
 
         # outlives connecting: a loaded project shows its map with no hardware
         self._reconstructor = Reconstructor(solver=solver)
@@ -80,9 +79,6 @@ class Pipeline:
 
     def forget_reconstruction(self) -> None:
         self._reconstructor.forget()
-
-    def led_count(self) -> int:
-        return self._led_count
 
     def open_camera(self, spec: Optional[CameraSpec]) -> None:
         """Open the camera for this spec, or close it for None. Raises why it can't."""
@@ -120,30 +116,23 @@ class Pipeline:
         self,
         backend_factory: partial,
         check_movement: bool = True,
-    ) -> int:
-        """Open the LED backend, leaving the camera be. Returns its LED count."""
+    ) -> None:
+        """Open the LED backend, leaving the camera be."""
         self._backend_changing = True
         try:
             return self.start_backend(backend_factory, check_movement)
         finally:
             self._backend_changing = False
 
-    def start_backend(self, backend_factory, check_movement) -> int:
+    def start_backend(self, backend_factory, check_movement) -> None:
         self.stop_backend()
 
         self._check_movement = check_movement
 
-        driver = None
         try:
+            # a driver that fails its checks has closed itself already
             driver = backend_factory()
-            self._led_count = driver.get_led_count()
         except Exception as failure:
-            # it may hold a port or a thread already, and nothing else will close it
-            if driver is not None:
-                try:
-                    backend_close(driver)
-                except Exception as also:  # the first failure is the one to say
-                    logger.warning("the LED driver failed to close: %s", also)
             raise PipelineError(
                 f"Could not open the LED backend: {failure}"
             ) from failure
@@ -152,8 +141,6 @@ class Pipeline:
         loop = self._backend_loop(driver)
         loop.start()
         self._backend = loop
-
-        return self._led_count
 
     def stop_backend(self) -> None:
         if self._backend is not None:

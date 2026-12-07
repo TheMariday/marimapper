@@ -66,9 +66,6 @@ class Flaky:
     def __init__(self):
         self.tries = 0
 
-    def get_led_count(self):
-        return 10
-
     def set_led(self, led_id, on):
         self.tries += 1
         raise ConnectionError("dropped")

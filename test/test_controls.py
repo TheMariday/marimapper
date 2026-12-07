@@ -226,7 +226,6 @@ def test_connecting_asks_to_connect(wired):
 def test_connecting_again_asks_to_disconnect(wired):
     controls, state, commands = wired
     state.backend_connected = True
-    state.backend_leds = 600
 
     controls.toggle_connected(Event())
 

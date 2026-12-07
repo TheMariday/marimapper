@@ -18,7 +18,6 @@ class App:
         self.state.name = "proj"
         # everything up and configured, as the Start Scan button needs
         self.state.backend_connected = True
-        self.state.backend_leds = 10  # as the stand-in strip reports
         self.state.camera_connected = True
         self.state.camera.prepared = True
         self.said, self.told, self.saved, self.rebuilt = [], [], 0, 0
@@ -26,7 +25,6 @@ class App:
         self.pipeline = SimpleNamespace(
             scanning=lambda: False,
             connected=lambda: True,
-            led_count=lambda: 10,
             start_scan=lambda *a, **k: None,
         )
         self.cameras = SimpleNamespace(live=lambda: True)
@@ -168,23 +166,13 @@ def test_a_range_that_is_not_one_says_so(scanning):
     assert scanning.capture is None
 
 
-def test_a_range_past_the_end_of_the_strip_is_refused(scanning):
-    scanning._state.scan_range = "20-30"  # the stand-in strip has 10
+def test_a_range_scans_exactly_the_leds_typed(scanning):
+    """Whether the controller has them is down to whoever typed them."""
+    scanning._state.scan_range = "20-30"
 
-    with pytest.raises(PipelineError, match="LEDs only go up to 9 on this backend"):
-        scanning.begin()
+    scanning.begin()
 
-    assert scanning.capture is None
-
-
-def test_a_range_running_off_the_end_is_refused_not_cut_short(scanning):
-    """Scanning less than was asked, quietly, would leave LEDs out of the map."""
-    scanning._state.scan_range = "5-14"
-
-    with pytest.raises(PipelineError, match="LEDs only go up to 9"):
-        scanning.begin()
-
-    assert scanning._app.said == []
+    assert scanning.capture.led_ids == list(range(20, 31))
 
 
 def test_a_range_on_the_strip_scans_exactly_those_leds(scanning):
