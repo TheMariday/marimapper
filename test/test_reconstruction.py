@@ -214,9 +214,7 @@ def test_the_map_comes_out_the_right_way_up():
 
 
 # the highbeam example: 8 real scans, as a V4 project
-HIGHBEAM = (
-    Path(__file__).parent.parent / "docs" / "highbeam_example" / "highbeam.marimapper"
-)
+HIGHBEAM = Path(__file__).parent.parent / "docs" / "examples" / "highbeam.marimapper"
 
 
 def best_fit(target: np.ndarray, source: np.ndarray) -> tuple:

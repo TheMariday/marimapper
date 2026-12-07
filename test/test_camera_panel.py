@@ -13,6 +13,7 @@ import viser
 from marimapper.ui import camera_panel
 from marimapper.ui.camera_panel import CHOOSE, WEB_STREAM, CameraPanel
 from marimapper.ui.commands import CommandQueue, describe
+from marimapper.ui.ui_style import CONNECT_LABELS
 from marimapper.ui.project import load, save
 from marimapper.ui.state import (
     NO_CAMERA,
@@ -164,7 +165,7 @@ def click(handle):
 def test_connect_waits_for_something_to_open(gui):
     panel, _ = build(gui, a_project())
 
-    assert panel._connect.label == "Connect"
+    assert panel._connect.label == CONNECT_LABELS[0]
     assert panel._connect.disabled
 
 
@@ -180,7 +181,7 @@ def test_connect_opens_the_chosen_camera(gui):
 def test_once_open_it_offers_to_disconnect(gui):
     panel, commands = build(gui, a_project(device=0, camera_connected=True))
 
-    assert panel._connect.label == "Disconnect"
+    assert panel._connect.label == CONNECT_LABELS[2]
     click(panel._connect)
 
     assert asked(commands) == [("disconnect_camera", ())]
@@ -211,7 +212,7 @@ def test_opening_says_so_and_holds_the_dropdown(gui):
     state = a_project(device=0, camera_connected=True, camera_opening=True)
     panel, _ = build(gui, state)
 
-    assert panel._connect.label == "Connecting..."
+    assert panel._connect.label == CONNECT_LABELS[1]
     assert panel._connect.disabled
     assert panel._device.disabled
 
@@ -221,7 +222,7 @@ def test_closing_says_so_and_holds_the_dropdown(gui):
     state = a_project(device=0, camera_closing=True)
     panel, _ = build(gui, state)
 
-    assert panel._connect.label == "Disconnecting..."
+    assert panel._connect.label == CONNECT_LABELS[3]
     assert panel._connect.disabled
     assert panel._device.disabled
 

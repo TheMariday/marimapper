@@ -15,7 +15,10 @@ import viser
 
 from marimapper.ui.commands import CommandQueue, describe
 from marimapper.ui.controls import Controls
-from marimapper.ui.sidebar import MarimapperSidebar
+from marimapper.database_populator import DEFAULT_CAMERA_MODEL
+from marimapper.ui import movement
+from marimapper.ui.reconstruction_panel import model_label
+from marimapper.ui.sidebar import MarimapperSidebar, project_title
 from marimapper.ui.state import MMState, Scan
 
 
@@ -473,7 +476,6 @@ def test_the_camera_model_is_a_project_setting(wired, sidebar):
     controls, state, _commands = wired
 
     assert state.camera_model in CAMERA_MODELS
-    assert sidebar.reconstruction.camera_model_dropdown.label == "Distortion correction"
     assert len(sidebar.reconstruction.camera_model_dropdown.options) == len(
         CAMERA_MODELS
     )
@@ -485,7 +487,6 @@ def test_the_camera_model_is_a_project_setting(wired, sidebar):
 
 
 def test_the_default_camera_model_says_so(wired, sidebar):
-    from marimapper.database_populator import DEFAULT_CAMERA_MODEL
 
     controls, state, _commands = wired
     state.camera_model = DEFAULT_CAMERA_MODEL
@@ -497,7 +498,9 @@ def test_the_default_camera_model_says_so(wired, sidebar):
         "Medium",
         "High",
     )
-    assert sidebar.reconstruction.camera_model_dropdown.value == "None (default)"
+    assert sidebar.reconstruction.camera_model_dropdown.value == model_label(
+        DEFAULT_CAMERA_MODEL
+    )
 
 
 def test_picking_the_default_keeps_the_model_s_own_name(wired, sidebar):
@@ -572,22 +575,14 @@ def test_movement_checking_is_a_project_setting(wired, sidebar):
     controls, state, _commands = wired
 
     assert state.check_movement is True
-    assert sidebar.scan_control.check_movement_dropdown.value == "Normal (1%)"
+    assert sidebar.scan_control.check_movement_dropdown.value == movement.label(
+        True, state.movement_tolerance
+    )
 
     state.check_movement = False
     sidebar.render(state, configuring=False)
 
-    assert sidebar.scan_control.check_movement_dropdown.value == "Off"
-
-
-def test_the_movement_check_offers_off_and_four_tolerances(wired, sidebar):
-    assert tuple(sidebar.scan_control.check_movement_dropdown.options) == (
-        "Off",
-        "Strict (0.5%)",
-        "Normal (1%)",
-        "Loose (2%)",
-        "Very loose (4%)",
-    )
+    assert sidebar.scan_control.check_movement_dropdown.value == movement.OFF
 
 
 def test_the_movement_check_shows_the_projects_tolerance(wired, sidebar):
@@ -596,7 +591,9 @@ def test_the_movement_check_shows_the_projects_tolerance(wired, sidebar):
     state.movement_tolerance = 0.02
     sidebar.render(state, configuring=False)
 
-    assert sidebar.scan_control.check_movement_dropdown.value == "Loose (2%)"
+    assert sidebar.scan_control.check_movement_dropdown.value == movement.label(
+        True, 0.02
+    )
 
 
 def test_a_tolerance_none_of_the_levels_is_offered_too(wired, sidebar):
@@ -695,3 +692,12 @@ def test_the_sidebar_draws_the_reconstruction_strip(wired, sidebar):
     sidebar.render(state)  # no map yet
 
     assert strip.image.visible is True
+
+
+def test_the_project_name_is_a_heading(wired, sidebar):
+    _controls, state, _commands = wired
+
+    state.name = "cylinder"
+    sidebar.render(state)
+    assert sidebar.project_name_text.content == project_title("cylinder")
+    assert "cylinder" in project_title("cylinder")

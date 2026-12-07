@@ -21,8 +21,7 @@ class Controls:
         scan_control, reconstruction = sidebar.scan_control, sidebar.reconstruction
         scan_control.scan_button.on_click(self.toggle_scan)
         reconstruction.reset_transform_button.on_click(self.reset_transform)
-        sidebar.file_project_load_button.on_click(self.open_a_project)
-        sidebar.file_project_new_button.on_click(self.new_project)
+        sidebar.projects_button.on_click(self.open_a_project)
         sidebar.export_2d_button.on_click(self.export(exports.SCANS_2D))
         sidebar.export_3d_button.on_click(self.export(exports.MAP_3D_KIND))
         sidebar.download_map_button.on_click(self.download_map)
@@ -52,16 +51,13 @@ class Controls:
             self.splash(client, welcome=True)
         self._commands.later(self._app.browser_arrived, client)
 
-    def splash(self, client, welcome=False, allow_new=True):
+    def splash(self, client, welcome=False):
         dialogs.open_a_project(
-            client, self._commands, self._app, self._state.name, welcome, allow_new
+            client, self._commands, self._app, self._state.name, welcome
         )
 
     def open_a_project(self, event):
-        self.splash(event.client, allow_new=False)
-
-    def new_project(self, event):
-        dialogs.name_a_project(event.client, self._commands, self._app)
+        self.splash(event.client)
 
     @from_a_person
     def upload_map(self, event):

@@ -298,3 +298,83 @@ def test_a_projects_folder_given_relatively_is_kept_absolute(tmp_path, monkeypat
         assert used == (tmp_path / "mm-test").resolve()
     finally:
         project_module.use_directory(before)
+
+
+@pytest.mark.parametrize("name", ["porch", "Porch_2", "front-door", "a" * 64])
+def test_a_usable_name(tmp_path, name):
+    assert project.name_problem(name, directory=tmp_path) == ""
+    assert project.name_usable(name, directory=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "name, said",
+    [
+        ("my porch", "only supports"),
+        ("porch!", "only supports"),
+        ("../escape", "only supports"),
+        ("a" * 65, "too long"),
+    ],
+)
+def test_an_unusable_name_says_why(tmp_path, name, said):
+    assert said in project.name_problem(name, directory=tmp_path)
+    assert not project.name_usable(name, directory=tmp_path)
+
+
+def test_an_empty_name_is_unusable_but_says_nothing(tmp_path):
+    assert project.name_problem("", directory=tmp_path) == ""
+    assert not project.name_usable("", directory=tmp_path)
+
+
+def test_a_name_is_taken_whatever_its_case(tmp_path):
+    project.save("porch", {}, tmp_path)
+
+    assert "already taken" in project.name_problem("PORCH", directory=tmp_path)
+
+
+def test_renaming_may_change_only_the_case(tmp_path):
+    project.save("porch", {}, tmp_path)
+
+    assert "already taken" in project.name_problem(
+        "porch", current="porch", directory=tmp_path
+    )
+    assert project.name_usable("Porch", current="porch", directory=tmp_path)
+
+
+def test_renaming_only_the_case_keeps_the_project(tmp_path):
+    """On Windows and macOS porch and Porch are one file: saved as one and
+    the other deleted, the project went with it."""
+    project.save("porch", {"name": "porch", "led_fill": 7}, tmp_path)
+
+    project.rename("porch", "Porch", tmp_path)
+
+    assert project.list_projects(tmp_path) == ["Porch"]
+    assert project.load("Porch", tmp_path)["led_fill"] == 7
+    assert project.load("Porch", tmp_path)["name"] == "Porch"
+
+
+# ------------------------------------------------------- shipped examples
+
+
+def test_glowstick_ships_as_an_example():
+    assert "glowstick" in project.list_examples()
+
+
+@pytest.mark.parametrize("example", project.list_examples())
+def test_every_shipped_example_loads_in_this_version(example):
+    """A field this version doesn't know refuses the file: an example saved by
+    an older or newer build would quietly stop opening."""
+    from marimapper.ui.state import MMState
+
+    with open(project.EXAMPLES / (example + project.SUFFIX)) as file:
+        MMState().load_json(json.load(file))
+
+
+def test_an_example_is_copied_under_a_free_name(tmp_path):
+    shipped = (project.EXAMPLES / "glowstick.marimapper").read_bytes()
+
+    first = project.copy_example("glowstick", tmp_path)
+    second = project.copy_example("glowstick", tmp_path)
+
+    assert (first, second) == ("glowstick", "glowstick-2")
+    assert project.load(second, tmp_path)["name"] == "glowstick-2"
+    assert (project.EXAMPLES / "glowstick.marimapper").read_bytes() == shipped

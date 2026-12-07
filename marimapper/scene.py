@@ -13,6 +13,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import trimesh
 import viser
 import viser.transforms
 
@@ -22,7 +23,16 @@ from marimapper.utils import Same
 
 LED_COLOR_GREY = (204, 204, 204)
 NORMAL_LENGTH = 0.2
-POINT_SIZE = 0.05
+# each LED is a low-poly sphere: an icosahedron split once, 80 faces, which
+# reads as round at any distance a map is looked at from. Small enough that
+# neighbours never touch, even at the LED scale slider's top
+LED_RADIUS = 0.15
+LED_SPHERE = trimesh.creation.icosphere(subdivisions=1, radius=1.0)
+# viser's meshes are lit, unlike its points and lines. Ambient light alone
+# shades every face alike, so the spheres show their palette colour flat;
+# this bright is nearest the colour. No default lights and no environment
+# map: those fetch a lighting image from the web, and the scene waits for it
+AMBIENT_LIGHT = 1.8
 # units: neighbouring LEDs sit 1.0 apart after rescaling
 FRUSTUM_SCALE = 1.8
 
@@ -70,7 +80,7 @@ START_LOOK_AT = (0.0, 0.0, 0.0)
 
 # the logo, lying on the floor under the origin. Faint by its own alpha:
 # viser's images take no opacity
-FLOOR_LOGO_FILE = Path(__file__).with_name("floor_logo.png")
+FLOOR_LOGO_FILE = Path(__file__).parent / "images" / "floor_logo.png"
 FLOOR_LOGO_WIDTH = 24.0
 FLOOR_LOGO_HEIGHT = FLOOR_LOGO_WIDTH / 2
 # a quarter turn about x, the other way from lying face up: the image's top
@@ -248,6 +258,9 @@ class SceneRenderer:
         self._names_shown = True  # whether cameras carry their scan's name
 
         scene.set_up_direction("+y")
+        scene.configure_default_lights(False)
+        scene.configure_environment_map(None)
+        scene.add_light_ambient("/ambient", intensity=AMBIENT_LIGHT)
         self._floor_shown = True
         self._origin = scene.add_frame("/origin", axes_length=1.0, axes_radius=0.01)
         self._floor = scene.add_grid(
@@ -500,11 +513,16 @@ class SceneRenderer:
         is not in _map_nodes, so render takes it down."""
         positions = leds.positions
 
-        self._scene.add_point_cloud(
+        self._scene.add_batched_meshes_simple(
             f"{root}/leds",
-            points=positions,
-            colors=leds.colors(),
-            point_size=POINT_SIZE * shown.led_scale,
+            vertices=LED_SPHERE.vertices * (LED_RADIUS * shown.led_scale),
+            faces=LED_SPHERE.faces,
+            batched_wxyzs=np.tile((1.0, 0.0, 0.0, 0.0), (len(positions), 1)),
+            batched_positions=positions,
+            batched_colors=leds.colors(),
+            lod="off",  # each is a handful of faces: nothing to simplify
+            cast_shadow=False,
+            receive_shadow=False,
         )
         self._map_nodes = {f"{root}/leds"}
 

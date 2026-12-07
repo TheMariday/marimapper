@@ -20,7 +20,7 @@ class FCMega:
         if port is None:
             port = self._get_port()
             if port is None:
-                raise RuntimeError("Cannot find FC Mega")
+                raise RuntimeError("Cannot find FCMega")
 
         self.serial = serial.Serial(
             port, timeout=SERIAL_TIMEOUT_SECONDS, write_timeout=SERIAL_TIMEOUT_SECONDS
@@ -59,5 +59,5 @@ class FCMega:
         """The board's one-byte reply; nothing within the timeout is a board gone."""
         reply = self.serial.read(1)
         if len(reply) != 1:
-            raise ConnectionError("The FC Mega stopped answering")
+            raise ConnectionError("The FCMega stopped answering")
         return struct.unpack("<B", reply)[0]

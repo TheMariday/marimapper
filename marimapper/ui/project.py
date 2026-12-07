@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import string
 import sys
 import time
 import unicodedata
@@ -78,6 +79,38 @@ def slugify(value, allow_unicode=False):
     return re.sub(r"[-\s]+", "-", value).strip("-_")
 
 
+# what a project name may be made of: it is the file's name, so nothing a
+# filesystem treats specially, and nothing to be stripped out behind your back
+NAME_CHARACTERS = set(string.ascii_letters + string.digits + "-_")
+NAME_LENGTH = 64
+
+
+def name_problem(name: str, current: str = "", directory=None) -> str:
+    """Why this can't be a project's name, or "" when it can. Empty says
+    nothing: there is nothing wrong with a box not filled in yet.
+
+    current: the project being renamed, whose own name it already has.
+    """
+    if name == "":
+        return ""
+    bad = sorted(set(name) - NAME_CHARACTERS)
+    if bad:
+        return "Project name only supports letters, numbers, - and _"
+    if len(name) > NAME_LENGTH:
+        return "Project name is too long"
+    if name == current:
+        return "Project name is already taken"
+    # without regard to case, as Windows and macOS see file names
+    taken = {other.lower() for other in list_projects(directory)} - {current.lower()}
+    if name.lower() in taken:
+        return "Project name is already taken"
+    return ""
+
+
+def name_usable(name: str, current: str = "", directory=None) -> bool:
+    return name != "" and not name_problem(name, current, directory)
+
+
 class BadName(ValueError):
     """A project name that cannot be a file in the projects directory."""
 
@@ -106,6 +139,37 @@ def list_projects(directory=None) -> list:
     return [name for _newest, name in sorted(found)]
 
 
+# example projects shipped with the package: offered on the welcome screen and
+# copied into the projects folder to open, never opened where they're
+# installed, as every change is saved
+EXAMPLES = Path(__file__).parent.parent / "examples"
+
+
+def list_examples() -> list:
+    """The shipped examples' names."""
+    return sorted(path.stem for path in EXAMPLES.glob("*" + SUFFIX))
+
+
+def free_name(wanted: str, directory=None) -> str:
+    """wanted, or wanted-2, wanted-3...: the first not already taken."""
+    name, count = wanted, 1
+    while not name_usable(name, directory=directory):
+        count += 1
+        name = f"{wanted}-{count}"
+    return name
+
+
+def copy_example(example: str, directory=None) -> str:
+    """Copy a shipped example into the projects folder, under a name of its
+    own. Returns that name."""
+    with open(EXAMPLES / (example + SUFFIX), "r") as file:
+        contents = json.load(file)
+    name = free_name(example, directory)
+    contents["name"] = name
+    save(name, contents, directory)
+    return name
+
+
 def exists(name: str, directory=None) -> bool:
     return path_for(name, directory).is_file()
 
@@ -131,6 +195,12 @@ def rename(old: str, new: str, directory=None) -> None:
     """Rename a project, inside the file as well as on it. Copied before removed."""
     contents = load(old, directory)
     contents["name"] = new
+    if old.lower() == new.lower():
+        # only the case: one file on Windows and macOS, so saving as the new
+        # name and deleting the old would delete both. Renamed in place.
+        save(old, contents, directory)
+        os.replace(path_for(old, directory), path_for(new, directory))
+        return
     save(new, contents, directory)
     delete(old, directory)
 

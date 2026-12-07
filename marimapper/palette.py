@@ -34,7 +34,9 @@ LIT = (250, 250, 250)
 # the brand's red and green are dark enough already for white button text
 GREEN_BUTTON = GREEN
 RED_BUTTON = RED
-BLUE_BUTTON = (40, 100, 190)
+# #034AA6, the blue from the logo: viser's theme colour too, so a button
+# given no colour is the same blue as one given this
+BLUE_BUTTON = (3, 74, 166)
 
 # cameras, in the 3D view and on their rows in the Scans tab
 CAMERA_PLACED = WHITE

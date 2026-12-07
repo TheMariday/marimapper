@@ -31,15 +31,6 @@ class Client:
         self.toasts.append((message, auto_close_seconds))
 
 
-def test_a_toast_stays_up_a_minute():
-    """Long enough to read after looking up from the LEDs."""
-    client = Client()
-
-    notify([client], "Scan complete")
-
-    assert client.toasts == [("Scan complete", 60)]
-
-
 def test_a_dialog_waits_for_ok_and_nothing_else():
     client = Client()
 

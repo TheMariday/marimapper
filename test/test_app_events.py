@@ -38,6 +38,7 @@ from marimapper.ui.state import (
     Scan,
 )
 from marimapper.led import MAX_LED_ID, LEDInfo, LedMap, View
+from marimapper.ui.ui_style import SCAN_LABELS
 
 
 def placed_led(led_id: int) -> LedMap:
@@ -46,7 +47,7 @@ def placed_led(led_id: int) -> LedMap:
 
 
 # a driver's own map download, as its Download Map button asks for it
-PIXELBLAZE = "PixelBlaze map"
+PIXELBLAZE = "Pixelblaze map"
 
 
 def capturing(app, view_id=0, leds="0-10", **more):
@@ -341,8 +342,7 @@ def test_the_project_buttons_are_off_mid_scan(app, questions, mid_scan):
 
     app.render()
 
-    assert app.sidebar.file_project_load_button.disabled
-    assert app.sidebar.file_project_new_button.disabled
+    assert app.sidebar.projects_button.disabled
 
 
 def test_the_project_buttons_come_back_once_it_is_decided(app, questions):
@@ -351,8 +351,7 @@ def test_the_project_buttons_come_back_once_it_is_decided(app, questions):
 
     app.render()
 
-    assert not app.sidebar.file_project_load_button.disabled
-    assert not app.sidebar.file_project_new_button.disabled
+    assert not app.sidebar.projects_button.disabled
     assert not app.state.scan_undecided
 
 
@@ -922,7 +921,7 @@ def gates(app):
     app.sidebar.render(app.state, app.configure.is_open())
     return (
         not app.sidebar.configure_button.disabled,
-        app.sidebar.scan_control.scan_button.label == "Start Scan"
+        app.sidebar.scan_control.scan_button.label == SCAN_LABELS[0]
         and not app.sidebar.scan_control.scan_button.disabled,
     )
 
@@ -951,18 +950,16 @@ def test_once_configured_a_scan_is_offered(app):
 
 
 def test_the_button_says_reconfigure_once_it_has_been_done(app):
-    from marimapper.ui.ui_style import CONFIGURE, RECONFIGURE
-
     configurable(app)
     app.sidebar.render(app.state, False)
     button = app.sidebar.configure_button
-    assert (button.label, button.color) == ("Configure", CONFIGURE), "green"
+    before = button.label
 
     app.configure.start(a_browser())
     app.configure.done()
     app.sidebar.render(app.state, False)
 
-    assert (button.label, button.color) == ("Reconfigure", RECONFIGURE), "blue"
+    assert button.label != before, "it says it has been done"
 
 
 def test_configuring_survives_losing_the_hardware(app):
@@ -986,7 +983,7 @@ def test_a_scan_in_flight_closes_everything_down(app):
     app.state.scan_stage = "running"
 
     assert gates(app) == (False, False)
-    assert app.sidebar.scan_control.scan_button.label == "Stop Scan"
+    assert app.sidebar.scan_control.scan_button.label == SCAN_LABELS[2]
     assert app.sidebar.scan_control.scan_button.disabled is False
 
 
@@ -2227,15 +2224,15 @@ class Controller:
 def ready_to_upload(app, **controller):
     app.projects.started("upload")
     app.pipeline = Controller(**controller)
-    app.state.backend = app.state.upload_to = "PixelBlaze"
+    app.state.backend = app.state.upload_to = "Pixelblaze"
     app.state.backend_connected = app.pipeline.connected()
     app.mapping.show_map(LedMap.of({0: (1.0, 2.0, 3.0)}))
     return app.pipeline
 
 
 def test_choosing_a_driver_that_takes_a_map_offers_the_upload(app):
-    app.led_backend.choose("PixelBlaze")
-    assert app.state.upload_to == "PixelBlaze"
+    app.led_backend.choose("Pixelblaze")
+    assert app.state.upload_to == "Pixelblaze"
 
     app.led_backend.choose("None")
     assert app.state.upload_to == ""
@@ -2291,7 +2288,7 @@ def test_the_controllers_answer_frees_the_button_and_says_so(app):
     controller = ready_to_upload(app)
     said = []
     app.say = lambda message, error=False: said.append(message)
-    app.state.upload_to = "PixelBlaze"
+    app.state.upload_to = "Pixelblaze"
 
     app.led_backend.upload_map()
     app.jobs.wait()
@@ -2311,21 +2308,27 @@ def test_the_controllers_answer_frees_the_button_and_says_so(app):
     assert said[-1] == "Map upload failed: no epe"
 
 
+def says_why(button, why: str) -> bool:
+    """A greyed-out map button ends with its reason in brackets; a ready one
+    has none. The wording is the sidebar's, so this asks only which reason."""
+    if not why:
+        return not button.label.endswith(")")
+    return button.label.endswith(f"({why})")
+
+
 def test_backend_export_greys_out_and_says_why_for_a_driver_without_map_methods(app):
-    for name, why in (("", "no backend"), ("WLED", "not supported")):
+    from marimapper.ui.sidebar import NO_BACKEND, NOT_SUPPORTED
+
+    for name, why in (("", NO_BACKEND), ("WLED", NOT_SUPPORTED)):
         app.state.backend = name
         app.led_backend.choose(name)
         app.render()
 
-        assert app.sidebar.backend_export_folder.label == "Backend export"
-        named = f" {name}" if name else ""
-        for button, verb in (
-            (app.sidebar.download_map_button, "Download"),
-            (app.sidebar.upload_map_button, "Upload"),
-        ):
+        for button in (app.sidebar.download_map_button, app.sidebar.upload_map_button):
             assert button.visible is True
             assert button.disabled is True
-            assert button.label == f"{verb}{named} Map ({why})"
+            assert says_why(button, why)
+            assert name in button.label, "named after the backend chosen"
 
 
 def test_a_saved_backend_not_offered_this_run_counts_as_none(app):
@@ -2334,14 +2337,17 @@ def test_a_saved_backend_not_offered_this_run_counts_as_none(app):
     app.led_backend.choose("bench_backend")
     app.render()
 
+    from marimapper.ui.sidebar import NO_BACKEND
+
     sidebar = app.sidebar
-    assert sidebar.backend_export_folder.label == "Backend export"
-    assert sidebar.download_map_button.label == "Download Map (no backend)"
-    assert sidebar.upload_map_button.label == "Upload Map (no backend)"
+    assert says_why(sidebar.download_map_button, NO_BACKEND)
+    assert says_why(sidebar.upload_map_button, NO_BACKEND)
+    assert "bench_backend" not in sidebar.upload_map_button.label
 
 
 def test_a_custom_driver_exports_under_backend_export(app, tmp_path, monkeypatch):
     from marimapper.backends import backend_utils
+    from marimapper.ui.sidebar import NOT_SUPPORTED
 
     monkeypatch.setattr(backend_utils, "BACKENDS", backend_utils.BACKENDS)
     monkeypatch.setattr(backend_utils, "BY_NAME", backend_utils.BY_NAME)
@@ -2353,42 +2359,41 @@ def test_a_custom_driver_exports_under_backend_export(app, tmp_path, monkeypatch
     app.led_backend.choose("bench_backend")
     app.render()
 
-    assert app.sidebar.backend_export_folder.label == "Backend export"
-    assert (
-        app.sidebar.upload_map_button.label
-        == "Upload bench_backend Map (not supported)"
-    )
+    assert says_why(app.sidebar.upload_map_button, NOT_SUPPORTED)
+    assert "bench_backend" in app.sidebar.upload_map_button.label
 
 
 def test_backend_export_says_why_the_chosen_drivers_map_buttons_are_greyed(app):
-    app.state.backend = "PixelBlaze"
-    app.led_backend.choose("PixelBlaze")
+    app.state.backend = "Pixelblaze"
+    app.led_backend.choose("Pixelblaze")
     app.render()
 
+    from marimapper.ui.sidebar import NO_MAP, NOT_CONNECTED
+
     sidebar = app.sidebar
-    assert sidebar.backend_export_folder.label == "Backend export"
-    assert sidebar.download_map_button.label == "Download PixelBlaze Map (no map yet)"
+    assert says_why(sidebar.download_map_button, NO_MAP)
     assert sidebar.download_map_button.disabled
-    assert sidebar.upload_map_button.label == "Upload PixelBlaze Map (not connected)"
+    assert says_why(sidebar.upload_map_button, NOT_CONNECTED)
     assert sidebar.upload_map_button.disabled
 
     app.state.backend_connected = True
     app.render()
-    assert sidebar.upload_map_button.label == "Upload PixelBlaze Map (no map yet)"
+    assert says_why(sidebar.upload_map_button, NO_MAP)
 
     app.mapping.show_map(LedMap.of({0: (1.0, 2.0, 3.0)}))
     app.render()
-    assert sidebar.download_map_button.label == "Download PixelBlaze Map"
-    assert not sidebar.download_map_button.disabled
-    assert sidebar.upload_map_button.label == "Upload PixelBlaze Map"
-    assert not sidebar.upload_map_button.disabled
+    for button in (sidebar.download_map_button, sidebar.upload_map_button):
+        assert not button.disabled
+        assert says_why(button, "")
+        assert "Pixelblaze" in button.label
 
 
 def test_download_map_asks_for_the_chosen_drivers_map(app):
+    from marimapper.backends.backend_utils import BY_NAME
     from marimapper.ui.sidebar import download_kind
 
-    app.state.backend = "PixelBlaze"
-    assert download_kind(app.state) == "PixelBlaze map"
+    app.state.backend = "Pixelblaze"
+    assert download_kind(app.state) == BY_NAME["Pixelblaze"].download_label()
     app.state.backend = ""
     assert download_kind(app.state) == ""
 
@@ -2833,7 +2838,7 @@ def test_trying_another_driver_and_coming_back_keeps_what_was_typed(app):
     app.led_backend.choose("WLED")
     app.led_backend._settings_changed({"server": "192.168.1.50"})
 
-    app.led_backend.choose("PixelBlaze")
+    app.led_backend.choose("Pixelblaze")
     app.led_backend.choose("WLED")
 
     assert app.led_backend.ui.values() == {"server": "192.168.1.50"}
@@ -3410,3 +3415,15 @@ def test_a_new_project_hides_normals_and_shows_the_rest():
     assert state.show_normals is False
     assert state.show_cameras and state.show_camera_names
     assert state.show_strips and state.show_floor_grid
+
+
+def test_opening_an_example_copies_it_and_opens_the_copy(app):
+    from marimapper.ui import project
+
+    app.projects.open_example("glowstick")
+    app.jobs.wait()
+    app.tick()
+
+    assert app.state.name == "glowstick"
+    assert len(app.state.scans) == 14
+    assert project.list_projects() == ["glowstick"]

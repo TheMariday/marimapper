@@ -18,15 +18,6 @@ def test_a_share_can_be_said_more_finely():
     assert movement.percent(0.01, places=2) == "1%"
 
 
-def test_off_is_off_whatever_the_tolerance():
-    assert movement.label(False, 0.02) == "Off"
-
-
-def test_each_level_is_named_with_its_number():
-    assert movement.label(True, 0.01) == "Normal (1%)"
-    assert movement.label(True, 0.005) == "Strict (0.5%)"
-
-
 @pytest.mark.parametrize("chosen", movement.choices(0.03))
 def test_every_entry_turns_back_into_what_it_stands_for(chosen):
     tolerance = movement.tolerance_from(chosen, 0.03)

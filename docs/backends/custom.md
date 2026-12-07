@@ -1,4 +1,4 @@
-# Custom Backend Instructions
+# Custom backend instructions
 
 Your backend isn't listed? You've your own LED driver? Well check you out clever-clogs!
 
@@ -27,11 +27,11 @@ class Backend:
         pass
 ```
 
-Fill out the blanks and start marimapper with it:
+Fill out the blanks and start Marimapper with it:
 
 `marimapper --custom-backend my_backend.py`
 
-Your backend is now at the top of the **Backend Type** dropdown, named after your file, so `my_backend`.
+Your backend is now at the top of the **Backend type** dropdown, named after your file, so `my_backend`.
 Pick it and press **Connect**. If something's not right in your file, this is where you'll hear about it.
 
 Then press **Configure** and your chosen LED should blink. If it does, you're ready to scan!
@@ -66,7 +66,7 @@ The map comes out the way it's turned in the 3D view, so line it up under **Orie
 
 ## Extra credit
 
-Add either of these to your `Backend` and marimapper will pick them up:
+Add either of these to your `Backend` and Marimapper will pick them up:
 
 ```python
 class Backend:
@@ -111,6 +111,6 @@ anything else gets text. The boxes are greyed out while connected, so press **Di
 UV: `uv tool install git+https://github.com/TheMariday/marimapper --with requests`
 
 If you think others would find your backend useful (behave), please drop me a Github Issue,
-find me on Telegram or open a pull request so we can add it into marimapper!
+find me on Telegram or open a pull request so we can add it into Marimapper!
 
 There's a guide for that [here](../../marimapper/backends/backend_writing_guide.md)

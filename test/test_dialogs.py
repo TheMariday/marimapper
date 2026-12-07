@@ -18,6 +18,7 @@ class FakeWidget:
         self.value = value
         self.visible = True
         self.disabled = kwargs.get("disabled", False)
+        self.color = kwargs.get("color")
         self.content = label
         self.clicked = None
         self.updated = None
@@ -62,8 +63,12 @@ class FakeGui:
         self.modals.append(title)
         return FakeContainer(self, title)
 
-    def add_folder(self, label):
-        return FakeContainer(self, label)
+    def add_folder(self, label, visible=True, **_kwargs):
+        folder = FakeContainer(self, label)
+        folder.visible = visible
+        self.folders = getattr(self, "folders", {})
+        self.folders[label] = folder
+        return folder
 
     def add_button(self, label, **kwargs):
         return self._made(FakeWidget(label, **kwargs))
@@ -101,6 +106,8 @@ class FakeProjects:
     def import_from(self, name, directory): ...
 
     def load(self, name): ...
+
+    def open_example(self, example): ...
 
     def rename(self, old, new): ...
 
@@ -153,10 +160,27 @@ def _splash(current_name=""):
 
 
 def naming_dialogue(client):
-    """The text box and the button beneath it, of the most recent one opened."""
+    """The text box and the button, of the most recent one opened: between
+    them is the line saying what's wrong with the name."""
     gui = client.gui
-    where = max(i for i, w in enumerate(gui.widgets) if w.label == "project name")
-    return gui.widgets[where], gui.widgets[where + 1]
+    where = max(i for i, w in enumerate(gui.widgets) if w.label == "Project name")
+    return gui.widgets[where], gui.widgets[where + 2]
+
+
+def why_not(client) -> str:
+    """The naming dialogue's line under the box."""
+    gui = client.gui
+    where = max(i for i, w in enumerate(gui.widgets) if w.label == "Project name")
+    return gui.widgets[where + 1].content
+
+
+def typed(client, commands, name) -> None:
+    """Type into the naming dialogue, and let the loop run the check it queued."""
+    text, _button = naming_dialogue(client)
+    text.value = name
+    text.updated(Event(client, target=text))
+    for call in commands.drain():
+        call()
 
 
 def type_a_name(client, name) -> None:
@@ -194,7 +218,7 @@ def test_the_open_project_can_be_renamed(splash):
     client, commands = splash(current_name="ceiling")
 
     widget(client.gui, "Rename ceiling").clicked(Event(client))
-    type_a_name(client, "the ceiling")
+    type_a_name(client, "the-ceiling")
 
     assert asked(commands) == [("rename", ("ceiling", "the-ceiling"))]
 
@@ -214,9 +238,9 @@ def test_a_project_in_the_list_can_be_renamed(splash):
 
     row.value = "Rename"
     row.clicked(Event(client, target=row))
-    type_a_name(client, "new name")
+    type_a_name(client, "new_name")
 
-    assert asked(commands) == [("rename", ("old-name", "new-name"))]
+    assert asked(commands) == [("rename", ("old-name", "new_name"))]
 
 
 def test_a_name_already_taken_is_refused(splash):
@@ -229,19 +253,67 @@ def test_a_name_already_taken_is_refused(splash):
     assert asked(commands) == []
 
 
-def test_a_name_that_slugifies_to_nothing_is_refused(splash):
-    client, commands = splash(current_name="ceiling")
+def test_new_project_is_greyed_out_until_there_is_a_name(splash):
+    client, commands = splash()
+    widget(client.gui, "New Project").clicked(Event(client))
+    _text, button = naming_dialogue(client)
+    assert button.disabled is True, "an empty box"
+    assert why_not(client) == "", "nothing wrong with a box not filled in yet"
 
-    widget(client.gui, "Rename ceiling").clicked(Event(client))
+    typed(client, commands, "porch")
 
-    text, button = naming_dialogue(client)
-    text.value = "!!!"
+    assert button.disabled is False
+    assert why_not(client) == ""
 
-    # said on the click: greying it out as it was typed wrote a widget on
-    # viser's thread
+
+def test_a_character_that_can_t_be_in_a_name_is_said_not_stripped(splash):
+    client, commands = splash()
+    widget(client.gui, "New Project").clicked(Event(client))
+    _text, button = naming_dialogue(client)
+
+    typed(client, commands, "my porch!")
+
+    assert button.disabled is True
+    assert "only supports letters" in why_not(client)
     button.clicked(Event(client))
-    assert asked(commands) == []
-    assert client.notifications == ["A project needs a name."]
+    assert asked(commands) == [], "refused, not cleaned up behind your back"
+
+
+def test_a_name_taken_in_any_case_is_greyed_out(splash):
+    project.save("porch", {})
+    client, commands = splash()
+    widget(client.gui, "New Project").clicked(Event(client))
+    _text, button = naming_dialogue(client)
+
+    typed(client, commands, "Porch")
+
+    assert button.disabled is True
+    assert "already taken" in why_not(client)
+
+
+def test_renaming_starts_greyed_out_on_its_own_name(splash):
+    client, commands = splash(current_name="ceiling")
+    widget(client.gui, "Rename ceiling").clicked(Event(client))
+    _text, button = naming_dialogue(client)
+    assert button.disabled is True
+    assert "already taken" in why_not(client)
+
+    typed(client, commands, "Ceiling")
+
+    assert button.disabled is False, "a new case for its own name is a rename"
+
+
+def test_the_check_runs_on_the_loop_not_viser_s_thread(splash):
+    """Typing only queues it: the widgets are written when the loop runs it."""
+    client, commands = splash()
+    widget(client.gui, "New Project").clicked(Event(client))
+    text, button = naming_dialogue(client)
+
+    text.value = "porch"
+    text.updated(Event(client, target=text))
+
+    assert button.disabled is True, "not yet: nothing has run the check"
+    assert [name for name, _args in asked(commands)] == ["check_name"]
 
 
 def test_the_rename_dialogue_starts_on_the_current_name(splash):
@@ -273,7 +345,7 @@ def test_a_new_project_is_still_named_before_it_starts(splash):
     widget(client.gui, "New Project").clicked(Event(client))
     assert asked(commands) == [], "naming it is the whole point"
 
-    type_a_name(client, "first one")
+    type_a_name(client, "first-one")
 
     assert asked(commands) == [("new", ("first-one",))]
 
@@ -288,7 +360,7 @@ def test_a_folder_named_on_the_command_line_is_offered_as_an_import(splash, tmp_
 
     dialogs.open_a_project(client, commands, app, "")
     widget(client.gui, f"Import from {app.import_from}").clicked(Event(client))
-    type_a_name(client, "from the folder")
+    type_a_name(client, "from-the-folder")
 
     assert asked(commands) == [
         ("import_from", ("from-the-folder", str(app.import_from)))
@@ -350,3 +422,52 @@ def test_the_scan_question_queues_the_answer(answer, keep):
 
     assert client.gui.modals == ["Keep it?"]
     assert asked(commands) == [("decide", (4, keep))]
+
+
+def test_the_splash_offers_each_example_to_open(splash):
+    client, commands = splash()
+
+    widget(client.gui, "Open Glowstick Example").clicked(Event(client))
+
+    assert asked(commands) == [("open_example", ("glowstick",))]
+    assert client.gui.closed, "the splash goes, as with Load"
+
+
+def test_the_examples_are_offered_only_with_nothing_to_load(splash):
+    project.save("porch", {})
+    client, _commands = splash()
+
+    assert not [w for w in client.gui.widgets if w.label.endswith("Example")]
+
+
+def test_the_open_project_alone_leaves_nothing_to_load(splash):
+    """It isn't listed: the section is empty, so the examples are offered."""
+    project.save("porch", {})
+    client, _commands = splash(current_name="porch")
+
+    assert widget(client.gui, "Open Glowstick Example")
+
+
+def test_load_previous_project_is_hidden_with_nothing_in_it(splash):
+    client, _commands = splash()
+
+    assert client.gui.folders["Load previous project"].visible is False
+
+
+def test_load_previous_project_shows_with_a_project_to_load(splash):
+    project.save("porch", {})
+    client, _commands = splash()
+
+    assert client.gui.folders["Load previous project"].visible is True
+
+
+def test_deleting_the_last_project_hides_the_section(splash):
+    project.save("porch", {})
+    client, _commands = splash()
+
+    row = widget(client.gui, "porch")
+    row.value = "Delete"
+    row.clicked(Event(client, target=row))
+    press(client, "Yes")
+
+    assert client.gui.folders["Load previous project"].visible is False

@@ -60,7 +60,7 @@ DOWNLOAD = "download_map"
 
 BACKENDS = (
     BackendSpec(
-        "PixelBlaze",
+        "Pixelblaze",
         pixelblaze_backend.factory,
         (Setting("server", "Server", "4.3.2.1", "The Pixelblaze's IP address."),),
         driver=pixelblaze_backend.Backend,

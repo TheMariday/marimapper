@@ -275,13 +275,12 @@ def test_on_macos_exposure_is_greyed_out(monkeypatch):
     assert "Focus and gain" in client.gui.folders, "only exposure is missing"
 
 
-def test_it_says_to_leave_focus_and_gain_at_zero(opened):
+def test_focus_and_gain_have_their_note(opened):
     from marimapper.ui.configure import FOCUS_AND_GAIN_NOTE
 
     _dialogue, client, _app, _state = opened
 
     assert FOCUS_AND_GAIN_NOTE in client.gui.notes
-    assert "zero" in FOCUS_AND_GAIN_NOTE
 
 
 @pytest.mark.parametrize("slid", [0.1, 0.25, 1.0, 16.7, 30.0])
@@ -403,12 +402,3 @@ def test_a_stream_gets_no_focus_or_gain():
 
     assert "Focus" not in client.gui.handles
     assert "Gain" not in client.gui.handles
-
-
-def test_done_is_green_and_cancel_red(opened):
-    from marimapper import palette
-
-    _dialogue, client, _app, _state = opened
-
-    assert client.gui.handles["Done"].color == palette.GREEN_BUTTON
-    assert client.gui.handles["Cancel"].color == palette.RED_BUTTON

@@ -69,3 +69,11 @@ def test_the_logo_is_shipped_and_sent_inline():
 
     assert LOGO_FILE.is_file()
     assert logo_url().startswith("data:image/png;base64,")
+
+
+def test_one_blue_for_buttons_coloured_or_not():
+    """A button given no colour takes the theme's: Load Project and New Project
+    sat side by side in two different blues."""
+    from marimapper.ui.ui_style import BRAND_COLOR, Color
+
+    assert Color.DEFAULT == palette.BLUE_BUTTON == BRAND_COLOR

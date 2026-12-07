@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from marimapper.ui.scan_list import ScanList, describe
+from marimapper.ui.scan_list import DELETE, DISABLE, ScanList, describe
 from marimapper.ui.state import Detection, MMState, Scan
 
 
@@ -131,7 +131,7 @@ def test_a_scan_takes_the_share_of_the_width_it_swept():
 
 
 def test_a_strip_with_no_span_still_fills_itself():
-    """Scan Control draws its own, and is not part of the shared scale."""
+    """Scan control draws its own, and is not part of the shared scale."""
     from marimapper.ui.custom_ui_elements import progress_image
 
     assert progress_image([0, 1, 2], {}).shape[1] == 3
@@ -239,8 +239,7 @@ def test_a_row_s_buttons_share_one_small_line():
     made = a_row(replace(a_scan(0, found=813), label="led_map_2d_1"))
 
     (buttons,) = [w for w in made if w.kind == "buttons"]
-    assert buttons.label == "Scan"
-    assert buttons.options == ("Disable", "Delete")
+    assert buttons.options == (DISABLE, DELETE)
     assert not [w for w in made if w.kind in ("button", "checkbox")]
 
 

@@ -13,8 +13,8 @@
 
 ![](docs/images/reconstruct_with_normals_and_strips.png)
 
-The project above is [docs/highbeam_example/highbeam.marimapper](docs/highbeam_example/highbeam.marimapper).
-To open it, start marimapper with `marimapper --projects path/to/highbeam_example` and pick it under
+The project above is [docs/highbeam_example/highbeam.marimapper](docs/examples/highbeam.marimapper).
+To open it, start Marimapper with `marimapper --projects path/to/highbeam_example` and pick it under
 **Load previous project**.
 
 > [!CAUTION]
@@ -34,7 +34,7 @@ Or if you're using Linux or Mac
 
 `curl -LsSf https://astral.sh/uv/install.sh | sh`
 
-Once UV is installed, install marimapper with
+Once UV is installed, install Marimapper with
 
 `uv tool install git+https://github.com/TheMariday/marimapper`
 
@@ -44,6 +44,9 @@ To launch Marimapper, open a terminal and type `marimapper`, followed by enter. 
 
 Start a new project from the welcome screen, or pick one you made earlier under **Load previous project**.
 The welcome screen also shows which folder your projects are kept in.
+
+Want to look around first? **Open Glowstick Example** opens a finished map, no camera or LEDs needed.
+It's a copy in your projects folder, so change it as much as you like.
 
 > [!NOTE]
 > Your project is saved automatically
@@ -77,7 +80,7 @@ If your camera works, please drop me a line, so I can add it to the list!
 
 For Marimapper to communicate with your leds, it requires a backend.
 
-Pick yours from the **Backend Type** dropdown, fill in its settings (like its IP address), and press **Connect**.
+Pick yours from the **Backend type** dropdown, fill in its settings (like its IP address), and press **Connect**.
 The settings are saved with your project, so you only type them once.
 
 Please see below for the specifics of each backend:
@@ -85,7 +88,7 @@ Please see below for the specifics of each backend:
 - 🟢 [FadeCandy](docs/backends/FadeCandy.md) - Tested
 - 🟢 [FCMega](docs/backends/FCMEGA.md) - Tested
 - 🟠 [WLED](docs/backends/WLED.md) - Community tested
-- 🟠 [PixelBlaze](docs/backends/PixelBlaze.md) - Community tested
+- 🟠 [Pixelblaze](docs/backends/PixelBlaze.md) - Community tested
 - 🔴 [ArtNet](docs/backends/ArtNet.md) - Experimental
 
 If your LED backend isn't supported, you need to write your own, [it's super simple](docs/backends/custom.md)!
@@ -128,11 +131,11 @@ so a project called `ceiling` gives `ceiling_led_map_3d.csv`:
 - **Download 3D Map** - `<project>_led_map_3d.csv`, as `index,x,y,z,xn,yn,zn,error`
 
 Under **Backend export** is whatever the backend you picked on the **Capture** tab can do with your map, its buttons named after it.
-A greyed-out button says why in brackets, like **Upload PixelBlaze Map (not connected)**, or **(not supported)** for a backend
-that can't do anything with a map. For PixelBlaze:
+A greyed-out button says why in brackets, like **Upload Pixelblaze Map (not connected)**, or **(not supported)** for a backend
+that can't do anything with a map. For Pixelblaze:
 
-- **Download PixelBlaze Map** - `<project>_pixelblaze_map.json`, for pasting into PixelBlaze's mapper tab
-- **Upload PixelBlaze Map** - sends the map straight to your PixelBlaze. Make sure it's connected on the **Capture** tab first
+- **Download Pixelblaze Map** - `<project>_pixelblaze_map.json`, for pasting into Pixelblaze's mapper tab
+- **Upload Pixelblaze Map** - sends the map straight to your Pixelblaze. Make sure it's connected on the **Capture** tab first
 
 # Not working?
 
@@ -141,7 +144,7 @@ Make sure you've read this readme all the way through and do give those error me
 They should be able to tell you at least roughly what area is going wrong.
 
 If you want a lot more reading material, run `marimapper -v` to put it into verbose mode.
-This will tell you pretty much everything marimapper is doing under the hood.
+This will tell you pretty much everything Marimapper is doing under the hood.
 
 # FAQ
 - [Why isn't multi-camera supported?](https://github.com/TheMariday/marimapper/discussions/96)
@@ -178,7 +181,7 @@ You can find a guide on how to write backends [here](marimapper/backends/backend
 
 # Support
 
-If marimapper has saved you some time, and you'd like to say thanks, you can
+If Marimapper has saved you some time, and you'd like to say thanks, you can
 [buy me a coffee on Ko-fi](https://ko-fi.com/themariday)
 or [sponsor me on GitHub](https://github.com/sponsors/TheMariday).
 

@@ -1,4 +1,4 @@
-"""The Capture tab's Scan Control folder: Start/Stop, which LEDs, the strip, movement."""
+"""The Capture tab's Scan control folder: Start/Stop, which LEDs, the strip, movement."""
 
 import viser
 
@@ -33,7 +33,7 @@ def scan_speed(reached: int, total: int, elapsed: float) -> str:
 
 class ScanControl:
     def __init__(self, gui: viser.GuiApi, state: MMState):
-        with gui.add_folder("Scan Control"):
+        with gui.add_folder("Scan control"):
             # Start Scan, then Stop Scan: the same shape as Connect
             self.scan_button = gui.add_button(
                 "Start Scan", color=CONNECT, icon=SCAN_ICONS[0], disabled=True

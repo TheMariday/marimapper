@@ -91,11 +91,6 @@ def test_a_switched_off_scan_is_not_written():
     assert list(unzipped(exports.scans_2d(state))) == ["led_map_2d_1.csv"]
 
 
-def test_each_export_says_what_kind_of_file_it_is():
-    assert exports.SCANS_2D == "Download 2D Scans"
-    assert exports.MAP_3D_KIND == "Download 3D Map"
-
-
 def test_exporting_scans_with_none_to_export_says_so():
     with pytest.raises(exports.NothingToExport):
         exports.scans_2d(MMState())
@@ -132,7 +127,7 @@ def test_a_driver_is_handed_plain_positions_of_placed_leds():
 def test_a_driver_download_is_the_drivers_file():
     from marimapper.backends import backend_utils
 
-    spec = backend_utils.BY_NAME["PixelBlaze"]
+    spec = backend_utils.BY_NAME["Pixelblaze"]
 
     download = exports.driver_download(spec, placed(0, 1.0, 2.0, 3.0), 0)
 
@@ -144,7 +139,7 @@ def test_a_driver_download_with_nothing_placed_says_so():
     from marimapper.backends import backend_utils
 
     with pytest.raises(exports.NothingToExport):
-        exports.driver_download(backend_utils.BY_NAME["PixelBlaze"], LedMap.empty(), 0)
+        exports.driver_download(backend_utils.BY_NAME["Pixelblaze"], LedMap.empty(), 0)
 
 
 # --------------------------------------------------- the Pixelblaze's map

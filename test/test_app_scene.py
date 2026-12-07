@@ -215,7 +215,11 @@ def sent(app) -> list:
     """Every node the scene sends from here on, by path."""
     names = []
     scene = app.scene._scene
-    for method in ("add_camera_frustum", "add_point_cloud"):
+    for method in (
+        "add_camera_frustum",
+        "add_point_cloud",
+        "add_batched_meshes_simple",
+    ):
         real = getattr(scene, method)
 
         def recording(name, *args, _real=real, **kwargs):

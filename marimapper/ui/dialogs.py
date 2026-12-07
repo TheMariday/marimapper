@@ -7,44 +7,62 @@ import viser
 from marimapper.ui import custom_ui_elements as viser_custom
 from marimapper.ui import project
 from marimapper.ui.commands import CommandQueue
-from marimapper.ui.custom_ui_elements import notify
+from marimapper.ui.custom_ui_elements import set_prop
 from marimapper.ui.ui_style import Color
 
 logger = logging.getLogger(__name__)
 
 
+def why_not_text(name: str, current: str = "") -> str:
+    """The line under the name box: what's wrong with it, or nothing."""
+    problem = project.name_problem(name, current)
+    return f"_{problem}_" if problem else ""
+
+
+def check_name(name_text, why, button, current: str = "") -> None:
+    """On the loop, not viser's thread: grey the button out, and say why, as
+    the name is typed. A modal closed meanwhile is let be."""
+    name = name_text.value
+    set_prop(why, "content", why_not_text(name, current))
+    set_prop(button, "disabled", not project.name_usable(name, current))
+
+
 def ask_for_a_name(
-    client, title: str, action: str, accept, parent_modal=None, suggested: str = ""
+    client,
+    commands: CommandQueue,
+    title: str,
+    action: str,
+    accept,
+    parent_modal=None,
+    suggested: str = "",
+    current: str = "",
 ):
-    """Ask for a project name, refusing ones that cannot be used."""
+    """Ask for a project name: the button stays greyed out until it's one
+    that can be used, and the line under the box says why not."""
     logger.info("asking for a project name")
 
     with client.gui.add_modal(title) as text_modal:
-        name_text = client.gui.add_text("project name", suggested)
-        # a name that can't be used is said so on the click, not greyed
-        # out as it is typed: that was a widget written on viser's thread
-        create_button = client.gui.add_button(action)
-        close_button = client.gui.add_button("Close")
+        name_text = client.gui.add_text("Project name", suggested)
+        why = client.gui.add_markdown(why_not_text(suggested, current))
+        create_button = client.gui.add_button(
+            action,
+            color=Color.YES,
+            disabled=not project.name_usable(suggested, current),
+        )
+        close_button = client.gui.add_button("Close", color=Color.NO)
 
         close_button.on_click(lambda _: text_modal.close())
 
+        @name_text.on_update
+        def _(event):
+            commands.later(check_name, name_text, why, create_button, current)
+
         @create_button.on_click
         def _(event):
+            name = name_text.value
+            if not project.name_usable(name, current):
+                return  # clicked before the check caught up with the typing
             with viser_custom.ProgressWrapper(name_text, create_button, close_button):
-                name = project.slugify(name_text.value)
-                if name == "":
-                    notify(event.client, "A project needs a name.")
-                    return
-                if project.exists(name):
-                    notify(
-                        event.client,
-                        f"Project named {name} already exists.",
-                        notification=False,
-                        modal=True,
-                        color=Color.ERROR,
-                    )
-                    return
-
                 accept(name)
 
             # after the wrapper has restored the widgets: closing removes them
@@ -66,6 +84,7 @@ def name_a_project(
 
     ask_for_a_name(
         client,
+        commands,
         "Name your project",
         "Import" if importing else "New Project",
         accept,
@@ -78,12 +97,19 @@ def rename_a_project(
 ):
     ask_for_a_name(
         client,
+        commands,
         f"Rename {current}",
         "Rename",
         lambda name: commands.later(app.projects.rename, current, name),
         parent_modal,
         suggested=current,
+        current=current,
     )
+
+
+def example_label(example: str) -> str:
+    """Open Glowstick Example: a button, so in Title Case."""
+    return f"Open {example.replace('_', ' ').replace('-', ' ').title()} Example"
 
 
 def open_a_project(
@@ -92,16 +118,16 @@ def open_a_project(
     app,
     current_name: str,
     welcome: bool = False,
-    allow_new: bool = True,
 ):
-    """The splash: start a project, or pick one already on disk."""
+    """The splash: start a project, or pick one already on disk. The welcome
+    screen, and the File tab's Projects button."""
     if client is None:
         return
 
     logger.info("showing splash")
 
     with client.gui.add_modal(
-        "Welcome to Marimapper!" if welcome else "Save/Load"
+        "Welcome to Marimapper!" if welcome else "Projects"
     ) as splash_modal:
         if app.import_from:
             where = str(app.import_from)
@@ -115,11 +141,27 @@ def open_a_project(
                     event.client, commands, app, splash_modal, importing=where
                 )
 
-        new_button = client.gui.add_button("New Project", icon=viser.Icon.FILE_PLUS)
+        new_button = client.gui.add_button(
+            "New Project", icon=viser.Icon.FILE_PLUS, color=Color.YES
+        )
         new_button.on_click(
             lambda _: name_a_project(client, commands, app, splash_modal)
         )
-        new_button.visible = allow_new
+
+        # what Load previous project lists: every project but the open one
+        listed = [name for name in project.list_projects() if name != current_name]
+
+        # each shipped example, copied into the projects folder to open: only
+        # while there's nothing of your own to load
+        for example in () if listed else project.list_examples():
+            example_button = client.gui.add_button(
+                example_label(example), icon=viser.Icon.SPARKLES, color=Color.DEFAULT
+            )
+
+            @example_button.on_click
+            def _(event, example=example):
+                commands.later(app.projects.open_example, example)
+                splash_modal.close()
 
         rename_button = client.gui.add_button(
             f"Rename {current_name}", icon=viser.Icon.PENCIL
@@ -132,7 +174,7 @@ def open_a_project(
         # the open project is missing from the list below
         rename_button.visible = current_name != ""
 
-        close_button = client.gui.add_button("close")
+        close_button = client.gui.add_button("Close", color=Color.NO)
         close_button.on_click(lambda _: splash_modal.close())
         close_button.visible = current_name != ""
 
@@ -143,6 +185,9 @@ def open_a_project(
             for button in open_buttons:
                 if button.label == name:
                     button.visible = False
+            # the last one deleted: nothing left to load
+            if not any(button.visible for button in open_buttons):
+                previous.visible = False
 
         def chosen(event):
             name = event.target.label
@@ -154,15 +199,14 @@ def open_a_project(
             elif event.target.value == "Delete":
                 viser_custom.get_confirmation(
                     event.client,
-                    f"are you sure you want to delete {name}?",
+                    f"Are you sure you want to delete {name}?",
                     lambda: forget(name),
                 )
 
-        with client.gui.add_folder("Load previous project"):
-            for name in project.list_projects():
-                if name == current_name:
-                    continue
-
+        # hidden with nothing in it
+        previous = client.gui.add_folder("Load previous project", visible=bool(listed))
+        with previous:
+            for name in listed:
                 open_buttons.append(
                     client.gui.add_button_group(name, ["Load", "Rename", "Delete"])
                 )

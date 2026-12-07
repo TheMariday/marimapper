@@ -29,7 +29,7 @@ class Backend:
 
     def set_led(self, led_index: int, on: bool):
         if self.failure is not None:
-            raise ConnectionError(f"The FC Mega has stopped: {self.failure}")
+            raise ConnectionError(f"The FCMega has stopped: {self.failure}")
         self.leds[led_index] = (100, 100, 100) if on else (0, 0, 0)
 
     def close(self):

@@ -13,8 +13,8 @@ KOFI = "https://ko-fi.com/themariday"
 GITHUB_SPONSORS = "https://github.com/sponsors/TheMariday"
 
 
-# #034AA6, the blue from the logo
-BRAND_COLOR = (3, 74, 166)
+# the theme's colour, which every button given no colour of its own takes
+BRAND_COLOR = palette.BLUE_BUTTON
 
 # the panel's text, and what it sits on: viser's dark theme, which is forced
 PANEL_TEXT = (201, 201, 201)  # #c9c9c9
@@ -149,7 +149,7 @@ class Color:
 
 # shipped with the package and sent inline, so it shows offline and can't go
 # missing with an image host (the last one did)
-LOGO_FILE = Path(__file__).with_name("logo.png")
+LOGO_FILE = Path(__file__).parent.parent / "images" / "logo.png"
 
 
 def logo_url() -> str:
@@ -177,7 +177,7 @@ def populate_theme(gui):
     image = TitlebarImage(
         image_url_light=logo_url(),
         image_url_dark=logo_url(),
-        image_alt="marimapper Logo",
+        image_alt="Marimapper logo",
         href=REPOSITORY,
     )
 

@@ -141,14 +141,12 @@ def test_the_gaps_are_listed_with_their_sizes():
     assert gaps_text([]).startswith("No gaps")
 
 
-def test_only_the_largest_are_listed_and_the_rest_counted():
-    from marimapper.ui.status_strip import GAPS_LISTED, gaps_text
+def test_every_gap_is_listed():
+    from marimapper.ui.status_strip import gaps_text
 
-    runs = [(i * 10, i * 10 + 1) for i in range(GAPS_LISTED + 3)]
-    lines = gaps_text(runs).split("\n")
+    runs = [(i * 10, i * 10 + 1) for i in range(30)]
 
-    assert len(lines) == GAPS_LISTED + 1
-    assert lines[-1] == "- and 3 smaller, 6 LEDs between them"
+    assert len(gaps_text(runs).splitlines()) == 30
 
 
 def test_the_folder_counts_them_and_hides_with_no_scans():

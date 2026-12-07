@@ -99,6 +99,13 @@ class Projects:
         self.save_before_leaving()
         self._app.led_backend.disconnect(then=lambda: self.opened(name))
 
+    def open_example(self, example: str) -> None:
+        """Copy a shipped example into the projects folder, and open the copy."""
+        self.refuse_while_scanning()
+        name = project.copy_example(example)
+        self._app.say(f"Copied the {example} example as {name}")
+        self.load(name)
+
     @needs_the_camera
     def new(self, name: str) -> None:
         """Start an empty project, once the backend is down."""
@@ -203,7 +210,7 @@ class Projects:
             if not self._save_failing:
                 self._app.say(
                     f"Could not save {self._state.name}: {failure}. "
-                    "Trying again; nothing is lost while marimapper stays open.",
+                    "Trying again; nothing is lost while Marimapper stays open.",
                     error=True,
                 )
             self._save_failing = True

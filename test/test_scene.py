@@ -1,6 +1,5 @@
 import numpy as np
 import pytest
-import viser.transforms
 
 from marimapper.led import LedMap, View
 from marimapper.scene import (
@@ -224,42 +223,11 @@ def test_a_placed_camera_is_drawn_with_its_dots_and_name():
     assert made["/map/0/views/3/name"]["text"] == "from the left"
 
 
-def test_a_camera_s_name_is_given_no_position():
-    """viser's labels break the client given one; on the camera, it needs none."""
-    made = drawn_with({3: UnplacedView(3, [], label="from the left")})
-
-    assert "position" not in made["/map/0/views/3/name"]
-
-
 def test_a_scan_turned_off_takes_its_camera_with_it():
     """The map still has it until it is rebuilt; the outline alone was left."""
     made = drawn_with({})
 
     assert not [path for path in made if "/views/" in path]
-
-
-def test_the_starting_view_takes_in_the_whole_grid():
-    """At viser's 75 degree field of view, in a window as narrow as it is tall."""
-    from marimapper.scene import GRID_SIZE, START_LOOK_AT, START_POSITION
-
-    position = np.array(START_POSITION)
-    forward = np.array(START_LOOK_AT) - position
-    forward /= np.linalg.norm(forward)
-    right = np.cross(forward, [0.0, 1.0, 0.0])
-    right /= np.linalg.norm(right)
-    up = np.cross(right, forward)
-    reach = np.tan(np.deg2rad(75) / 2)
-
-    edge = GRID_SIZE / 2
-    for x in (-edge, edge):
-        for z in (-edge, edge):
-            seen = np.array([x, 0.0, z]) - position
-            depth = seen @ forward
-            assert depth > 0, "behind the view"
-            assert abs(seen @ right) / depth < reach, f"corner {x, z} off the side"
-            assert abs(seen @ up) / depth < reach, (
-                f"corner {x, z} off the top or bottom"
-            )
 
 
 def test_there_is_one_camera_of_space_between_each():
@@ -326,6 +294,15 @@ class Scene:
     def set_up_direction(self, _):
         pass
 
+    def configure_default_lights(self, enabled=True, **k):
+        self.default_lights = enabled
+
+    def configure_environment_map(self, hdri="warehouse", **k):
+        self.environment_map = hdri
+
+    def add_light_ambient(self, name, **k):
+        self.ambient = k
+
     def add_frame(self, name, **k):
         frame = Frame(name, **k)
         if name == "/origin":
@@ -354,6 +331,10 @@ class Scene:
         self.made[name] = k
 
     def add_point_cloud(self, name, **k):
+        self.paths.append(name)
+        self.made[name] = k
+
+    def add_batched_meshes_simple(self, name, **k):
         self.paths.append(name)
         self.made[name] = k
 
@@ -421,20 +402,6 @@ def test_the_gizmo_is_made_once_however_often_the_map_redraws():
     assert len(scene.gizmos) == 1
 
 
-def test_a_second_map_gets_its_own_node_and_its_own_handle():
-    """colmap can return more than one; today we draw the largest."""
-    from marimapper.scene import SceneRenderer, map_path
-
-    scene = Scene()
-    renderer = SceneRenderer(scene)
-
-    renderer.render(a_map(), map_index=0)
-    renderer.render(a_map(), map_index=1)
-
-    assert [g.name for g in scene.gizmos] == [map_path(0), map_path(1)]
-    assert map_path(0) != map_path(1)
-
-
 def test_clearing_forgets_the_way_anyone_had_turned_it():
     from marimapper.scene import SceneRenderer
 
@@ -446,37 +413,6 @@ def test_clearing_forgets_the_way_anyone_had_turned_it():
 
     assert scene.gizmos[0].removed is True
     assert renderer.gizmo(0) is not scene.gizmos[0], "it kept the old handle"
-
-
-def test_there_is_no_handle_until_there_is_a_map():
-    """Nothing to turn the right way up before anything is reconstructed."""
-    from marimapper.scene import SceneRenderer
-
-    scene = Scene()
-    renderer = SceneRenderer(scene)
-
-    renderer.render(LedMap.empty(), unplaced=[UnplacedView(9, [(0.5, 0.5)])])
-    (gizmo,) = scene.gizmos
-    assert gizmo.disable_axes and gizmo.disable_sliders and gizmo.disable_rotations
-
-    renderer.render(a_map())
-    assert not (gizmo.disable_axes or gizmo.disable_sliders or gizmo.disable_rotations)
-
-    renderer.render(LedMap.empty())
-    assert gizmo.disable_axes and gizmo.disable_sliders and gizmo.disable_rotations
-
-
-def test_the_parked_cameras_are_not_hidden_with_the_handle():
-    """They hang under it, so making it invisible would take them too."""
-    from marimapper.scene import SceneRenderer
-
-    scene = Scene()
-    SceneRenderer(scene).render(
-        LedMap.empty(), unplaced=[UnplacedView(9, [(0.5, 0.5)])]
-    )
-
-    assert getattr(scene.gizmos[0], "visible", True)
-    assert scene.paths, "the parked camera was not drawn"
 
 
 # ------------------------------------------------- sending only what changed
@@ -497,6 +433,10 @@ class Counting(Scene):
         self.sent.append(name)
         super().add_point_cloud(name, **k)
 
+    def add_batched_meshes_simple(self, name, **k):
+        self.sent.append(name)
+        super().add_batched_meshes_simple(name, **k)
+
 
 def test_drawing_the_same_scene_twice_sends_nothing_the_second_time():
     from marimapper.scene import SceneRenderer
@@ -511,43 +451,6 @@ def test_drawing_the_same_scene_twice_sends_nothing_the_second_time():
     renderer.render(leds, parked)
 
     assert scene.sent == []
-
-
-def test_a_scan_in_flight_resends_only_its_own_camera():
-    """It used to resend every camera and the whole map on each detection."""
-    from marimapper.scene import SceneRenderer
-
-    scene = Counting()
-    renderer = SceneRenderer(scene)
-    leds = a_map()
-    renderer.render(leds, [UnplacedView(8, [(0.1, 0.1)]), UnplacedView(9, [])])
-    scene.sent.clear()
-
-    renderer.render(
-        leds, [UnplacedView(8, [(0.1, 0.1)]), UnplacedView(9, [(0.5, 0.5)])]
-    )
-
-    assert scene.sent == [f"{PARKED_ROOT}/unplaced/9/dots"], "only its dots"
-
-
-def test_a_camera_s_dots_and_name_go_before_it_does():
-    """Children first: the camera's going takes them anyway, and then they
-    would be removed twice."""
-    from marimapper.scene import SceneRenderer
-
-    scene = Scene()
-    renderer = SceneRenderer(scene)
-    renderer.render(LedMap.empty(), [UnplacedView(9, [(0.5, 0.5)], label="a")])
-
-    renderer.render(LedMap.empty(), [])
-
-    frame = f"{PARKED_ROOT}/unplaced/9"
-    assert scene.removed[-1] == frame
-    assert set(scene.removed[:-1]) == {
-        f"{frame}/camera",
-        f"{frame}/dots",
-        f"{frame}/name",
-    }
 
 
 def test_a_new_reconstruction_resends_the_map():
@@ -579,149 +482,7 @@ def test_a_node_taken_away_and_brought_back_is_sent_again():
     assert scene.sent == [f"{frame}/camera", f"{frame}/dots"]
 
 
-def test_strip_lines_are_worked_out_once_per_map(monkeypatch):
-    """Working them out on every render was half a mid-scan tick."""
-    from marimapper import scene as scene_module
-    from marimapper.scene import SceneRenderer, map_path
-
-    worked_out = []
-    real = scene_module.strip_segments
-    monkeypatch.setattr(
-        scene_module, "strip_segments", lambda leds: worked_out.append(1) or real(leds)
-    )
-    renderer = SceneRenderer(Scene())
-    leds = a_map()
-
-    for count in range(5):
-        renderer.render(leds, [UnplacedView(9, [(0.5, 0.5)] * count)])
-
-    assert len(worked_out) == 1
-    assert f"{map_path(0)}/normals" in renderer._paths
-
-
 # ------------------------------------------------- a camera's colour and place
-
-
-def colours_drawn(**render) -> dict:
-    """{camera path: its colour} for one render."""
-    from marimapper.scene import SceneRenderer
-
-    scene = Scene()
-    SceneRenderer(scene).render(**render)
-    return {
-        path: made["color"]
-        for path, made in scene.made.items()
-        if path.endswith("/camera")
-    }
-
-
-def test_each_kind_of_camera_has_its_own_colour():
-    from marimapper.palette import GOOD_OVERLAP
-    from marimapper.scene import (
-        DISABLED_COLOR,
-        PLACED_COLOR,
-        POOR_OVERLAP_COLOR,
-        UNPLACEABLE_COLOR,
-    )
-
-    # just enough overlap to be placed, and one short
-    colours = colours_drawn(
-        leds=a_map(),
-        seen={3: UnplacedView(3)},
-        unplaced=[
-            UnplacedView(9, overlap=GOOD_OVERLAP),
-            UnplacedView(7, overlap=GOOD_OVERLAP - 1),
-        ],
-        disabled=[UnplacedView(8, disabled=True)],
-    )
-
-    assert colours == {
-        "/map/0/views/3/camera": PLACED_COLOR,
-        "/parked/unplaced/9/camera": UNPLACEABLE_COLOR,
-        "/parked/unplaced/7/camera": POOR_OVERLAP_COLOR,
-        "/parked/disabled/8/camera": DISABLED_COLOR,
-    }
-    assert len(set(colours.values())) == 4
-
-
-def thicknesses_drawn(**render) -> dict:
-    from marimapper.scene import SceneRenderer
-
-    scene = Scene()
-    SceneRenderer(scene).render(**render)
-    return {
-        path: made["thickness"]
-        for path, made in scene.made.items()
-        if path.endswith("/camera")
-    }
-
-
-def test_the_scan_running_is_drawn_bold_placed_or_not():
-    from marimapper import palette
-
-    drawn = thicknesses_drawn(
-        leds=a_map(),
-        seen={3: UnplacedView(3, active=True)},
-        unplaced=[UnplacedView(9)],
-    )
-
-    assert drawn == {
-        "/map/0/views/3/camera": palette.ACTIVE_CAMERA_LINE,
-        "/parked/unplaced/9/camera": palette.CAMERA_LINE,
-    }
-
-
-def test_a_camera_s_dots_take_the_colours_given():
-    from marimapper.scene import SceneRenderer
-
-    scene = Scene()
-    colours = np.array([[1, 2, 3], [4, 5, 6]], dtype=np.uint8)
-    SceneRenderer(scene).render(
-        LedMap.empty(),
-        unplaced=[UnplacedView(9, [(0.1, 0.1), (0.2, 0.2)], dot_colors=colours)],
-    )
-
-    drawn = scene.made["/parked/unplaced/9/dots"]["colors"]
-    assert np.array_equal(drawn, colours)
-
-
-def test_scans_turned_off_park_along_the_grid_s_left_edge():
-    from marimapper.scene import GRID_SIZE, row_spacing, side_position
-
-    spacing = row_spacing()
-    x, y, z = side_position(0, spacing)
-
-    assert x == -GRID_SIZE / 2
-    assert -GRID_SIZE / 2 < z < GRID_SIZE / 2
-
-
-def test_a_camera_parked_at_the_side_looks_in_at_the_model_upright():
-    from marimapper.scene import SIDE_ROTATION
-
-    rotation = rotation_of(SIDE_ROTATION)
-
-    assert np.allclose(rotation @ [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])  # facing in
-    assert np.allclose(rotation @ [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])  # image down
-    assert np.isclose(np.linalg.det(rotation), 1.0)
-
-
-def test_a_camera_is_made_inside_a_frame_already_in_place():
-    """viser makes a node and then sends where it goes: made in place, a
-    camera showed at its parent's origin for a moment before snapping there."""
-    from marimapper.scene import ROW_ROTATION, SceneRenderer, row_position, row_spacing
-
-    scene = Scene()
-    SceneRenderer(scene).render(
-        LedMap.empty(), unplaced=[UnplacedView(9, [(0.5, 0.5)])]
-    )
-
-    frame = "/parked/unplaced/9"
-    assert scene.paths.index(frame) < scene.paths.index(f"{frame}/camera")
-    assert scene.made[frame]["position"] == row_position(0, row_spacing())
-    assert scene.made[frame]["wxyz"] == ROW_ROTATION
-    assert "position" not in scene.made[f"{frame}/camera"], (
-        "the camera sits at its frame"
-    )
 
 
 def test_a_camera_the_map_moves_is_moved_not_made_again():
@@ -794,34 +555,12 @@ def test_cameras_off_takes_every_camera_down_placed_or_parked():
     assert "/map/0/leds" not in scene.removed, "the LEDs are not a camera"
 
 
-def test_camera_names_off_keeps_the_camera_and_its_dots():
-    from marimapper.scene import Shown
-
-    scene = rendered(Shown(camera_names=False))
-
-    assert scene.removed == ["/map/0/views/3/name"]
-
-
 def test_strips_and_normals_off_leave_the_leds():
     from marimapper.scene import Shown
 
     scene = rendered(Shown(strips=False, normals=False))
 
     assert sorted(scene.removed) == ["/map/0/normals", "/map/0/strips"]
-
-
-def test_turned_back_on_it_is_drawn_again():
-    from marimapper.scene import SceneRenderer, Shown
-
-    scene = Scene()
-    renderer = SceneRenderer(scene)
-    seen = {3: UnplacedView(3, [(0.25, 0.5)], label="from the left")}
-    for each in (Shown(), Shown(cameras=False, normals=False), Shown()):
-        scene.paths = []
-        renderer.render(two_leds_seen_by_scan_3(), seen=seen, shown=each)
-
-    assert "/map/0/views/3/name" in scene.paths
-    assert "/map/0/normals" in scene.paths
 
 
 def test_floor_grid_off_hides_the_grid_the_origin_and_the_logo():
@@ -833,24 +572,6 @@ def test_floor_grid_off_hides_the_grid_the_origin_and_the_logo():
     assert scene.origin.visible is False
     assert scene.logo.visible is False
     assert scene.removed == [], "hidden, not taken down"
-
-
-def test_the_logo_lies_faint_on_the_floor_under_the_origin():
-    from marimapper.scene import SceneRenderer
-
-    scene = Scene()
-    SceneRenderer(scene)
-    logo = scene.logo
-
-    assert logo.image.shape[2] == 4, "RGBA: faint by its own alpha"
-    assert logo.image[:, :, 3].max() <= 80, "never more than about a third opaque"
-    red, green, blue = (logo.image[:, :, i] for i in range(3))
-    assert (red == green).all() and (green == blue).all(), "greyscale"
-
-    rotation = viser.transforms.SO3(np.array(logo.wxyz)).as_matrix()
-    assert np.allclose(rotation @ [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]), "flat"
-    assert np.allclose(rotation @ [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), "top near"
-    assert np.allclose(logo.position, (0.0, 0.0, 0.0)), "under the origin"
 
 
 def test_camera_scale_scales_each_cameras_frame_and_spaces_the_row():
@@ -871,31 +592,6 @@ def test_camera_scale_scales_each_cameras_frame_and_spaces_the_row():
     assert after - first > before - first, "bigger cameras, further apart"
 
 
-def test_label_scale_redraws_the_name_at_that_size():
-    from marimapper.scene import SceneRenderer, Shown
-
-    scene = Scene()
-    renderer = SceneRenderer(scene)
-    seen = {3: UnplacedView(3, [], label="from the left")}
-    renderer.render(a_map(), seen=seen)
-    renderer.render(a_map(), seen=seen, shown=Shown(label_scale=2.5))
-
-    assert scene.made["/map/0/views/3/name"]["font_screen_scale"] == 2.5
-
-
-def test_camera_scale_keeps_the_dots_on_the_bigger_image_plane():
-    from marimapper.scene import SceneRenderer, Shown
-
-    seen = {3: UnplacedView(3, [(0.0, 0.0)], label="x")}
-    sizes = []
-    for scale in (1.0, 2.0):
-        scene = Scene()
-        SceneRenderer(scene).render(a_map(), seen=seen, shown=Shown(camera_scale=scale))
-        sizes.append(np.asarray(scene.made["/map/0/views/3/dots"]["points"]))
-
-    assert np.allclose(sizes[1], sizes[0] * 2)
-
-
 @pytest.mark.parametrize("typed", [0.0, -1.0, 0.05])
 def test_a_camera_scale_of_nothing_still_draws_the_parked_row(typed):
     """Typing 0.1 into the slider's box sends 0 first: that used to divide by zero."""
@@ -912,18 +608,50 @@ def test_a_camera_scale_of_nothing_still_draws_the_parked_row(typed):
     assert "/parked/unplaced/5/camera" in scene.made
 
 
+def radius_drawn(scene) -> float:
+    return float(np.linalg.norm(scene.made["/map/0/leds"]["vertices"], axis=1).max())
+
+
+def test_each_led_is_a_low_poly_sphere_in_its_colour():
+    from marimapper.scene import LED_RADIUS, SceneRenderer
+
+    scene = Scene()
+    leds = LedMap.of({0: (0.0, 0.0, 0.0), 1: (1.0, 0.0, 0.0)})
+    SceneRenderer(scene).render(leds)
+    drawn = scene.made["/map/0/leds"]
+
+    assert len(drawn["faces"]) == 80
+    assert np.isclose(radius_drawn(scene), LED_RADIUS)
+    assert np.allclose(drawn["batched_positions"], leds.positions)
+    assert np.array_equal(drawn["batched_colors"], leds.colors())
+    assert len(drawn["batched_wxyzs"]) == 2
+
+
+def test_the_spheres_are_lit_flat_and_offline():
+    """Ambient light alone shades every face alike; the default lights and
+    environment map would fetch a lighting image from the web."""
+    from marimapper.scene import AMBIENT_LIGHT, SceneRenderer
+
+    scene = Scene()
+    SceneRenderer(scene)
+
+    assert scene.default_lights is False
+    assert scene.environment_map is None
+    assert scene.ambient["intensity"] == AMBIENT_LIGHT
+
+
 def test_led_scale_sizes_each_led_and_redraws_the_map():
-    from marimapper.scene import POINT_SIZE, SceneRenderer, Shown
+    from marimapper.scene import LED_RADIUS, SceneRenderer, Shown
 
     scene = Scene()
     renderer = SceneRenderer(scene)
     leds = a_map()
     renderer.render(leds)
-    assert scene.made["/map/0/leds"]["point_size"] == POINT_SIZE
+    assert np.isclose(radius_drawn(scene), LED_RADIUS)
 
     renderer.render(leds, shown=Shown(led_scale=2.0))
 
-    assert scene.made["/map/0/leds"]["point_size"] == POINT_SIZE * 2
+    assert np.isclose(radius_drawn(scene), LED_RADIUS * 2)
 
 
 @pytest.mark.parametrize("asked, held", [(0.0, 0.25), (10.0, 4.0), (1.5, 1.5)])

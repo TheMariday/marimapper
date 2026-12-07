@@ -101,10 +101,6 @@ class StatusStrip:
         return status_image(span, swept, cameras, info)
 
 
-# the Gaps folder lists this many, largest first, and counts the rest
-GAPS_LISTED = 20
-
-
 def gaps(state, leds_3d) -> list:
     """Runs of LEDs an enabled scan swept that aren't in the map, as (first,
     last), the longest first and, among equals, the lowest. LEDs no scan
@@ -133,11 +129,7 @@ def gap_line(first: int, last: int) -> str:
 def gaps_text(runs: list) -> str:
     if not runs:
         return "No gaps: every LED a scan swept is in the map."
-    lines = [gap_line(first, last) for first, last in runs[:GAPS_LISTED]]
-    rest = runs[GAPS_LISTED:]
-    if rest:
-        leds = sum(last - first + 1 for first, last in rest)
-        lines.append(f"- and {len(rest)} smaller, {leds} LEDs between them")
+    lines = [gap_line(first, last) for first, last in runs]
     return "\n".join(lines)
 
 

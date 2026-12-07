@@ -89,7 +89,7 @@ class ReconstructionPanel:
                 "fast as it can; more leaves the machine some room.",
             )
             self.reconstruct_now_button = gui.add_button(
-                "Reconstruct now",
+                "Reconstruct Now",
                 icon=viser.Icon.REFRESH,
                 visible=not state.auto_reconstruct,
             )
@@ -131,7 +131,7 @@ class ReconstructionPanel:
 
         with gui.add_folder("Orientation"):
             self.reset_transform_button = gui.add_button(
-                "Reset transform",
+                "Reset Transform",
                 icon=viser.Icon.ROTATE,
                 hint="Puts the map back where the reconstruction left it.",
             )
@@ -145,7 +145,7 @@ class ReconstructionPanel:
                 for field_name, label, hint in VIEW_TOGGLES
             }
             self.led_scale_slider = gui.add_slider(
-                "LED scale",
+                "LED size",
                 min=LED_SCALES[0],
                 max=LED_SCALES[1],
                 step=0.25,
@@ -153,7 +153,7 @@ class ReconstructionPanel:
                 hint="How big each LED in the map is drawn.",
             )
             self.camera_scale_slider = gui.add_slider(
-                "Camera scale",
+                "Camera size",
                 min=CAMERA_SCALES[0],
                 max=CAMERA_SCALES[1],
                 step=0.1,
@@ -161,7 +161,7 @@ class ReconstructionPanel:
                 hint="How big each camera is drawn, with the LEDs it saw.",
             )
             self.label_scale_slider = gui.add_slider(
-                "Label scale",
+                "Camera label size",
                 min=LABEL_SCALES[0],
                 max=LABEL_SCALES[1],
                 step=0.25,

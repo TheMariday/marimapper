@@ -41,6 +41,11 @@ def open_capture_tab(opened: int) -> str:
     return OPEN_CAPTURE_TAB.format(n=opened) if opened else ""
 
 
+def project_title(name: str) -> str:
+    """The open project's name, as a heading over the tabs."""
+    return f"## {name or 'Unknown'}"
+
+
 def chosen_spec(state: MMState):
     """The backend picked, or None: a project can name one not offered this
     run, a custom driver started without its file, and nothing is picked."""
@@ -52,21 +57,21 @@ UPLOAD = "Upload"
 
 
 def map_button_label(verb: str, state: MMState) -> str:
-    """Download PixelBlaze Map: named after the backend chosen under Capture,
+    """Download Pixelblaze Map: named after the backend chosen under Capture,
     or just Download Map with none."""
     spec = chosen_spec(state)
     return f"{verb} {spec.name} Map" if spec is not None else f"{verb} Map"
 
 
 NO_BACKEND = "no backend"
-NOT_SUPPORTED = "not supported"
+NOT_SUPPORTED = "not implemented"
 NOT_CONNECTED = "not connected"
 NO_MAP = "no map yet"
 SCANNING = "scanning"
 
 
 def with_reason(label: str, why: str) -> str:
-    """A greyed-out button says why: Upload PixelBlaze Map (not connected)."""
+    """A greyed-out button says why: Upload Pixelblaze Map (not connected)."""
     return f"{label} ({why})" if why else label
 
 
@@ -107,7 +112,7 @@ class MarimapperSidebar:
     """The tabs, and the one place that writes the state out to them.
 
     The Camera folder and the Scans tab are filled in by CameraPanel and
-    ScanList; Scan Control and the Reconstruction tab are their own panels,
+    ScanList; Scan control and the Reconstruction tab are their own panels,
     drawn from render() here.
     """
 
@@ -115,7 +120,7 @@ class MarimapperSidebar:
 
         self.state = state
 
-        self.project_name_text = gui.add_markdown("Unknown")
+        self.project_name_text = gui.add_markdown(project_title(""))
         # outside the tabs: an inactive tab's contents aren't in the page
         self.capture_tab_opener = gui.add_html("")
 
@@ -128,7 +133,7 @@ class MarimapperSidebar:
             self.backend_folder = gui.add_folder("Backend")
             with self.backend_folder:
                 self.backend_dropdown = gui.add_dropdown(
-                    "Backend Type", backends.choices(), initial_value=backends.CHOOSE
+                    "Backend type", backends.choices(), initial_value=backends.CHOOSE
                 )
                 self.led_driver_ui = None
                 # pinned under the driver's settings, which are added later
@@ -160,11 +165,9 @@ class MarimapperSidebar:
 
         with self.tabs.add_tab("File", icon=viser.Icon.FOLDER):
             with gui.add_folder("Project"):
-                self.file_project_load_button = gui.add_button(
-                    "Load Project", icon=viser.Icon.FOLDER_OPEN
-                )
-                self.file_project_new_button = gui.add_button(
-                    "New Project", icon=viser.Icon.FILE_PLUS
+                # the welcome screen's dialog: new, open, rename and delete
+                self.projects_button = gui.add_button(
+                    "Projects", icon=viser.Icon.FOLDER_OPEN
                 )
 
             with gui.add_folder("Export"):
@@ -217,7 +220,7 @@ class MarimapperSidebar:
         leds_3d is the map on show, which the reconstruction strip colours by.
         """
 
-        self.project_name_text.content = state.name if state.name else "Unknown"
+        self.project_name_text.content = project_title(state.name)
         opener = open_capture_tab(state.projects_opened)
         if self.capture_tab_opener.content != opener:
             self.capture_tab_opener.content = opener
@@ -235,8 +238,7 @@ class MarimapperSidebar:
         self.configure_button.color = RECONFIGURE if prepared else CONFIGURE
         self.configure_button.disabled = bool(state.why_not_configure()) or configuring
 
-        self.file_project_load_button.disabled = state.mid_scan()
-        self.file_project_new_button.disabled = state.mid_scan()
+        self.projects_button.disabled = state.mid_scan()
 
         self.export_2d_button.disabled = not state.active_scans()
         self.export_3d_button.disabled = state.reconstructed_count == 0

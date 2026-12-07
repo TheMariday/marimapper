@@ -12,7 +12,7 @@ All I know is that it has something todo with art
 
 And quite a lot todo with nets
 
-Oh, and that picking **ArtNet** from the **Backend Type** dropdown gives you these:
+Oh, and that picking **ArtNet** from the **Backend type** dropdown gives you these:
 
 | Setting              | Default           | What it does                                                  |
 |----------------------|-------------------|---------------------------------------------------------------|

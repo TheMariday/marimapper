@@ -502,7 +502,7 @@ def test_pixelblaze_offers_both_and_the_rest_neither():
         for spec in backend_utils.BACKENDS
     }
 
-    assert offers.pop("PixelBlaze") == (True, True)
+    assert offers.pop("Pixelblaze") == (True, True)
     assert set(offers.values()) == {(False, False)}
 
 
@@ -510,9 +510,9 @@ def test_every_driver_offering_a_download_is_listed():
     from marimapper.backends import backend_utils
 
     assert [spec.download_label() for spec in backend_utils.downloads()] == [
-        "PixelBlaze map",
+        "Pixelblaze map",
     ]
-    assert backend_utils.by_download_label("PixelBlaze map").name == "PixelBlaze"
+    assert backend_utils.by_download_label("Pixelblaze map").name == "Pixelblaze"
     assert backend_utils.by_download_label("nonsense") is None
 
 
@@ -547,7 +547,7 @@ def test_a_custom_file_that_will_not_load_offers_nothing(tmp_path):
     assert not spec.offers("download_map")
 
 
-# ------------------------------------------ PixelBlaze, with its client faked
+# ------------------------------------------ Pixelblaze, with its client faked
 
 
 class FakePixelblaze:

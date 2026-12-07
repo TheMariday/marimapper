@@ -1,6 +1,6 @@
-# FC Mega Backend Tutorial
+# FCMega backend tutorial
 
-Why are you here? You don't have an FC Mega, shoo.
+Why are you here? You don't have an FCMega, shoo.
 
 In all seriousness, the FC mega is an LED driver of my own creation for one of my upcoming projects.
 
