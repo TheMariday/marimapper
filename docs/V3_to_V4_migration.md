@@ -10,13 +10,14 @@ Upgrading from V3 to V4 is easy as pie. Firstly, update Marimapper with
 
 The big change that will affect you is that Marimapper no longer stores individual CSVs, but instead uses `.marimapper` files.
 
-Migrate your project by launching Marimapper with:
+Migrate your project by launching Marimapper by pointing marimapper to wherever your stored your scan's CSV's using the below command:
 
 `marimapper --import-from /path/to/your/csvs`
 
-And you'll be greeted by the welcome screen, which will offer to start a new `.marimapper` project from them.
-If the folder doesn't exist or has no `led_map_2d_*.csv` files in it, Marimapper will say so and stop.
+This will launch marimapper with the offer to start a new `.marimapper` project from them.
 
 ![](images/import_from_v3.png)
+
+Side note, most if not all cli arguments have now moved to the UI, but do checkout what remains with `marimapper --help` 
 
 Then carry on from [Step 2 of the README](../README.md#step-2-connect-your-camera).

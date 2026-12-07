@@ -40,18 +40,16 @@ Once UV is installed, install Marimapper with
 
 ## Step 1: Start a new project
 
-To launch Marimapper, open a terminal and type `marimapper`, followed by enter. It opens in your web browser.
+To launch Marimapper, open a terminal and type `marimapper`, followed by enter.
 
 Start a new project from the welcome screen, or pick one you made earlier under **Load previous project**.
-The welcome screen also shows which folder your projects are kept in.
 
 Want to look around first? **Open Glowstick Example** opens a finished map, no camera or LEDs needed.
-It's a copy in your projects folder, so change it as much as you like.
 
 > [!NOTE]
 > Your project is saved automatically
 
-Coming from V3, with a folder of `led_map_2d_*.csv` files? See the [V3 to V4 migration guide](docs/V3_to_V4_migration.md).
+Coming back to marimapper after a while? from V3? See the [V3 to V4 migration guide](docs/V3_to_V4_migration.md).
 
 ## Step 2: Connect your camera
 
@@ -74,7 +72,7 @@ If your camera works, please drop me a line, so I can add it to the list!
 
 > [!IMPORTANT]
 > You must use the same camera with the same settings for every scan in the project.
-> Otherwise reconstruction will either fail or degrade slowly.
+> Otherwise reconstruction will either fail or degrade slowly. It's a nasty way to go!
 
 ## Step 3: Choose your backend
 
@@ -95,32 +93,40 @@ If your LED backend isn't supported, you need to write your own, [it's super sim
 
 ## Step 4: Setup your scene
 
+There are two things that are critical for getting a good scan: Scene setup and camera placement. Here are some tips!
+ 
 - 🪨 Make sure that your camera is stable and won't move, try mounting it on a tripod if you can
 - 💡 Make sure there are no light sources in your camera's view, tape up power leds and notification lights
-- ✋ Make sure you can move your camera around without changing the layout of your leds,
-even a small nudge can throw off the reconstructor!
+- ✋ Make sure you can move your camera around without changing the layout of your leds
+- ⛰️ When placing your camera:
+  - Try and fit as many LEDs into the cameras view as possible
+  - Make sure the angle the leds are viewed at changes between scans (20° is usually a good sweet-spot)
 
 ## Step 5: Configure
 
-Press **Configure**. This shows you what a scan will see: a **very** dark picture with one of your LEDs blinking.
+Once you have a camera and backend connected, place the camera infront of your leds and press **Configure**
 
-When the blinking LED is the only thing marked, press **Done**. You only need to do this once per project.
-**Cancel** puts everything back the way it was.
+This window will cause the backend to flash a particular LED, 
+adjust the camera settings until the scene is dark and the LED is detected when it's on by a small cross.
+
+If LED 0 isn't in view, you can change it to one that is.
+
+> [!IMPORTANT]
+> The entire reconstruction process hinges on the scans being correct, 
+> so if your camera is struggling to detect your LED, 
+> adjust your scene and settings until it's reliable,
 
 ## Step 6: [It's time to thunderize!](https://youtu.be/-5KJiHc3Nuc?t=121)
 
-Type which LEDs to scan into the **LEDs** box, like `0-600`, `0,45,100-200` or any mixture, then press **Start Scan**.
+Type which LEDs to scan into the **LEDs** box, like `0-600`, `0,45,100-200` or any mixture, 
+then press **Start Scan**.
 
 This will turn each LED on and off in turn, **do not move the camera or leds during capture!**
 
 Once complete, rotate your leds or move your webcam to a new position, and scan again!
 
-> [!TIP]
-> As long as some of your leds are mostly in view, you can move your webcam to wherever you like!
-> Try and get at least 3 views between 6° - 20° apart
-
-Once you have two scans, the 3D map appears and keeps updating as you scan more.
-If it doesn't look quite right, add some more scans!
+Once you have two or more scans, the 3D map should appear and keeps updating as you scan more.
+It will start out looking a bit funky but should resolve as you add more scans.
 
 ## Step 7: Export
 
