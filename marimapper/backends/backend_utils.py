@@ -29,7 +29,7 @@ from functools import lru_cache, partial
 from inspect import signature
 from pathlib import Path
 
-from marimapper.backends import artnet, fadecandy, fcmega, pixelblaze, wled
+from marimapper.backends import artnet, fadecandy, fcmega, pixelblaze, pixlite, wled
 from marimapper.ui.settings import Setting
 
 UPLOAD = "upload_map"
@@ -167,6 +167,7 @@ BACKENDS = tuple(
         wled.Backend,
         fadecandy.Backend,
         artnet.Backend,
+        pixlite.Backend,
     )
 )
 
