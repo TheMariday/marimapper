@@ -1,5 +1,9 @@
+import gc
+import shutil
+import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import pycolmap
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL, populate_database
@@ -12,6 +16,32 @@ logger = get_logger()
 
 # any fixed number: what matters is that every rebuild uses the same one
 RANDOM_SEED = 0
+
+
+@contextmanager
+def temporary_directory():
+    """A folder removed afterwards, like tempfile.TemporaryDirectory, but
+    patient about it.
+
+    On Windows a file that is still open can't be deleted, and database.db can
+    be held a moment longer by colmap, a virus scanner or the search indexer
+    looking at the new file. TemporaryDirectory then raises PermissionError and
+    the reconstruction is lost over a few kilobytes of scratch. The removal is
+    retried instead and, if it still fails, the folder is left behind.
+    """
+    path = tempfile.mkdtemp(prefix="marimapper_")
+    try:
+        yield path
+    finally:
+        for attempt in range(10):
+            try:
+                shutil.rmtree(path)
+                break
+            except OSError:
+                gc.collect()  # lets go of anything of ours still holding it open
+                time.sleep(0.2 * (attempt + 1))
+        else:
+            logger.debug(f"could not remove the temporary folder {path}, leaving it")
 
 
 def mapping_options() -> pycolmap.IncrementalPipelineOptions:
@@ -44,7 +74,7 @@ def sfm(
         logger.debug("<= 1 view :(")
         return LedMap.empty()
 
-    with TemporaryDirectory() as temp_dir:
+    with temporary_directory() as temp_dir:
         database_path = Path(temp_dir, "database.db")
 
         populate_database(database_path, leds_2d, camera_model, camera_fov)
