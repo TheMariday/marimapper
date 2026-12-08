@@ -98,9 +98,10 @@ class ReconstructionPanel:
                 tuple(model_label(model) for model in CAMERA_MODELS),
                 initial_value=model_label(state.camera_model),
                 hint="How much lens distortion to correct for. Start with None; "
-                "go up only if straight runs of LEDs come out curved. Each "
-                "step needs more LEDs, and too few makes the map worse or "
-                "leaves cameras unplaced. (colmap's SIMPLE_PINHOLE, "
+                "go up to Low if straight runs of LEDs come out curved or "
+                "LEDs keep being merged. Each step needs more LEDs, and too "
+                "few makes the map worse or leaves cameras unplaced. (colmap's "
+                "SIMPLE_PINHOLE, "
                 "SIMPLE_RADIAL, OPENCV and FULL_OPENCV.)",
             )
 

@@ -164,7 +164,7 @@ def populate_theme(gui):
             href=REPOSITORY,
         ),
         TitlebarButton(
-            text="Ko-fi",
+            text="Donate",
             icon=None,
             href=KOFI,
         ),

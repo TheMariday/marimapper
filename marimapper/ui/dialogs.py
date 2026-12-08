@@ -8,7 +8,7 @@ from marimapper.ui import custom_ui_elements as viser_custom
 from marimapper.ui import project
 from marimapper.ui.commands import CommandQueue
 from marimapper.ui.custom_ui_elements import set_prop
-from marimapper.ui.ui_style import Color
+from marimapper.ui.ui_style import Color, logo_url
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +112,15 @@ def example_label(example: str) -> str:
     return f"Open {example.replace('_', ' ').replace('-', ' ').title()} Example"
 
 
+def welcome_logo() -> str:
+    """The logo, centred, to head the welcome screen."""
+    return (
+        '<div style="text-align: center; margin-bottom: 1em">'
+        f'<img src="{logo_url()}" alt="Marimapper" style="max-width: 100%">'
+        "</div>"
+    )
+
+
 def open_a_project(
     client,
     commands: CommandQueue,
@@ -126,9 +135,10 @@ def open_a_project(
 
     logger.info("showing splash")
 
-    with client.gui.add_modal(
-        "Welcome to Marimapper!" if welcome else "Projects"
-    ) as splash_modal:
+    # the welcome screen is headed by the logo rather than a title
+    with client.gui.add_modal("" if welcome else "Projects") as splash_modal:
+        if welcome:
+            client.gui.add_html(welcome_logo())
         if app.import_from:
             where = str(app.import_from)
             import_button = client.gui.add_button(

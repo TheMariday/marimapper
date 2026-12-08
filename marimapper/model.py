@@ -64,8 +64,28 @@ def face_as_first_scan(reconstruction: pycolmap.Reconstruction) -> None:
     reconstruction.transform(pycolmap.Sim3d(1.0, pose.rotation, pose.translation))
 
 
-def binary_to_led_map_3d(path: Path) -> LedMap:
-    reconstruction = pycolmap.Reconstruction(str(Path(path, "0")))
+def largest_map(output_dir: Path):
+    """The folder of the map colmap placed the most views in, or None.
+
+    colmap writes each separate map it makes to a numbered folder, and "0" is
+    not always the biggest: one part of a suit gave a 2-view map in "0" and an
+    11-view one in "1". Only one can be drawn (the others have no transform
+    relative to it), so it is the one that used the most of the scans, then
+    the one with the most LEDs."""
+    maps = []
+    for folder in Path(output_dir).iterdir():
+        if not (folder.is_dir() and Path(folder, "points3D.bin").exists()):
+            continue
+        reconstruction = pycolmap.Reconstruction(str(folder))
+        size = (reconstruction.num_reg_images(), reconstruction.num_points3D())
+        maps.append((size, folder.name, folder))
+    # ties go to the lowest-numbered folder, so a rebuild picks the same one
+    return min(maps, key=lambda m: (-m[0][0], -m[0][1], m[1]))[2] if maps else None
+
+
+def binary_to_led_map_3d(map_dir: Path) -> LedMap:
+    """The LEDs and cameras of one map colmap wrote: a numbered folder."""
+    reconstruction = pycolmap.Reconstruction(str(map_dir))
     face_as_first_scan(reconstruction)
 
     points = list(reconstruction.points3D.values())

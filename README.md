@@ -173,3 +173,14 @@ The licensing on this is [GPLv3](LICENSE).
 The TLDR:
 - You **cannot** distribute without source reference (github.com/themariday/marimapper) 
 - You **cannot** distribute with **closed-source changes**
+
+# Credits
+
+The logo is set in the [Action Jackson](https://www.dafont.com/action-jackson.font) font by [Tom Murphy](http://fonts.tom7.com/)
+
+Thanks to everyone who has contributed to Marimapper:
+
+- [russss](https://github.com/russss)
+- [gunicsba](https://github.com/gunicsba)
+- [savdb](https://github.com/savdb)
+- [TGCFabian](https://github.com/TGCFabian)

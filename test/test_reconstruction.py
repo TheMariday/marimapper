@@ -173,9 +173,9 @@ def test_the_cameras_survive_being_rescaled():
 
     assert views, "nothing was placed"
     for view in views:
-        assert np.all(np.isfinite(view.position)), (
-            f"view {view.view_id} is {view.position}"
-        )
+        assert np.all(
+            np.isfinite(view.position)
+        ), f"view {view.view_id} is {view.position}"
 
 
 def test_the_cameras_end_up_near_what_they_were_looking_at():
@@ -349,12 +349,55 @@ def test_a_scan_knocked_halfway_through_stands_out():
     seen = sorted(led.led_id for led in leds if led.view_id == 3)
     half = seen[len(seen) // 2]
     knocked = [
-        LED2D(led.led_id, led.view_id, led.u + 0.01, led.v)
-        if led.view_id == 3 and led.led_id >= half
-        else led
+        (
+            LED2D(led.led_id, led.view_id, led.u + 0.01, led.v)
+            if led.view_id == 3 and led.led_id >= half
+            else led
+        )
         for led in leds
     ]
     errors = {v: c.error for v, c in reconstruct(knocked).cameras.items()}
 
     others = sorted(e for v, e in errors.items() if v != 3)
     assert errors[3] > POOR * others[len(others) // 2]
+
+
+def colmap_map(tmp_path):
+    """A real map colmap made from the test scans, in tmp_path/"0"."""
+    import pycolmap
+
+    from marimapper.database_populator import populate_database
+    from marimapper.sfm import mapping_options
+
+    populate_database(tmp_path / "db.db", get_all_2d_led_maps(get_test_dir(SCANS)))
+    pycolmap.incremental_mapping(
+        database_path=tmp_path / "db.db",
+        image_path=tmp_path,
+        output_path=tmp_path,
+        options=mapping_options(),
+    )
+    return pycolmap.Reconstruction(str(tmp_path / "0"))
+
+
+def test_the_map_placing_the_most_views_is_kept_whatever_its_folder(tmp_path):
+    from marimapper.model import largest_map
+
+    whole = colmap_map(tmp_path)
+    assert whole.num_reg_images() > 2
+
+    # colmap's "0" is a two-view scrap, the whole map is in "1"
+    (tmp_path / "1").mkdir()
+    whole.write(str(tmp_path / "1"))
+    for image_id in sorted(whole.reg_image_ids())[2:]:
+        whole.deregister_image(image_id)
+    whole.write(str(tmp_path / "0"))
+
+    assert largest_map(tmp_path) == tmp_path / "1"
+
+
+def test_no_map_is_none(tmp_path):
+    from marimapper.model import largest_map
+
+    (tmp_path / "0").mkdir()  # colmap made the folder but placed nothing
+
+    assert largest_map(tmp_path) is None
