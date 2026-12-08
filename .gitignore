@@ -161,5 +161,6 @@ cython_debug/
 *.csv
 *.ply
 .idea/
-# what the bench backend was sent
-docs/bench/bench_backend_uploaded.json
+# the bench test's custom backend and its test: kept locally, not in the repo
+docs/bench/
+test/test_bench_backend.py
