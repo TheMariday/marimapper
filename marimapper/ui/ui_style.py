@@ -168,7 +168,6 @@ def populate_theme(gui):
             icon=None,
             href=KOFI,
         ),
-
         TitlebarButton(
             text="Sponsor",
             icon="GitHub",
