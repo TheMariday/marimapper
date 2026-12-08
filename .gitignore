@@ -161,3 +161,8 @@ cython_debug/
 *.csv
 *.ply
 .idea/
+# the bench test's custom backend and its test: kept locally, not in the repo
+docs/bench/
+test/test_bench_backend.py
+# editor backups
+*~

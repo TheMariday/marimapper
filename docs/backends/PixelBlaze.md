@@ -1,19 +1,18 @@
-# PixelBlaze Backend Tutorial
+# Pixelblaze backend tutorial
 
-To use PixelBlaze with marimapper you first need to upload a pattern file to your controller.
+To use Pixelblaze with Marimapper you first need to upload a pattern file to your controller.
 
 You can do this via the web UI by uploading [this file](https://github.com/TheMariday/marimapper/blob/main/marimapper/backends/pixelblaze/marimapper.epe)
 as a new pattern.
 
-Once this is done, run `marimapper_check_backend pixelblaze` to test it. It should cause LED 0 to blink.
+Once this is done, pick **Pixelblaze** from the **Backend type** dropdown. Its **Server** starts as `4.3.2.1`,
+change it if your Pixelblaze lives somewhere else.
 
-By default, marimapper tools will use the address `4.3.2.1`, but this can be changed by using the `--server` argument.
+Press **Connect**, then **Configure**, and your chosen LED should blink.
 
-Once you've checked your PixelBlaze setup is talking nicely with marimapper, you can go ahead and start mapping!
+Once you've checked your Pixelblaze setup is talking nicely with Marimapper, you can go ahead and start mapping!
 
-Once you're done, you can upload your 3D map to pixelblaze by running `marimapper_upload_mapping_to_pixelblaze` 
-in the same folder as your `led_map_3d.csv`. 
+Once you're done, press **Upload Pixelblaze Map** under File → Backend export, while it's still connected.
+Or press **Download Pixelblaze Map** there, and paste the file into the Pixelblaze's mapper tab yourself.
 
-Don't forget to add the `--server` argument if you've needed to change it in the previous steps
-
-Now you've learnt the PixelBlaze specifics, shoo! Back to the main README.md with you!
+Now you've learnt the Pixelblaze specifics, shoo! Back to the main README.md with you!

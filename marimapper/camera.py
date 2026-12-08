@@ -1,11 +1,13 @@
-from argparse import ArgumentTypeError
 from pathlib import Path
+from typing import Optional
 from urllib.parse import urlsplit
 
 import cv2
-from multiprocessing import get_logger
+import logging
 
-logger = get_logger()
+from marimapper import exposure
+
+logger = logging.getLogger(__name__)
 
 NETWORK_SCHEMES = ("http://", "https://", "rtsp://", "rtmp://")
 NETWORK_TIMEOUT_MS = 5000
@@ -30,13 +32,25 @@ def parse_device(text: str):
     if is_network_stream(text) and urlsplit(text).hostname:
         return text
 
-    raise ArgumentTypeError(
+    raise ValueError(
         f"'{text}' is not a camera index or a stream URL like http://192.168.1.20:8080/video"
     )
 
 
-class CameraSettings:
+def shrunk(image, size):
+    """The frame no bigger than size (width, height), keeping its shape.
 
+    Display only: both the camera thread's preview and the panel use it.
+    """
+    height, width = image.shape[:2]
+    scale = min(1.0, size[0] / width, size[1] / height)
+    if scale >= 1.0:
+        return image
+    fitted = (max(1, round(width * scale)), max(1, round(height * scale)))
+    return cv2.resize(image, fitted, interpolation=cv2.INTER_AREA)
+
+
+class CameraSettings:
     def __init__(self, camera):
         self.af_mode = camera.get_af_mode()
         self.focus = camera.get_focus()
@@ -52,10 +66,20 @@ class CameraSettings:
 
 
 class Camera:
-
-    def __init__(self, device_id):
+    def __init__(self, device_id, resolution=None, fourcc=None):
         logger.info(f"Connecting to device {device_id} ...")
         self.device_id = device_id
+
+        if resolution is not None and (
+            len(resolution) != 2 or any(value <= 0 for value in resolution)
+        ):
+            raise ValueError("Camera resolution must be a positive width and height")
+        if fourcc is not None and len(fourcc) != 4:
+            raise ValueError("Camera FourCC must contain four characters")
+        if (resolution is not None or fourcc is not None) and not isinstance(
+            device_id, int
+        ):
+            raise ValueError("Resolution and FourCC selection require a local webcam")
 
         network = is_network_stream(device_id)
 
@@ -107,6 +131,32 @@ class Camera:
 
         self.default_settings = CameraSettings(self)
 
+        try:
+            # Select the transport format before size. USB webcams may need MJPG
+            # to deliver their higher resolutions over the available bandwidth.
+            if fourcc is not None:
+                if not self.device.set(
+                    cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc)
+                ):
+                    raise RuntimeError(f"Camera rejected capture format {fourcc}")
+            if resolution is not None:
+                width, height = resolution
+                self.device.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+                self.device.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+                # Drivers can accept a request but fall back to another size.
+                # Check a real frame, rather than trusting property readback.
+                frame = self.read()
+                actual = frame.shape[1], frame.shape[0]
+                if actual != tuple(resolution):
+                    raise RuntimeError(
+                        f"Requested camera resolution {width}x{height}, "
+                        f"received {actual[0]}x{actual[1]}"
+                    )
+                logger.info("Camera capture resolution: %dx%d", *actual)
+        except Exception:
+            self.device.release()
+            raise
+
     def reset(self):
         self.default_settings.apply(self)
 
@@ -120,7 +170,8 @@ class Camera:
         return int(self.device.get(cv2.CAP_PROP_AUTO_EXPOSURE))
 
     def get_exposure(self):
-        return int(self.device.get(cv2.CAP_PROP_EXPOSURE))
+        # not rounded: Media Foundation can report a fraction of a step
+        return float(self.device.get(cv2.CAP_PROP_EXPOSURE))
 
     def get_gain(self):
         return int(self.device.get(cv2.CAP_PROP_GAIN))
@@ -132,7 +183,8 @@ class Camera:
         if not self.device.set(cv2.CAP_PROP_AUTOFOCUS, mode):
             logger.info(f"Failed to set autofocus to {mode}")
 
-        if not self.device.set(cv2.CAP_PROP_FOCUS, focus):
+        # None leaves focus to the camera, for autofocus
+        if focus is not None and not self.device.set(cv2.CAP_PROP_FOCUS, focus):
             logger.info(f"Failed to set focus to {focus}")
 
     def set_exposure_mode(self, mode):
@@ -141,6 +193,8 @@ class Camera:
 
         if not self.device.set(cv2.CAP_PROP_AUTO_EXPOSURE, mode):
             logger.info(f"Failed to put camera into manual exposure mode {mode}")
+            return False
+        return True
 
     def set_gain(self, gain):
 
@@ -150,6 +204,7 @@ class Camera:
             logger.info(f"failed to set camera gain to {gain}")
 
     def set_exposure(self, exposure: int) -> bool:
+        """In the driver's own units: see marimapper.exposure."""
 
         logger.debug(f"Setting exposure to {exposure}")
 
@@ -158,6 +213,30 @@ class Camera:
             return False
 
         return True
+
+    def backend_name(self) -> Optional[str]:
+        try:
+            return self.device.getBackendName()
+        except Exception:  # not a cv2 capture
+            return None
+
+    def exposure_units(self) -> Optional[str]:
+        """How this camera's driver counts exposure; None if it can't be set."""
+        return exposure.units_for(self.backend_name())
+
+    def set_exposure_ms(self, ms: float) -> bool:
+        units = self.exposure_units()
+        if units is None:
+            logger.info("This camera's exposure can't be set from here")
+            return False
+        return self.set_exposure(exposure.to_driver(ms, units))
+
+    def own_exposure_ms(self) -> Optional[float]:
+        """The exposure the camera had when it was opened, in milliseconds,
+        if it reported one worth starting from."""
+        return exposure.starting_ms(
+            self.default_settings.exposure, self.exposure_units()
+        )
 
     def eat(self, count=30):
         for _ in range(count):

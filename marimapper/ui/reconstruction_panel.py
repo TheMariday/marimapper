@@ -1,0 +1,236 @@
+"""The Reconstruction tab: when to rebuild, what it made, how gaps are filled, which way up."""
+
+import viser
+
+from marimapper.database_populator import CAMERA_MODELS, DEFAULT_CAMERA_MODEL
+from marimapper.scene import CAMERA_SCALES, LABEL_SCALES, LED_SCALES, within
+from marimapper.ui.custom_ui_elements import bind, set_value
+from marimapper.ui.state import MMState
+from marimapper.ui.status_strip import GapList, StatusStrip
+from marimapper.ui.ui_style import (
+    GAP_FILLED_TEXT,
+    MERGED_TEXT,
+    RECONSTRUCTED_TEXT,
+    colored_number,
+)
+
+NO_LIMIT = -1
+
+DEFAULT_MARK = " (default)"
+
+# colmap's camera models, by how much lens distortion each solves for: 0, 1,
+# 4 and 8 values. The project file keeps colmap's names.
+DISTORTION_LEVELS = {
+    "SIMPLE_PINHOLE": "None",
+    "SIMPLE_RADIAL": "Low",
+    "OPENCV": "Medium",
+    "FULL_OPENCV": "High",
+}
+MODEL_FOR_LEVEL = {level: model for model, level in DISTORTION_LEVELS.items()}
+
+
+# the View folder: (project field, checkbox label, hint)
+VIEW_TOGGLES = (
+    (
+        "show_cameras",
+        "Cameras",
+        "Every scan's camera, with the LEDs it saw and its name.",
+    ),
+    ("show_camera_names", "Camera names", "Each camera's scan name."),
+    ("show_strips", "Strips", "Lines joining each LED to the next along the strip."),
+    ("show_normals", "Normals", "Which way each LED faces."),
+    ("show_floor_grid", "Floor grid", "The floor grid and the origin's axes."),
+)
+
+
+def model_label(model: str) -> str:
+    """The camera model as the dropdown offers it: the default says so."""
+    label = DISTORTION_LEVELS.get(model, model)
+    return label + DEFAULT_MARK if model == DEFAULT_CAMERA_MODEL else label
+
+
+def model_from(label: str) -> str:
+    """The colmap camera model a dropdown entry stands for."""
+    label = label.removesuffix(DEFAULT_MARK)
+    return MODEL_FOR_LEVEL.get(label, label)
+
+
+def parse_delay(text: str):
+    """Seconds typed into the delay box, or None while it isn't a number."""
+    try:
+        seconds = float(text.strip())
+    except ValueError:
+        return None
+    return seconds if 0 <= seconds < float("inf") else None
+
+
+def delay_text(seconds: float) -> str:
+    return f"{seconds:g}"
+
+
+class ReconstructionPanel:
+    def __init__(self, gui: viser.GuiApi, state: MMState):
+
+        with gui.add_folder("Reconstruct"):
+            self.reconstruction_status = gui.add_markdown("Done")
+            self.auto_reconstruct_checkbox = gui.add_checkbox(
+                "Auto-reconstruct",
+                state.auto_reconstruct,
+                hint="Rebuild the map whenever the scans or these settings "
+                "change. Turn it off to make several changes and rebuild "
+                "once.",
+            )
+            self.reconstruct_delay_text = gui.add_text(
+                "Delay (s)",
+                delay_text(state.reconstruct_delay),
+                visible=state.auto_reconstruct,
+                hint="While a scan runs, how long to wait after one "
+                "reconstruction before starting the next. 0 keeps up as "
+                "fast as it can; more leaves the machine some room.",
+            )
+            self.reconstruct_now_button = gui.add_button(
+                "Reconstruct Now",
+                icon=viser.Icon.REFRESH,
+                visible=not state.auto_reconstruct,
+            )
+            self.camera_model_dropdown = gui.add_dropdown(
+                "Distortion correction",
+                tuple(model_label(model) for model in CAMERA_MODELS),
+                initial_value=model_label(state.camera_model),
+                hint="How much lens distortion to correct for. Start with None; "
+                "go up to Low if straight runs of LEDs come out curved or "
+                "LEDs keep being merged. Each step needs more LEDs, and too "
+                "few makes the map worse or leaves cameras unplaced. (colmap's "
+                "SIMPLE_PINHOLE, "
+                "SIMPLE_RADIAL, OPENCV and FULL_OPENCV.)",
+            )
+
+        with gui.add_folder("Statistics"):
+            self.statistics = gui.add_markdown("some statistics here")
+            # every LED from the lowest to the highest any scan swept
+            self.status_strip = StatusStrip(gui)
+            self.gap_list = GapList(gui)
+
+        with gui.add_folder("Post-processing"):
+            self.gap_fill_number = gui.add_number(
+                "Max gap fill",
+                state.led_fill,
+                min=NO_LIMIT,
+                step=1,
+                hint="The most missing LEDs in a row that are filled in "
+                "between their neighbours. -1 is no limit.",
+            )
+            self.spacing_error_number = gui.add_number(
+                "Max spacing error",
+                state.interpolation_max_error,
+                min=NO_LIMIT,
+                step=0.05,
+                hint="How far a gap's ends may be from where even spacing "
+                "would put them, as a fraction of the spacing, for the gap "
+                "to be filled. 0.2 is within 20%. -1 is no limit.",
+            )
+
+        with gui.add_folder("Orientation"):
+            self.reset_transform_button = gui.add_button(
+                "Reset Transform",
+                icon=viser.Icon.ROTATE,
+                hint="Puts the map back where the reconstruction left it.",
+            )
+
+        with gui.add_folder("View"):
+            # field on the project -> its checkbox
+            self.view_checkboxes = {
+                field_name: gui.add_checkbox(
+                    label, getattr(state, field_name), hint=hint
+                )
+                for field_name, label, hint in VIEW_TOGGLES
+            }
+            self.led_scale_slider = gui.add_slider(
+                "LED size",
+                min=LED_SCALES[0],
+                max=LED_SCALES[1],
+                step=0.25,
+                initial_value=state.led_scale,
+                hint="How big each LED in the map is drawn.",
+            )
+            self.camera_scale_slider = gui.add_slider(
+                "Camera size",
+                min=CAMERA_SCALES[0],
+                max=CAMERA_SCALES[1],
+                step=0.1,
+                initial_value=state.camera_scale,
+                hint="How big each camera is drawn, with the LEDs it saw.",
+            )
+            self.label_scale_slider = gui.add_slider(
+                "Camera label size",
+                min=LABEL_SCALES[0],
+                max=LABEL_SCALES[1],
+                step=0.25,
+                initial_value=state.label_scale,
+                hint="How big each camera's name is drawn.",
+            )
+
+        bind(self.gap_fill_number, state, "led_fill")
+        for field_name, checkbox in self.view_checkboxes.items():
+            bind(checkbox, state, field_name)
+        # its number box takes anything typed, 0 on the way to 0.1 included
+        bind(
+            self.led_scale_slider,
+            state,
+            "led_scale",
+            lambda value: within(value, LED_SCALES),
+        )
+        bind(
+            self.camera_scale_slider,
+            state,
+            "camera_scale",
+            lambda value: within(value, CAMERA_SCALES),
+        )
+        bind(
+            self.label_scale_slider,
+            state,
+            "label_scale",
+            lambda value: within(value, LABEL_SCALES),
+        )
+        bind(self.spacing_error_number, state, "interpolation_max_error")
+        bind(self.camera_model_dropdown, state, "camera_model", model_from)
+
+    def render(self, state: MMState, leds_3d, capture=None):
+        self.reconstruction_status.content = (
+            "Reconstructing" if state.reconstructing else "Done"
+        )
+        set_value(self.auto_reconstruct_checkbox, state.auto_reconstruct)
+        self.reconstruct_now_button.visible = not state.auto_reconstruct
+        self.reconstruct_delay_text.visible = state.auto_reconstruct
+        # only when it says something else, or it fights "1." on the way to "1.5"
+        if parse_delay(self.reconstruct_delay_text.value) != state.reconstruct_delay:
+            set_value(self.reconstruct_delay_text, delay_text(state.reconstruct_delay))
+        self.reconstruct_now_button.disabled = state.reconstructing
+
+        # each count in the colour its LEDs are drawn in the map
+        self.statistics.content = (
+            f"{colored_number(state.reconstructed_count, RECONSTRUCTED_TEXT)} "
+            f"LEDs reconstructed from **{len(state.active_scans())}** scans\n\n"
+            f"{colored_number(state.gap_filled_count, GAP_FILLED_TEXT)} gap filled, "
+            f"{colored_number(state.merged_count, MERGED_TEXT)} merged"
+        )
+        self.status_strip.render(state, leds_3d, capture)
+        self.gap_list.render(state, leds_3d)
+
+        set_value(self.gap_fill_number, state.led_fill)
+        set_value(self.spacing_error_number, state.interpolation_max_error)
+        set_value(self.camera_model_dropdown, model_label(state.camera_model))
+
+        self.reset_transform_button.disabled = state.map_transform.is_identity()
+
+        for field_name, checkbox in self.view_checkboxes.items():
+            set_value(checkbox, getattr(state, field_name))
+        # no cameras, no names to show on them
+        self.view_checkboxes["show_camera_names"].disabled = not state.show_cameras
+        set_value(self.led_scale_slider, state.led_scale)
+        set_value(self.camera_scale_slider, state.camera_scale)
+        set_value(self.label_scale_slider, state.label_scale)
+        self.camera_scale_slider.disabled = not state.show_cameras
+        self.label_scale_slider.disabled = not (
+            state.show_cameras and state.show_camera_names
+        )
