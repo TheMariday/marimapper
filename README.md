@@ -6,23 +6,11 @@
 
 
 
-### Marimapper can use your webcam or droidcam to map addressable LEDs to 3D space!
+### Marimapper uses your webcam or droidcam to map addressable LEDs to 3D space!
 
-> [!NOTE]
-> Now with a shiny new ui!
+> Any type of LED, any camera, any LED layout, any position, any OS. Simples!
 
 ![](docs/images/reconstruct_with_normals_and_strips.png)
-
-The project above is [highbeam.marimapper](docs/examples/highbeam.marimapper).
-To open it, download it into the folder Marimapper's welcome screen says your projects live in,
-restart Marimapper, and pick it under **Load previous project**.
-
-> [!CAUTION]
-> Exposure control is [not supported on mac](https://github.com/TheMariday/marimapper/issues/51)
->
-> Marimapper will tell you when your camera won't take an exposure setting. You can still darken the picture
-> in third party tools, or in the software that came with your webcam
-
 
 ## Step 0: Install
 
@@ -38,20 +26,17 @@ Once UV is installed, install Marimapper with
 
 `uv tool install --python 3.12 git+https://github.com/TheMariday/marimapper`
 
-## Step 1: Start a new project
+## Step 1: Start a demo project
 
 To launch Marimapper, open a terminal and type `marimapper`, followed by enter.
 
-Start a new project from the welcome screen, or pick one you made earlier under **Load previous project**.
-
-Want to look around first? **Open Glowstick Example** opens a finished map, no camera or LEDs needed.
-
-> [!NOTE]
-> Your project is saved automatically
+**Open Glowstick Example** opens a finished map, no camera or LEDs needed.
 
 Coming back to Marimapper after a while? See the [V3 to V4 migration guide](docs/V3_to_V4_migration.md).
 
 ## Step 2: Connect your camera
+
+Now you've had a look around, start a new project from the **File** tab.
 
 On the **Capture** tab, pick your webcam from the **Camera** dropdown and press **Connect**.
 
@@ -115,6 +100,12 @@ If LED 0 isn't in view, you can change it to one that is.
 > The entire reconstruction process hinges on the scans being correct, 
 > so if your camera is struggling to detect your LED, 
 > adjust your scene and settings until it's reliable.
+
+> [!CAUTION]
+> Exposure control is [not supported on mac](https://github.com/TheMariday/marimapper/issues/51)
+>
+> Marimapper will tell you when your camera won't take an exposure setting. You can still darken the picture
+> in third party tools, or in the software that came with your webcam
 
 ## Step 6: [It's time to thunderize!](https://youtu.be/-5KJiHc3Nuc?t=121)
 
