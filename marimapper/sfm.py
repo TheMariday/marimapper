@@ -44,7 +44,12 @@ def sfm(
         logger.debug("<= 1 view :(")
         return LedMap.empty()
 
-    with TemporaryDirectory() as temp_dir:
+    # on Windows database.db can still be held open for a moment (by colmap, a
+    # virus scanner or the search indexer), and a failed cleanup would throw
+    # away a finished map: a few kilobytes left in the temp folder is better
+    with TemporaryDirectory(
+        prefix="marimapper_", ignore_cleanup_errors=True
+    ) as temp_dir:
         database_path = Path(temp_dir, "database.db")
 
         populate_database(database_path, leds_2d, camera_model, camera_fov)
