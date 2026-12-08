@@ -673,9 +673,13 @@ def test_the_exposure_outside_configure_changes_nothing_to_look_at(app):
 
 
 @pytest.mark.parametrize("saved, applied", [(66.7, 30.0), (0.01, 0.1), (None, 1.0)])
-def test_configure_applies_the_exposure_its_slider_shows(app, saved, applied):
+def test_configure_applies_the_exposure_its_slider_shows(
+    app, monkeypatch, saved, applied
+):
     """The slider only reaches 0.1 to 30 ms: it showed 30 while the camera
     ran at its own 66.7, brighter than it said."""
+    # an OS with a slider, even on the macOS runner
+    monkeypatch.setattr("marimapper.ui.configure.exposure_settable", lambda: True)
     hardware = configurable(app)
     app.state.camera.exposure_ms = saved
 
@@ -703,6 +707,17 @@ def test_configure_leaves_exposure_alone_where_it_can_t_be_set(app):
     app.configure.start(a_browser())
 
     assert app.state.camera.exposure_ms == 66.7
+
+
+def test_configure_leaves_exposure_alone_on_macos(app, monkeypatch):
+    monkeypatch.setattr("marimapper.ui.configure.exposure_settable", lambda: False)
+    hardware = configurable(app)
+    app.state.camera.exposure_ms = 66.7
+
+    app.configure.start(a_browser())
+
+    assert app.state.camera.exposure_ms == 66.7
+    assert not hasattr(hardware, "exposure"), "nothing sent"
 
 
 def test_cancel_puts_back_an_exposure_the_slider_could_not_show(app):
