@@ -173,9 +173,9 @@ def test_the_cameras_survive_being_rescaled():
 
     assert views, "nothing was placed"
     for view in views:
-        assert np.all(
-            np.isfinite(view.position)
-        ), f"view {view.view_id} is {view.position}"
+        assert np.all(np.isfinite(view.position)), (
+            f"view {view.view_id} is {view.position}"
+        )
 
 
 def test_the_cameras_end_up_near_what_they_were_looking_at():
