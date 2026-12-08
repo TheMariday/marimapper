@@ -168,6 +168,110 @@ def test_wled_never_waits_for_good(wled):
     assert all(kwargs.get("timeout") for *_, kwargs in wled.session.calls)
 
 
+# ------------------------------------------------------------------ WLED, several controllers
+
+
+class Strips(Recording):
+    """Two controllers: a.local drives 100 LEDs, b.local 50."""
+
+    def get(self, url, **kwargs):
+        self.calls.append(("get", url, None, kwargs))
+        count = 100 if "//a.local/" in url else 50
+
+        class Ok:
+            status_code = 200
+
+            def json(self):
+                return {"leds": {"count": count}}
+
+        return Ok()
+
+
+@pytest.fixture
+def two_wleds(monkeypatch):
+    import requests
+
+    monkeypatch.setattr(requests, "Session", Strips)
+    backend = wled_backend.Backend("a.local, b.local")
+    backend.session.calls.clear()
+    return backend
+
+
+def posts(backend):
+    return [
+        (url, json) for kind, url, json, _ in backend.session.calls if kind == "post"
+    ]
+
+
+def test_wled_splits_the_server_box_by_commas():
+    assert wled_backend.addresses("4.3.2.1") == ["4.3.2.1"]
+    assert wled_backend.addresses(" a.local, b.local ,") == ["a.local", "b.local"]
+
+
+def test_wled_refuses_a_bad_address_among_several(monkeypatch):
+    import requests
+
+    monkeypatch.setattr(requests, "Session", Strips)
+    with pytest.raises(RuntimeError):
+        wled_backend.Backend("a.local, bananas")
+
+
+def test_several_wleds_are_one_strip(two_wleds):
+    assert two_wleds.led_count == 150
+    assert [c.first for c in two_wleds.controllers] == [0, 100]
+
+
+def test_several_wleds_each_put_out_their_own_leds(monkeypatch):
+    import requests
+
+    monkeypatch.setattr(requests, "Session", Strips)
+    backend = wled_backend.Backend("a.local, b.local")
+    resets = posts(backend)
+    assert [url for url, _ in resets] == [
+        "http://a.local/json/state",
+        "http://b.local/json/state",
+    ]
+    assert [json["seg"][0]["stop"] for _, json in resets] == [100, 50]
+
+
+def test_an_led_on_the_second_wled_is_counted_from_its_start(two_wleds):
+    two_wleds.light(120)
+    assert posts(two_wleds) == [
+        ("http://b.local/json/state", {"seg": {"i": [20, "FFFFFF"]}})
+    ]
+
+
+def test_moving_to_another_wled_puts_the_old_led_out_there(two_wleds):
+    two_wleds.light(99)
+    two_wleds.session.calls.clear()
+    two_wleds.light(100)
+    assert posts(two_wleds) == [
+        ("http://a.local/json/state", {"seg": {"i": [99, "000000"]}}),
+        ("http://b.local/json/state", {"seg": {"i": [0, "FFFFFF"]}}),
+    ]
+
+
+def test_moving_along_one_wled_is_still_one_request(two_wleds):
+    two_wleds.light(10)
+    two_wleds.session.calls.clear()
+    two_wleds.light(11)
+    assert posts(two_wleds) == [
+        ("http://a.local/json/state", {"seg": {"i": [10, "000000", 11, "FFFFFF"]}})
+    ]
+
+
+def test_one_wled_asks_exactly_as_before(wled):
+    wled.session.calls.clear()
+    wled.light(5)
+    wled.light(6)
+    wled.light(None)
+    assert [json for _, json in posts(wled)] == [
+        {"seg": {"i": [5, "FFFFFF"]}},
+        {"seg": {"i": [5, "000000", 6, "FFFFFF"]}},
+        {"seg": {"i": [6, "000000"]}},
+    ]
+
+
 # ------------------------------------------------------------------ FCMega
 
 
