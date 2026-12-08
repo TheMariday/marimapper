@@ -155,10 +155,21 @@ def set_cam_dark(
 
 
 def find_led(
-    cam: Camera, threshold: int = 128, display: Optional[Callable] = None
+    cam: Camera,
+    threshold: int = 128,
+    display: Optional[Callable] = None,
+    reference: Optional[np.ndarray] = None,
 ) -> Optional[Spot]:
-    """Read a frame and look for an LED in it; display gets the annotated frame."""
+    """Read a frame and look for an LED in it; display gets the annotated frame.
+
+    reference, a frame taken before the LED was lit, is subtracted first, so
+    only light that is new counts: a window or a lamp already in the picture
+    is ignored. Subtracting saturates at zero, so what got darker counts for
+    nothing either (from Russ Garrett's dark frame subtraction, PR #63).
+    """
     image = cam.read()
+    if reference is not None and reference.shape == image.shape:
+        image = cv2.subtract(image, reference)
     results = find_led_in_image(image, threshold)
 
     if display:
