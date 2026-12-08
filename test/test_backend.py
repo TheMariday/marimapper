@@ -334,7 +334,7 @@ def test_the_dropdown_offers_every_backend():
     from marimapper.ui.backends import names
 
     assert names() == [spec.name for spec in BACKENDS]
-    assert len(names()) == 5, "the drivers that need no file beyond their own"
+    assert len(names()) == 6, "the drivers that need no file beyond their own"
 
 
 def test_a_custom_driver_is_offered_under_its_own_filename():
@@ -703,6 +703,7 @@ def test_the_built_in_setting_names_saved_in_projects_stay_put():
         "server",
         "broadcast",
     ]
+    assert named["PixLite"] == ["server", "brightness"]
 
 
 def test_a_built_in_driver_is_checked_like_a_custom_one():
@@ -759,6 +760,7 @@ def test_the_built_in_names_saved_in_projects_stay_put():
         "WLED",
         "FadeCandy",
         "ArtNet",
+        "PixLite",
     ]
 
 
