@@ -95,6 +95,7 @@ class Configure:
             camera.focus,
             camera.gain,
             state.test_led,
+            camera.ignore_steady_lights,
         )
 
         # the slider can only show 0.1 to 30 ms: an exposure it can't show is
@@ -129,7 +130,7 @@ class Configure:
         if not self.stop():
             return
 
-        exposure, threshold, autofocus, focus, gain, test_led = self._before
+        exposure, threshold, autofocus, focus, gain, test_led, steady = self._before
         # after closing, so these do not take the camera dark again
         cameras = self._app.cameras
         if exposure is not None:  # None: never chosen, so nothing to put back
@@ -137,6 +138,7 @@ class Configure:
         cameras.set_threshold(threshold)
         cameras.set_focus(autofocus, focus)
         cameras.set_gain(gain)
+        cameras.set_ignore_steady_lights(steady)
         self._app.state.test_led = test_led
 
     def set_led(self, led_id: int) -> None:
@@ -152,6 +154,9 @@ class Configure:
 
     def set_threshold(self, threshold: int) -> None:
         self._app.cameras.set_threshold(threshold)
+
+    def set_ignore_steady_lights(self, on: bool) -> None:
+        self._app.cameras.set_ignore_steady_lights(on)
 
     def set_autofocus(self, on: bool) -> None:
         self._app.cameras.set_focus(on, self._app.state.camera.focus)
@@ -182,6 +187,7 @@ class Configure:
             self.add_led(client, state)
             self.add_exposure(client, state)
             self.add_threshold(client, state)
+            self.add_ignore_steady_lights(client, state)
             self.add_focus_and_gain(client, state)
 
             done = client.gui.add_button("Done", icon=viser.Icon.CHECK, color=Color.YES)
@@ -252,6 +258,24 @@ class Configure:
         @from_a_person
         def _(event):
             self._app.commands.later(self.set_threshold, int(event.target.value))
+
+    def add_ignore_steady_lights(self, client, state: MMState) -> None:
+        steady = client.gui.add_checkbox(
+            "Ignore steady lights",
+            state.camera.ignore_steady_lights,
+            hint="For a window, a lamp or anything else bright that can't be "
+            "kept out of the picture. While scanning, a picture is taken just "
+            "before each LED lights, and only light that is new since then "
+            "counts. Keep the camera still: a knock shows up as new light. "
+            "This preview doesn't subtract anything.",
+        )
+
+        @steady.on_update
+        @from_a_person
+        def _(event):
+            self._app.commands.later(
+                self.set_ignore_steady_lights, bool(event.target.value)
+            )
 
     def add_focus_and_gain(self, client, state: MMState) -> None:
         """Folded away: the defaults suit most webcams. Not for a stream."""

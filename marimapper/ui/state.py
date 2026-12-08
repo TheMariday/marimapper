@@ -90,6 +90,9 @@ class CameraConfig:
     autofocus: bool = False
     focus: int = 0
     gain: int = 0
+    # only light new since each LED was lit counts, so a window or a lamp in
+    # view is ignored rather than failing the scan
+    ignore_steady_lights: bool = False
 
     def capture(self) -> tuple:
         """(resolution, fourcc) to ask a webcam for: (None, None) for a stream."""
