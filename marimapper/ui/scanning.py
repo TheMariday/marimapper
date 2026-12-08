@@ -2,6 +2,7 @@
 
 from typing import Optional
 
+from marimapper import sound
 from marimapper.ui.commands import needs_the_camera
 from marimapper.ui import dialogs, movement, ranges, scans
 from marimapper.ui.capture import Capture, Stage
@@ -120,6 +121,9 @@ class Scanning:
         if self.is_capture(event.view_id) and self.capture.undecided:
             return  # already ended and asked about: the question stands
         stopped = self.capture is not None and self.capture.stopping
+        found = self.capture is not None and self.capture.found() > 0
+        if not stopped:  # whoever pressed Stop is there already
+            self.ring(found)
         if event.needs_asking():
             self.ask_about(event)
         elif event.kept:
@@ -167,7 +171,14 @@ class Scanning:
         """Drop the scan in flight; the strip goes back to grey."""
         self.capture = None
 
+    def ring(self, found_leds: bool) -> None:
+        """The scan has ended: a sound, for whoever isn't watching."""
+        if self._state.scan_sound:
+            sound.scan_ended(found_leds)
+
     def failed(self, event: ScanFailed) -> None:
+        if self.capture is not None and not self.capture.stopping:
+            self.ring(False)
         if not self.halt(event.message):
             self._app.tell(event.message)
 

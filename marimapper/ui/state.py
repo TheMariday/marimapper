@@ -145,6 +145,7 @@ class Project:
     led_fill: int = 5  # as V3's; -1 is no limit
     camera_model: str = DEFAULT_CAMERA_MODEL
     check_movement: bool = True
+    scan_sound: bool = True  # a sound when a scan ends, on this computer
     # how far the first LED may move during a scan, of the picture's width
     movement_tolerance: float = movement.NORMAL
     auto_reconstruct: bool = True

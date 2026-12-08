@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from marimapper.ui.capture import Capture
-from marimapper.events import PipelineError, ScanFinished
+from marimapper import sound
+from marimapper.ui.capture import Capture, Stage
+from marimapper.events import PipelineError, ScanFailed, ScanFinished
 from marimapper.ui.scanning import Scanning
 from marimapper.ui.state import MMState, Scan
 
@@ -255,3 +256,67 @@ def test_a_moved_scan_whose_led_was_lost_asks_in_a_sentence_each(scanning):
     scanning.finished(ScanFinished(0, kept=True, moved=True, moved_by=None))
 
     assert "moved. Save it anyway?" in scanning.capture.question
+
+
+# ------------------------------------------------------------------ the sound at the end
+
+
+@pytest.fixture
+def rung(monkeypatch):
+    calls = []
+    monkeypatch.setattr(sound, "scan_ended", calls.append)
+    return calls
+
+
+def a_scan_found(scanning, found: int):
+    scanning.capture = Capture(view_id=0, name="x", led_ids=[0, 1, 2])
+    for led in range(found):
+        scanning.detected(led, (0.1, 0.1))
+
+
+def test_a_scan_that_found_leds_rings_high(scanning, rung):
+    a_scan_found(scanning, found=2)
+
+    scanning.finished(ScanFinished(view_id=0, kept=True))
+
+    assert rung == [True]
+
+
+def test_a_scan_that_found_nothing_rings_low(scanning, rung):
+    a_scan_found(scanning, found=0)
+
+    scanning.finished(ScanFinished(view_id=0, kept=False))
+
+    assert rung == [False]
+
+
+def test_stopping_it_yourself_is_quiet(scanning, rung):
+    a_scan_found(scanning, found=1)
+    scanning.capture.stage = Stage.STOPPING
+
+    scanning.finished(ScanFinished(view_id=0, kept=True, stopped=True))
+
+    assert rung == []
+
+
+def test_a_scan_the_hardware_cut_short_rings_low(scanning, rung):
+    a_scan_found(scanning, found=1)
+
+    scanning.failed(ScanFailed("the LEDs stopped answering"))
+
+    assert rung == [False]
+
+
+def test_the_sound_can_be_turned_off(scanning, rung):
+    scanning._state.scan_sound = False
+    a_scan_found(scanning, found=2)
+
+    scanning.finished(ScanFinished(view_id=0, kept=True))
+
+    assert rung == []
+
+
+def test_the_sound_is_on_by_default():
+    from marimapper.ui.state import MMState
+
+    assert MMState().scan_sound is True

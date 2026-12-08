@@ -65,6 +65,14 @@ class ScanControl:
                 "said to have moved; turn it off for a rig meant to move.",
             )
 
+            self.scan_sound_checkbox = gui.add_checkbox(
+                "Sound when done",
+                state.scan_sound,
+                hint="Play a sound on this computer when a scan ends: rising if "
+                "it found LEDs, low if it found none or was cut short. Not when "
+                "you stop it yourself.",
+            )
+
         @self.check_movement_dropdown.on_update
         @from_a_person
         def _(event):
@@ -76,6 +84,7 @@ class ScanControl:
                 state.movement_tolerance = tolerance
 
         bind(self.scan_range_text, state, "scan_range")
+        bind(self.scan_sound_checkbox, state, "scan_sound")
 
     def render(self, state: MMState, capture=None):
         """capture is the scan in flight, which the strip and speed line show."""
