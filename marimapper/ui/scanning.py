@@ -227,7 +227,7 @@ class Scanning:
         if event.moved and event.moved_by is None:
             question = (
                 f"At the end of {name}, the LED it checks for movement could "
-                f"not be found again, so the camera may have moved."
+                f"not be found again, so the camera may have moved. "
                 f"Save it anyway?"
             )
         elif event.moved:

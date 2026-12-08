@@ -13,9 +13,9 @@
 
 ![](docs/images/reconstruct_with_normals_and_strips.png)
 
-The project above is [docs/examples/highbeam.marimapper](docs/examples/highbeam.marimapper).
-To open it, start Marimapper with `marimapper --projects path/to/docs/examples` and pick it under
-**Load previous project**.
+The project above is [highbeam.marimapper](docs/examples/highbeam.marimapper).
+To open it, download it into the folder Marimapper's welcome screen says your projects live in,
+restart Marimapper, and pick it under **Load previous project**.
 
 > [!CAUTION]
 > Exposure control is [not supported on mac](https://github.com/TheMariday/marimapper/issues/51)
@@ -36,7 +36,7 @@ Or if you're using Linux or Mac
 
 Once UV is installed, install Marimapper with
 
-`uv tool install git+https://github.com/TheMariday/marimapper`
+`uv tool install --python 3.12 git+https://github.com/TheMariday/marimapper`
 
 ## Step 1: Start a new project
 
@@ -106,8 +106,8 @@ There are two things that are critical for getting a good scan: Scene setup and 
 
 Once you have a camera and backend connected, place the camera in front of your leds and press **Configure**
 
-This window will cause the backend to flash a particular LED, 
-adjust the camera settings until the scene is dark and the LED is detected when it's on by a small cross.
+This window will cause the backend to flash a particular LED. 
+Lower the **Exposure** until the scene is dark, then set the **Threshold** so the blinking LED is the only thing marked with a small cross.
 
 If LED 0 isn't in view, you can change it to one that is.
 
@@ -138,6 +138,36 @@ The 3D CSV's columns are `index,x,y,z,xn,yn,zn,error`, and the zip holds one `in
 
 Keep in mind that the **File** tab will only show you export options for whatever backend you've selected in the **Capture** tab.
 
+# Feedback
+
+I would really love to hear what you think and if you have any bugs or improvements, 
+please raise them [on this repo's issues page](https://github.com/TheMariday/marimapper/issues)
+or drop me a line on [Telegram](https://t.me/themariday).
+
+# Support & Credits
+
+If Marimapper has saved you some time, and you'd like to say thanks, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/themariday)
+or [sponsor me on GitHub](https://github.com/sponsors/TheMariday).
+
+The logo is set in the [Action Jackson](https://www.dafont.com/action-jackson.font) font by [Tom Murphy](http://fonts.tom7.com/)
+
+Thanks to everyone who has contributed to Marimapper:
+
+- [russss](https://github.com/russss)
+- [gunicsba](https://github.com/gunicsba)
+- [savdb](https://github.com/savdb)
+- [TGCFabian](https://github.com/TGCFabian)
+- All my beautiful community testers and anyone who's given me feedback <3 
+
+# Licensing
+
+The licensing on this is [GPLv3](LICENSE).
+
+The TLDR:
+- You **cannot** distribute without source reference (github.com/themariday/marimapper) 
+- You **cannot** distribute with **closed-source changes**
+
 # AI usage
 
 Ugh I hate how I have a section about this. Since 2026, AI has been used in this project.
@@ -152,35 +182,4 @@ day job to work on this fully by hand.
 One thing still stands, the responsibility of ensuring Marimapper's reliability and quality remains with humans, not a chatbot.
 
 If you would like to raise a PR with changes you do not understand, 
-then please raise it as a feature request so that it can be implemented inline with the goals of Marimapper.
-
-# Feedback
-
-I would really love to hear what you think and if you have any bugs or improvements, 
-please raise them [on this repo's issues page](https://github.com/TheMariday/marimapper/issues)
-or drop me a line on [Telegram](https://t.me/themariday).
-
-# Support
-
-If Marimapper has saved you some time, and you'd like to say thanks, you can
-[buy me a coffee on Ko-fi](https://ko-fi.com/themariday)
-or [sponsor me on GitHub](https://github.com/sponsors/TheMariday).
-
-# Licensing
-
-The licensing on this is [GPLv3](LICENSE).
-
-The TLDR:
-- You **cannot** distribute without source reference (github.com/themariday/marimapper) 
-- You **cannot** distribute with **closed-source changes**
-
-# Credits
-
-The logo is set in the [Action Jackson](https://www.dafont.com/action-jackson.font) font by [Tom Murphy](http://fonts.tom7.com/)
-
-Thanks to everyone who has contributed to Marimapper:
-
-- [russss](https://github.com/russss)
-- [gunicsba](https://github.com/gunicsba)
-- [savdb](https://github.com/savdb)
-- [TGCFabian](https://github.com/TGCFabian)
+then please raise it as a feature request so that it can be implemented in line with the goals of Marimapper.

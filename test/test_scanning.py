@@ -246,3 +246,12 @@ def test_the_session_s_stage_follows_the_capture_at_once(scanning):
         False,
         False,
     )
+
+
+def test_a_moved_scan_whose_led_was_lost_asks_in_a_sentence_each(scanning):
+    scanning.capture = Capture(view_id=0, name="x", led_ids=[0, 1])
+    scanning.detected(0, (0.5, 0.5))
+
+    scanning.finished(ScanFinished(0, kept=True, moved=True, moved_by=None))
+
+    assert "moved. Save it anyway?" in scanning.capture.question

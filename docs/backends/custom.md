@@ -56,7 +56,7 @@ class Backend:
 
 ## But my backend requires a library! Like `requests`! What do?
 
-UV: `uv tool install git+https://github.com/TheMariday/marimapper --with requests`
+UV: `uv tool install --python 3.12 git+https://github.com/TheMariday/marimapper --with requests`
 
 ## Want more?
 

@@ -308,15 +308,18 @@ class MMState(Project, Session):
 
     def load_json(self, data: dict) -> None:
         """Load the saved fields from data, all or nothing. Absent keys keep
-        their defaults, as a new project's do. There is no migration: a field
-        this version doesn't know raises."""
-        changes = {f.name: data[f.name] for f in fields(Project) if f.name in data}
+        their defaults, as a new project's do. Keys this version doesn't know,
+        at any depth, are left out: a project saved by a later version still
+        opens, without what that version added."""
+        changes = _known(Project, data)
         if "scans" in changes:
             changes["scans"] = [_scan_from_json(scan) for scan in changes["scans"]]
         if "camera" in changes:
-            changes["camera"] = CameraConfig(**changes["camera"])
+            changes["camera"] = CameraConfig(**_known(CameraConfig, changes["camera"]))
         if "map_transform" in changes:
-            changes["map_transform"] = Transform(**changes["map_transform"])
+            changes["map_transform"] = Transform(
+                **_known(Transform, changes["map_transform"])
+            )
 
         for name, value in changes.items():
             setattr(self, name, value)
@@ -328,7 +331,12 @@ def _scan_to_json(scan: Scan) -> dict:
     return data
 
 
+def _known(saved_as, data: dict) -> dict:
+    """The keys of data that are fields of the dataclass saved_as."""
+    return {f.name: data[f.name] for f in fields(saved_as) if f.name in data}
+
+
 def _scan_from_json(data: dict) -> Scan:
-    scan = Scan(**data)
+    scan = Scan(**_known(Scan, data))
     scan.detections = unpack_detections(data.get("detections", ""))
     return scan

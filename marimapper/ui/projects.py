@@ -5,6 +5,7 @@ written within SAVE_SOON_SECONDS; switching and quitting save at once.
 """
 
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -53,6 +54,14 @@ def scan_from(path: Path, view_id: int, taken_at: float | None = None) -> Scan:
     )
 
 
+def in_number_order(path: Path) -> list:
+    """Sorts led_map_2d_2.csv before led_map_2d_10.csv, as V3 numbered them."""
+    return [
+        (0, int(part), "") if part.isdigit() else (1, 0, part.lower())
+        for part in re.split(r"(\d+)", path.name)
+    ]
+
+
 def scans_from(directory) -> list:
     """Every 2D map in a directory, as scans numbered from zero without gaps."""
     directory = Path(directory)
@@ -61,7 +70,7 @@ def scans_from(directory) -> list:
 
     found = []
     last = None  # when the last one found is named for
-    for path in sorted(directory.glob("*.csv")):
+    for path in sorted(directory.glob("*.csv"), key=in_number_order):
         # files copied together share a time: a second after the last keeps
         # every name its own
         taken_at = path.stat().st_mtime

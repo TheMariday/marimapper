@@ -22,6 +22,15 @@ def test_views_are_numbered_in_order_whatever_the_files_are_called(tmp_path):
     assert [scan.view_id for scan in found] == [0, 1]
 
 
+def test_v3_maps_are_read_in_number_order_not_text_order(tmp_path):
+    for number in (10, 2, 1):
+        a_map(tmp_path / f"led_map_2d_{number}.csv", [f"{number},0.1,0.1"])
+
+    found = imports.scans_from(tmp_path)
+
+    assert [scan.detections[0].led_id for scan in found] == [1, 2, 10]
+
+
 def test_a_file_that_is_not_a_map_leaves_no_gap(tmp_path):
     a_map(tmp_path / "a.csv", ["0,0.1,0.1"])
     a_map(tmp_path / "b.csv", [])  # a header and nothing under it

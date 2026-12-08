@@ -18,6 +18,21 @@ This will launch marimapper with the offer to start a new `.marimapper` project 
 
 ![](images/import_from_v3.png)
 
-Side note, most if not all cli arguments have now moved to the UI, but do checkout what remains with `marimapper --help` 
-
 Then carry on from [Step 2 of the README](../README.md#step-2-connect-your-camera).
+
+## Where did my commands go?
+
+Everything now happens in the browser, so most of the command line has gone. `marimapper --help` shows what's left.
+
+| V3                                                   | V4                                                                         |
+|------------------------------------------------------|----------------------------------------------------------------------------|
+| `marimapper wled --server ...` (any backend)         | `marimapper`, then pick the backend and fill in its settings under **Backend** |
+| `marimapper custom my_backend.py`                    | `marimapper --custom-backend my_backend.py`                                |
+| `--dir`                                              | Projects live in one place, shown on the welcome screen. Use `--projects` to keep them elsewhere |
+| `--device`, `--exposure`, `--threshold`              | **Camera** and **Configure**                                               |
+| `--start`, `--end`                                   | The **LEDs** box under **Scan control**, e.g. `0-599`                      |
+| `--interpolation_max_fill`, `--interpolation_max_error`, `--camera_model` | The **Reconstruction** tab |
+| `--disable_movement_check`                           | **Movement tolerance** under **Scan control**                              |
+| `marimapper_check_camera`                            | **Camera**: pick it, **Connect**, and watch the preview                    |
+| `marimapper_check_backend`                           | **Connect**, then **Configure**: your chosen LED blinks                    |
+| `marimapper_upload_mapping_to_pixelblaze`            | **Upload Pixelblaze Map** under **File** → **Backend export**              |

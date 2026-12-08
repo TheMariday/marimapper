@@ -219,15 +219,24 @@ def test_a_project_that_fails_half_way_changes_nothing():
     assert state.to_json() == before
 
 
-def test_a_field_this_build_does_not_know_is_refused():
-    """No migration: a file from another version says so rather than half loading."""
+def test_a_field_this_build_does_not_know_is_left_out_at_any_depth():
+    """A project saved by a later version opens, without what it added."""
     state = MMState()
-    before = state.to_json()
 
-    with pytest.raises(TypeError, match="zoom"):
-        state.load_json({"name": "elsewhere", "camera": {"device": 2, "zoom": 9}})
+    state.load_json(
+        {
+            "name": "later",
+            "lighting": "moody",
+            "camera": {"device": 2, "zoom": 9},
+            "map_transform": {"scale": 2.0},
+            "scans": [{"view_id": 3, "label": "a", "colour": "red"}],
+        }
+    )
 
-    assert state.to_json() == before
+    assert state.name == "later"
+    assert state.camera.device == 2
+    assert state.map_transform == MMState().map_transform
+    assert [(scan.view_id, scan.label) for scan in state.scans] == [(3, "a")]
 
 
 def test_what_goes_wrong_reaches_the_caller():
