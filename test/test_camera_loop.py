@@ -629,3 +629,97 @@ def test_focus_and_gain_change_what_the_dark_picture_is_held_at():
     loop.set_dark(True)
     loop.read_settings()
     assert loop.wanted_exposure() == (4.0, None, 12)
+
+
+# ------------------------------------------------- ignoring steady lights
+
+
+class Lit(FakeCamera):
+    """A frame with a lamp in the corner, and an LED once something lights it."""
+
+    def __init__(self):
+        super().__init__()
+        self.led = False
+
+    def read(self):
+        import numpy as np
+
+        image = np.zeros((16, 16, 3), dtype=np.uint8)
+        image[0:3, 0:3] = 255  # the lamp, always on
+        if self.led:
+            image[8:11, 8:11] = 255
+        return image
+
+
+def test_a_reference_frame_leaves_only_new_light():
+    from marimapper.detector import find_led
+
+    camera = Lit()
+    reference = camera.read()
+    assert find_led(camera, 128) is not None, "the lamp alone is found"
+    assert find_led(camera, 128, None, reference) is None
+    camera.led = True
+    spot = find_led(camera, 128, None, reference)
+    assert spot is not None and spot.u > 0.5, "the LED, not the lamp"
+
+
+def test_a_steady_light_fails_the_scan_unless_it_is_to_be_ignored():
+    from marimapper.detector import Spot
+
+    for ignore, expected in ((False, [ScanFailed()]), (True, None)):
+        loop = CameraLoop(
+            Lit(),
+            dark_exposure=4.0,
+            threshold=128,
+            frame_queue=FrameQueue(),
+            ignore_steady_lights=ignore,
+        )
+        said = Said()
+        loop.add_output_queue(said)
+        loop.look = lambda *_: Spot(0.5, 0.5)
+        loop.wait_for_darkness = lambda *_: True
+
+        loop.run_scan(loop._camera, None, None, [0], 7, False, Backend())
+
+        if expected is not None:
+            assert said.said == expected
+        else:
+            assert kinds(said) == ["found", "done"]
+
+
+def test_each_led_is_looked_for_against_a_picture_taken_before_it_lit():
+    from marimapper.detector import Spot
+
+    camera = Lit()
+    loop = CameraLoop(
+        camera,
+        dark_exposure=4.0,
+        threshold=128,
+        frame_queue=FrameQueue(),
+        ignore_steady_lights=True,
+    )
+    loop.add_output_queue(Said())
+    references = []
+
+    def look(_cam, _display, _timeout, reference):
+        references.append(reference)
+        return Spot(0.5, 0.5)
+
+    loop.look = look
+    loop.wait_for_darkness = lambda *_: True
+
+    loop.run_scan(camera, None, None, [0, 1], 7, False, Backend())
+
+    assert len(references) == 2
+    assert all(reference is not None for reference in references)
+    assert references[0] is not references[1], "one picture for the whole scan"
+
+
+def test_steady_lights_count_unless_asked_and_the_switch_reaches_the_loop(loop):
+    running, _camera = loop
+    assert running._ignore_steady_lights is False
+    running.set_ignore_steady_lights(True)
+    deadline = time.time() + PATIENCE
+    while not running._ignore_steady_lights and time.time() < deadline:
+        time.sleep(0.01)
+    assert running._ignore_steady_lights is True

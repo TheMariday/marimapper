@@ -27,6 +27,8 @@ class CameraSpec:
     # the scanning picture's focus (None: autofocus) and gain
     focus: int | None = 0
     gain: int = 0
+    # subtract a picture taken before each LED lights: only new light counts
+    ignore_steady_lights: bool = False
 
 
 @dataclass

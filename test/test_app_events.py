@@ -610,6 +610,9 @@ class Hardware:
     def set_gain(self, value):
         self.gain = value
 
+    def set_ignore_steady_lights(self, on):
+        self.ignore_steady_lights = on
+
     # enough of a pipeline for a tick to pass through
     def poll(self):
         return []
@@ -778,6 +781,41 @@ def test_cancel_puts_focus_and_gain_back_too(app):
     camera = app.state.camera
     assert (camera.autofocus, camera.focus, camera.gain) == (False, 0, 0)
     assert (hardware.focus, hardware.gain) == (0, 0)
+
+
+def test_cancel_puts_ignoring_steady_lights_back_too(app):
+    hardware = configurable(app)
+    app.configure.start(a_browser())
+    app.configure.set_ignore_steady_lights(True)
+    assert app.state.camera.ignore_steady_lights is True
+    assert hardware.ignore_steady_lights is True
+
+    app.configure.cancel()
+
+    assert app.state.camera.ignore_steady_lights is False
+    assert hardware.ignore_steady_lights is False
+
+
+def test_a_camera_opens_ignoring_steady_lights_only_when_the_project_says(app):
+    assert app.cameras.spec(app.state.camera).ignore_steady_lights is False
+    app.cameras.change(ignore_steady_lights=True)
+    assert app.cameras.spec(app.state.camera).ignore_steady_lights is True
+
+
+def test_ignoring_steady_lights_is_saved_and_older_projects_load_without_it():
+    from marimapper.ui.state import MMState
+
+    state = MMState()
+    state.camera.ignore_steady_lights = True
+    saved = state.to_json()
+    loaded = MMState()
+    loaded.load_json(saved)
+    assert loaded.camera.ignore_steady_lights is True
+
+    del saved["camera"]["ignore_steady_lights"]  # saved before it existed
+    older = MMState()
+    older.load_json(saved)
+    assert older.camera.ignore_steady_lights is False
 
 
 def test_a_camera_opens_with_the_project_s_focus_and_gain(app):

@@ -153,6 +153,7 @@ def sweep_until(
     when_lit=None,
     afterwards=None,
     lose_off=(),
+    ignore_steady_lights=False,
 ):
     """As sweep, but done at also_stop_at too: a scan that fails says so
     instead of finishing. when_lit is handed the camera loop and returns
@@ -164,6 +165,7 @@ def sweep_until(
         dark_exposure=4.0,
         threshold=128,
         frame_queue=FrameQueue(),
+        ignore_steady_lights=ignore_steady_lights,
     )
     strip = Strip(
         world,
@@ -320,6 +322,41 @@ def test_something_bright_before_the_scan_starts_stops_it_failing_loudly():
     said = sweep_until(world, [0, 1, 2], ScanFailed)
 
     assert ScanFailed() in said
+
+
+def test_a_steady_light_is_ignored_when_asked_and_every_led_found_where_it_is():
+    """A window or a lamp in view: only light new since each LED was lit counts."""
+    world = World(POSITIONS)
+    world.glare = (0.1, 0.9)
+
+    said = sweep_until(world, [0, 1, 2], ScanFailed, ignore_steady_lights=True)
+
+    seen = found(said)
+    assert sorted(seen) == [0, 1, 2]
+    for led_id, (u, v) in POSITIONS.items():
+        assert seen[led_id] == pytest.approx((u, v), abs=2 / SIZE)
+    assert said[-1] == DONE
+
+
+def test_ignoring_steady_lights_still_finds_an_led_that_will_not_go_out(monkeypatch):
+    """The picture is taken before each LED lights, so one that stays lit is
+    new light, and still stops the scan rather than being recorded again."""
+    from marimapper.workers import camera_loop
+
+    monkeypatch.setattr(camera_loop, "DARKNESS_TIMEOUT_SECONDS", 0.2)
+    world = World(POSITIONS)
+    stays = {1: lambda: setattr(world, "glare", POSITIONS[1])}
+
+    said = sweep_until(
+        world,
+        [0, 1, 2],
+        ScanFailed,
+        when_lit=lambda _c: stays,
+        ignore_steady_lights=True,
+    )
+
+    assert sorted(found(said)) == [0]
+    assert isinstance(said[-1], ScanFailed)
 
 
 def test_an_led_that_stays_lit_is_given_up_on_rather_than_waited_for(monkeypatch):

@@ -43,6 +43,7 @@ class Cameras:
             fourcc=fourcc,
             focus=camera.dark_focus(),
             gain=int(camera.gain),
+            ignore_steady_lights=bool(camera.ignore_steady_lights),
         )
 
     def wanted(self):
@@ -181,6 +182,11 @@ class Cameras:
         """Saved, and handed to the open camera without reopening it."""
         self.change(gain=gain)
         self._pipeline.set_gain(gain)
+
+    def set_ignore_steady_lights(self, on: bool) -> None:
+        """Saved, and handed to the open camera without reopening it."""
+        self.change(ignore_steady_lights=on)
+        self._pipeline.set_ignore_steady_lights(on)
 
     def set_dark(self, on: bool) -> None:
         self._state.camera_dark = on
