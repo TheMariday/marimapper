@@ -30,13 +30,13 @@ Once UV is installed, install Marimapper with
 
 To launch Marimapper, open a terminal and type `marimapper`, followed by enter.
 
-**Open Glowstick Example** opens a finished map, no camera or LEDs needed.
+The first time you launch it, **Open Glowstick Example** on the welcome screen opens a finished map, no camera or LEDs needed.
 
 Coming back to Marimapper after a while? See the [V3 to V4 migration guide](docs/V3_to_V4_migration.md).
 
 ## Step 2: Connect your camera
 
-Now you've had a look around, start a new project from the **File** tab.
+Now you've had a look around, start a new project: on the **File** tab press **Projects**, then **New Project**.
 
 On the **Capture** tab, pick your webcam from the **Camera** dropdown and press **Connect**.
 
