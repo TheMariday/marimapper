@@ -13,8 +13,8 @@
 
 ![](docs/images/reconstruct_with_normals_and_strips.png)
 
-The project above is [docs/highbeam_example/highbeam.marimapper](docs/examples/highbeam.marimapper).
-To open it, start Marimapper with `marimapper --projects path/to/highbeam_example` and pick it under
+The project above is [docs/examples/highbeam.marimapper](docs/examples/highbeam.marimapper).
+To open it, start Marimapper with `marimapper --projects path/to/docs/examples` and pick it under
 **Load previous project**.
 
 > [!CAUTION]
@@ -49,7 +49,7 @@ Want to look around first? **Open Glowstick Example** opens a finished map, no c
 > [!NOTE]
 > Your project is saved automatically
 
-Coming back to marimapper after a while? from V3? See the [V3 to V4 migration guide](docs/V3_to_V4_migration.md).
+Coming back to Marimapper after a while? See the [V3 to V4 migration guide](docs/V3_to_V4_migration.md).
 
 ## Step 2: Connect your camera
 
@@ -104,7 +104,7 @@ There are two things that are critical for getting a good scan: Scene setup and 
 
 ## Step 5: Configure
 
-Once you have a camera and backend connected, place the camera infront of your leds and press **Configure**
+Once you have a camera and backend connected, place the camera in front of your leds and press **Configure**
 
 This window will cause the backend to flash a particular LED, 
 adjust the camera settings until the scene is dark and the LED is detected when it's on by a small cross.
@@ -114,7 +114,7 @@ If LED 0 isn't in view, you can change it to one that is.
 > [!IMPORTANT]
 > The entire reconstruction process hinges on the scans being correct, 
 > so if your camera is struggling to detect your LED, 
-> adjust your scene and settings until it's reliable,
+> adjust your scene and settings until it's reliable.
 
 ## Step 6: [It's time to thunderize!](https://youtu.be/-5KJiHc3Nuc?t=121)
 
@@ -133,6 +133,8 @@ It will start out looking a bit funky but should resolve as you add more scans.
 You can export your project as a CSV of 3D positions, 
 zip of 2D detections or 
 even upload it straight to your backend if it supports that!
+
+The 3D CSV's columns are `index,x,y,z,xn,yn,zn,error`, and the zip holds one `index,u,v` CSV per enabled scan.
 
 Keep in mind that the **File** tab will only show you export options for whatever backend you've selected in the **Capture** tab.
 
@@ -154,10 +156,9 @@ then please raise it as a feature request so that it can be implemented inline w
 
 # Feedback
 
-I would really love to hear what you think and if you have any bugs or improvements, please raise them here or drop me a
-line on [Telegram](https://t.me/themariday).
-
-You can also raise issues [on this repo's issues page](https://github.com/TheMariday/marimapper/issues)
+I would really love to hear what you think and if you have any bugs or improvements, 
+please raise them [on this repo's issues page](https://github.com/TheMariday/marimapper/issues)
+or drop me a line on [Telegram](https://t.me/themariday).
 
 # Support
 

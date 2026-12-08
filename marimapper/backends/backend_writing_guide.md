@@ -16,8 +16,8 @@
 - Want a nicer name in the dropdown than your file's? Give the class one: `name = "Ceiling rig"`
 - Marimapper doesn't know how many LEDs you've got, so it lights whatever's typed in the LEDs box.
   Making sure your controller has them is down to you
-- Something wrong in `__init__`, like a controller that isn't there? Raise a `RuntimeError` saying what's wrong,
-  and it'll pop up in the browser when someone presses **Connect**
+- Something wrong in `__init__`, like a controller that isn't there? Raise an exception saying what's wrong,
+  like a `RuntimeError` or `ConnectionError`, and its message will pop up in the browser when someone presses **Connect**
 
 ## Uploading a map
 

@@ -12,4 +12,4 @@ Once you've checked your WLED setup is talking nicely with Marimapper, you can g
 
 More info about WLED can be found [here](https://kno.wled.ge/)
 
-Few, that was a short tutorial. Treat yourself to a biscuit for all your hard work!
+Phew, that was a short tutorial. Treat yourself to a biscuit for all your hard work!

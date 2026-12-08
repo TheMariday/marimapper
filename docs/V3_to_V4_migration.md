@@ -10,7 +10,7 @@ Upgrading from V3 to V4 is easy as pie. Firstly, update Marimapper with
 
 The big change that will affect you is that Marimapper no longer stores individual CSVs, but instead uses `.marimapper` files.
 
-Migrate your project by launching Marimapper by pointing marimapper to wherever your stored your scan's CSV's using the below command:
+Migrate your project by launching Marimapper pointed at wherever you stored your scans' CSVs:
 
 `marimapper --import-from /path/to/your/csvs`
 
