@@ -111,6 +111,28 @@ def test_absent_keys_fall_back_to_defaults():
     assert state.scans == []
 
 
+def test_absent_keys_do_not_keep_the_last_project_s_values():
+    """A project saved before a setting existed opened with whatever the
+    project before it had chosen: the tractor came up filling gaps curved."""
+    state = MMState()
+    state.load_json(
+        {
+            "name": "glowstick",
+            "gap_shape": "curved",
+            "led_fill": 9,
+            "show_normals": True,
+        }
+    )
+
+    state.load_json({"name": "tractor"})
+
+    fresh = MMState()
+    assert state.name == "tractor"
+    assert state.gap_shape == fresh.gap_shape == "straight"
+    assert state.led_fill == fresh.led_fill
+    assert state.show_normals is fresh.show_normals is False
+
+
 def test_a_fresh_state_owes_a_redraw():
     # it has never been drawn, so it is owed one
     assert MMState().dirty()

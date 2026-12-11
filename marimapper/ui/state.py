@@ -308,11 +308,13 @@ class MMState(Project, Session):
         return data
 
     def load_json(self, data: dict) -> None:
-        """Load the saved fields from data, all or nothing. Absent keys keep
-        their defaults, as a new project's do. Keys this version doesn't know,
-        at any depth, are left out: a project saved by a later version still
-        opens, without what that version added."""
-        changes = _known(Project, data)
+        """Load the saved fields from data, all or nothing. Absent keys take
+        their defaults, as a new project's do, rather than keeping what the
+        project open before had: a project saved before a setting existed
+        would otherwise inherit it. Keys this version doesn't know, at any
+        depth, are left out: a project saved by a later version still opens,
+        without what that version added."""
+        changes = _known(Project, {**MMState().to_json(), **data})
         if "scans" in changes:
             changes["scans"] = [_scan_from_json(scan) for scan in changes["scans"]]
         if "camera" in changes:
