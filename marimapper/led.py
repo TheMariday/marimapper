@@ -33,13 +33,10 @@ GAP_SHAPES = (STRAIGHT, CURVED)
 CURVE_SAMPLES = 200
 # halvings in the search for the handle that gives a curve its length
 CURVE_SEARCH_STEPS = 40
-# a gap whose strip arrives and leaves within this of its chord ran straight:
-# jitter makes a straight strip's spacing look a touch long, and a curve
-# taking up that slack would bulge
-STRAIGHT_ENOUGH_DEG = 10.0
-# a gap wider than its strip's spacing allows is a corner only if the strip
-# turns at least this much into or out of it: less, and it's a step or jitter
-CORNER_DEG = 20.0
+# a strip arriving and leaving within this of its gap's chord is not bent to
+# the strip's length: jitter makes a straight strip's spacing look a touch
+# long, and a curve taking up that slack would bulge. It follows an arc instead
+NEARLY_STRAIGHT_DEG = 10.0
 
 
 @dataclass(frozen=True)
@@ -349,7 +346,7 @@ def fill_gaps(
         start, end = led_map.positions[row], led_map.positions[row + 1]
         arriving, leaving = gap_ends(led_map, row, joined)
         length = spacing_at[row] * (missing + 1)
-        if shape == CURVED and (arriving is not None or leaving is not None):
+        if shape == CURVED:
             positions.extend(
                 curve_between(start, end, arriving, leaving, length, missing)
             )
@@ -411,43 +408,39 @@ def gap_ends(led_map: LedMap, row: int, joined: set) -> tuple:
 def curve_between(start, end, arriving, leaving, length, missing: int) -> np.ndarray:
     """(missing, 3): LEDs evenly along a cubic Bezier from start to end,
     leaving start the way the strip arrives and reaching end the way it
-    leaves, with handles as long as make the curve as long as the strip
-    between them should be. A side with no direction leaves along the chord.
+    leaves. A side with no direction leaves along the chord, so a gap with
+    none either side comes out straight: the one time a curve is a line.
 
-    The strip's length is usually the one thing known for sure about the gap,
-    so the curve takes up exactly that. Where the chord is already longer,
-    the strip ran further between these LEDs than between its others (round
-    a panel's corner, say), and its length says nothing: the handles follow
-    a circular arc through the turn instead, if the strip turns enough at
-    either end to be a corner. A strip arriving and leaving along the chord
-    ran straight, and is filled straight."""
+    The handles are as long as make the curve as long as the strip between
+    the ends should be, where that can be done: the strip's length is the one
+    thing known for sure about the gap. Where it can't (the chord already that
+    long, as round a panel's corner where the wire runs longer between pixels;
+    a turn too sharp to stretch that far) or shouldn't (a strip running nearly
+    along the chord, whose length jitter has stretched), they follow a
+    circular arc through the turn instead."""
     chord = end - start
-    shares = np.arange(1, missing + 1) / (missing + 1)
-    arriving = _unit(chord) if arriving is None else arriving
-    leaving = _unit(chord) if leaving is None else leaving
-    straight_enough = np.cos(np.radians(STRAIGHT_ENOUGH_DEG))
     across = _unit(chord)
-    if min(np.dot(arriving, across), np.dot(leaving, across)) >= straight_enough:
-        return start + shares[:, None] * chord
-
+    arriving = across if arriving is None else arriving
+    leaving = across if leaving is None else leaving
+    shares = np.arange(1, missing + 1) / (missing + 1)
     s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
-    if np.linalg.norm(chord) >= length:
-        if min(np.dot(arriving, across), np.dot(leaving, across)) > np.cos(
-            np.radians(CORNER_DEG)
-        ):
-            return start + shares[:, None] * chord
-        reach = arc_reach(np.linalg.norm(chord), arriving, leaving)
-        controls = (start, start + arriving * reach, end - leaving * reach, end)
-        run = _run_along(_bezier(controls, s))
-        return _bezier(controls, np.interp(shares * run[-1], run, s))
 
     def measured(reach):
         controls = (start, start + arriving * reach, end - leaving * reach, end)
         return controls, _run_along(_bezier(controls, s))
 
+    nearly_straight = min(np.dot(arriving, across), np.dot(leaving, across)) >= (
+        np.cos(np.radians(NEARLY_STRAIGHT_DEG))
+    )
+    if (
+        nearly_straight
+        or np.linalg.norm(chord) >= length
+        or measured(length)[1][-1] < length
+    ):
+        controls, run = measured(arc_reach(np.linalg.norm(chord), arriving, leaving))
+        return _bezier(controls, np.interp(shares * run[-1], run, s))
+
     low, high = 0.0, length
-    if measured(high)[1][-1] < length:  # can't be bent that long: leave it
-        return start + shares[:, None] * chord
     for _ in range(CURVE_SEARCH_STEPS):
         middle = (low + high) / 2
         if measured(middle)[1][-1] < length:
