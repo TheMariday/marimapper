@@ -332,6 +332,27 @@ def test_a_gap_already_as_long_as_the_strip_is_filled_straight():
         assert np.allclose(curved[led_id], straight[led_id])
 
 
+def test_a_corner_wider_than_the_strip_s_spacing_still_curves():
+    """Round a panel's corner the wire runs longer between pixels, so the
+    chord is longer than the spacing says the strip is: its length can't size
+    the curve, but the turn still can. A square corner at (5.8, 0): ids 0-4
+    along x, 6-10 up y, 1 apart, and LED 5 missing round it."""
+    seen = {i: (float(i), 0.0, 0.0) for i in range(5)}
+    seen.update({i: (5.8, 1.2 + (i - 6), 0.0) for i in range(6, 11)})
+    corner = np.array([5.8, 0.0, 0.0])
+    middle = (np.array(seen[4]) + np.array(seen[6])) / 2
+    assert np.linalg.norm(np.subtract(seen[6], seen[4])) > 2, "wider than 2 spacings"
+
+    straight = filled_positions(fill_gaps(LedMap.of(seen)))
+    curved = filled_positions(fill_gaps(LedMap.of(seen), shape=CURVED))
+
+    assert sorted(curved) == sorted(straight) == [5]
+    assert np.allclose(straight[5], middle)
+    # bowed out from the chord towards the corner, as the strip went
+    out = (corner - middle) / np.linalg.norm(corner - middle)
+    assert np.dot(curved[5] - middle, out) > 0.3
+
+
 def test_a_strip_running_straight_through_a_gap_is_not_bent_to_take_up_slack():
     """Jitter makes a straight strip's spacing look a touch long; a curve
     taking that up would bulge out of line."""

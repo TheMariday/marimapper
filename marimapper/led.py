@@ -37,6 +37,9 @@ CURVE_SEARCH_STEPS = 40
 # jitter makes a straight strip's spacing look a touch long, and a curve
 # taking up that slack would bulge
 STRAIGHT_ENOUGH_DEG = 10.0
+# a gap wider than its strip's spacing allows is a corner only if the strip
+# turns at least this much into or out of it: less, and it's a step or jitter
+CORNER_DEG = 20.0
 
 
 @dataclass(frozen=True)
@@ -411,27 +414,36 @@ def curve_between(start, end, arriving, leaving, length, missing: int) -> np.nda
     leaves, with handles as long as make the curve as long as the strip
     between them should be. A side with no direction leaves along the chord.
 
-    The strip's length is the one thing known for sure about the gap, so the
-    curve takes up exactly that. Where the chord is already that long there
-    is no slack to bend, and the gap is filled straight."""
+    The strip's length is usually the one thing known for sure about the gap,
+    so the curve takes up exactly that. Where the chord is already longer,
+    the strip ran further between these LEDs than between its others (round
+    a panel's corner, say), and its length says nothing: the handles follow
+    a circular arc through the turn instead, if the strip turns enough at
+    either end to be a corner. A strip arriving and leaving along the chord
+    ran straight, and is filled straight."""
     chord = end - start
     shares = np.arange(1, missing + 1) / (missing + 1)
-    if np.linalg.norm(chord) >= length:
-        return start + shares[:, None] * chord
-
     arriving = _unit(chord) if arriving is None else arriving
     leaving = _unit(chord) if leaving is None else leaving
     straight_enough = np.cos(np.radians(STRAIGHT_ENOUGH_DEG))
     across = _unit(chord)
     if min(np.dot(arriving, across), np.dot(leaving, across)) >= straight_enough:
         return start + shares[:, None] * chord
+
     s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
+    if np.linalg.norm(chord) >= length:
+        if min(np.dot(arriving, across), np.dot(leaving, across)) > np.cos(
+            np.radians(CORNER_DEG)
+        ):
+            return start + shares[:, None] * chord
+        reach = arc_reach(np.linalg.norm(chord), arriving, leaving)
+        controls = (start, start + arriving * reach, end - leaving * reach, end)
+        run = _run_along(_bezier(controls, s))
+        return _bezier(controls, np.interp(shares * run[-1], run, s))
 
     def measured(reach):
         controls = (start, start + arriving * reach, end - leaving * reach, end)
-        points = _bezier(controls, s)
-        steps = np.linalg.norm(np.diff(points, axis=0), axis=1)
-        return controls, np.concatenate([[0.0], np.cumsum(steps)])
+        return controls, _run_along(_bezier(controls, s))
 
     low, high = 0.0, length
     if measured(high)[1][-1] < length:  # can't be bent that long: leave it
@@ -445,6 +457,22 @@ def curve_between(start, end, arriving, leaving, length, missing: int) -> np.nda
 
     controls, run = measured((low + high) / 2)
     return _bezier(controls, np.interp(shares * run[-1], run, s))
+
+
+def arc_reach(chord: float, arriving, leaving) -> float:
+    """How long a cubic Bezier's handles are to follow a circular arc that
+    turns from arriving to leaving across this chord: a third of the chord
+    when they turn the same way."""
+    turn = np.arccos(np.clip(np.dot(arriving, leaving), -1.0, 1.0))
+    if turn < 1e-6:
+        return chord / 3
+    return chord * (4 / 3) * np.tan(turn / 4) / (2 * np.sin(turn / 2))
+
+
+def _run_along(points: np.ndarray) -> np.ndarray:
+    """How far along points each one is, from the first."""
+    steps = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    return np.concatenate([[0.0], np.cumsum(steps)])
 
 
 def _bezier(controls, s: np.ndarray) -> np.ndarray:
