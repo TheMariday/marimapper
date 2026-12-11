@@ -308,6 +308,46 @@ def test_a_curved_fill_spaces_its_leds_evenly_along_the_curve():
     assert np.ptp(steps) < 0.01, steps
 
 
+def test_a_curved_fill_is_as_long_as_the_strip_should_be():
+    """Three LEDs missing: four spacings of strip between the gap's ends."""
+    seen = {i: p for i, p in round_a_circle(range(10)).items() if i not in (4, 5, 6)}
+
+    led_map = fill_gaps(LedMap.of(seen), shape=CURVED)
+
+    run = led_map.positions[3:8]
+    assert np.linalg.norm(np.diff(run, axis=0), axis=1).sum() == pytest.approx(
+        4.0, rel=0.01
+    )
+
+
+def test_a_gap_already_as_long_as_the_strip_is_filled_straight():
+    """No slack to bend: the strip ran straight across it."""
+    seen = {i: (float(i), 0.1 * (i > 5), 0.0) for i in range(10) if i not in (4, 5)}
+    seen[6] = (6.2, 0.0, 0.0)  # a touch further than three spacings on
+
+    straight = filled_positions(fill_gaps(LedMap.of(seen)))
+    curved = filled_positions(fill_gaps(LedMap.of(seen), shape=CURVED))
+
+    for led_id in straight:
+        assert np.allclose(curved[led_id], straight[led_id])
+
+
+def test_a_strip_running_straight_through_a_gap_is_not_bent_to_take_up_slack():
+    """Jitter makes a straight strip's spacing look a touch long; a curve
+    taking that up would bulge out of line."""
+    # either side a few degrees off the gap's line, both towards the same
+    # side of it as jitter can leave them, and a little short across it
+    seen = {i: (float(i), -0.12 * (3 - i), 0.0) for i in range(4)}  # 7 degrees
+    seen.update({i: (i - 0.05, -0.12 * (i - 6), 0.0) for i in range(6, 10)})
+
+    straight = filled_positions(fill_gaps(LedMap.of(seen)))
+    curved = filled_positions(fill_gaps(LedMap.of(seen), shape=CURVED))
+
+    assert sorted(curved) == [4, 5]
+    for led_id in straight:
+        assert np.allclose(curved[led_id], straight[led_id])
+
+
 def test_a_curved_fill_of_a_straight_strip_is_straight():
     seen = {i: (float(i), 0.0, 0.0) for i in range(10) if i not in (4, 5, 6)}
 

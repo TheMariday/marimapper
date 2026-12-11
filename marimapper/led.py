@@ -29,8 +29,14 @@ MAX_STRIP_DISTANCE = 1.50
 STRAIGHT = "straight"
 CURVED = "curved"
 GAP_SHAPES = (STRAIGHT, CURVED)
-# points along a curve, for spacing its LEDs evenly along its length
+# points along a curve, for measuring it and spacing its LEDs along it
 CURVE_SAMPLES = 200
+# halvings in the search for the handle that gives a curve its length
+CURVE_SEARCH_STEPS = 40
+# a gap whose strip arrives and leaves within this of its chord ran straight:
+# jitter makes a straight strip's spacing look a touch long, and a curve
+# taking up that slack would bulge
+STRAIGHT_ENOUGH_DEG = 10.0
 
 
 @dataclass(frozen=True)
@@ -330,6 +336,7 @@ def fill_gaps(
     if shape not in GAP_SHAPES:
         raise ValueError(f"no gap shape {shape!r}: {', '.join(GAP_SHAPES)}")
     joined = set(strip_pairs(led_map).tolist())
+    spacing_at = dict(zip(candidates.tolist(), expected.tolist(), strict=True))
 
     ids, positions, errors, seen = [], [], [], []
     for row in fillable:
@@ -337,9 +344,12 @@ def fill_gaps(
         fractions = np.arange(1, missing + 1) / (missing + 1)
         ids.extend(led_map.ids[row] + np.arange(1, missing + 1))
         start, end = led_map.positions[row], led_map.positions[row + 1]
-        if shape == CURVED:
-            arriving, leaving = gap_ends(led_map, row, joined)
-            positions.extend(curve_between(start, end, arriving, leaving, missing))
+        arriving, leaving = gap_ends(led_map, row, joined)
+        length = spacing_at[row] * (missing + 1)
+        if shape == CURVED and (arriving is not None or leaving is not None):
+            positions.extend(
+                curve_between(start, end, arriving, leaving, length, missing)
+            )
         else:
             positions.extend(start + fractions[:, None] * (end - start))
         errors.extend(
@@ -376,48 +386,64 @@ def strip_pairs(led_map: LedMap) -> np.ndarray:
 def gap_ends(led_map: LedMap, row: int, joined: set) -> tuple:
     """Which way the strip arrives at a gap starting after this row, and
     leaves the row after it, from the LEDs outside the gap: two on a side
-    give a quadratic's slope, which doesn't lag a bend as one step does. With
-    none on a side, the gap's own chord."""
+    give a quadratic's slope, which doesn't lag a bend as one step does.
+    None for a side with no strip outside the gap."""
     p = led_map.positions
-    chord = _unit(p[row + 1] - p[row])
+    arriving = leaving = None
 
     if row - 2 in joined and row - 1 in joined:
         arriving = _unit(3 * p[row] - 4 * p[row - 1] + p[row - 2])
     elif row - 1 in joined:
         arriving = _unit(p[row] - p[row - 1])
-    else:
-        arriving = chord
 
     after = row + 1
     if after in joined and after + 1 in joined:
         leaving = _unit(-3 * p[after] + 4 * p[after + 1] - p[after + 2])
     elif after in joined:
         leaving = _unit(p[after + 1] - p[after])
-    else:
-        leaving = chord
 
     return arriving, leaving
 
 
-def curve_between(start, end, arriving, leaving, missing: int) -> np.ndarray:
+def curve_between(start, end, arriving, leaving, length, missing: int) -> np.ndarray:
     """(missing, 3): LEDs evenly along a cubic Bezier from start to end,
     leaving start the way the strip arrives and reaching end the way it
-    leaves. Its handles are sized so it follows a circular arc through that
-    turn; evenly along its length, as a Bezier's own steps bunch on a bend."""
-    chord = np.linalg.norm(end - start)
-    turn = np.arccos(np.clip(np.dot(arriving, leaving), -1.0, 1.0))
-    if turn < 1e-6:
-        reach = chord / 3
-    else:
-        reach = chord * (4 / 3) * np.tan(turn / 4) / (2 * np.sin(turn / 2))
-    controls = (start, start + arriving * reach, end - leaving * reach, end)
+    leaves, with handles as long as make the curve as long as the strip
+    between them should be. A side with no direction leaves along the chord.
 
-    s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
-    points = _bezier(controls, s)
-    run = np.concatenate(
-        [[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
-    )
+    The strip's length is the one thing known for sure about the gap, so the
+    curve takes up exactly that. Where the chord is already that long there
+    is no slack to bend, and the gap is filled straight."""
+    chord = end - start
     shares = np.arange(1, missing + 1) / (missing + 1)
+    if np.linalg.norm(chord) >= length:
+        return start + shares[:, None] * chord
+
+    arriving = _unit(chord) if arriving is None else arriving
+    leaving = _unit(chord) if leaving is None else leaving
+    straight_enough = np.cos(np.radians(STRAIGHT_ENOUGH_DEG))
+    across = _unit(chord)
+    if min(np.dot(arriving, across), np.dot(leaving, across)) >= straight_enough:
+        return start + shares[:, None] * chord
+    s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
+
+    def measured(reach):
+        controls = (start, start + arriving * reach, end - leaving * reach, end)
+        points = _bezier(controls, s)
+        steps = np.linalg.norm(np.diff(points, axis=0), axis=1)
+        return controls, np.concatenate([[0.0], np.cumsum(steps)])
+
+    low, high = 0.0, length
+    if measured(high)[1][-1] < length:  # can't be bent that long: leave it
+        return start + shares[:, None] * chord
+    for _ in range(CURVE_SEARCH_STEPS):
+        middle = (low + high) / 2
+        if measured(middle)[1][-1] < length:
+            low = middle
+        else:
+            high = middle
+
+    controls, run = measured((low + high) / 2)
     return _bezier(controls, np.interp(shares * run[-1], run, s))
 
 
