@@ -4,6 +4,11 @@ not worth taking the UI down with.
 `reconstruct` is a pure function of its inputs. `solver()` is the one-worker
 pool it runs in: a request is a submit, its answer a Future, and a worker
 that dies is a `BrokenProcessPool` on that Future rather than a silence.
+
+colmap's solve is most of the time a reconstruction takes, and changing how
+gaps are filled doesn't change it: the worker keeps its last one, and solves
+again only when what colmap is given changes. colmap is seeded, so the solve
+kept is the one it would make again.
 """
 
 import multiprocessing
@@ -13,10 +18,22 @@ from dataclasses import dataclass
 from multiprocessing import get_logger
 
 from marimapper.database_populator import CAMERA_MODELS, DEFAULT_CAMERA_MODEL
-from marimapper.led import LED2D, LedMap, add_normals, fill_gaps, recenter, rescale
+from marimapper.led import (
+    LED2D,
+    STRAIGHT,
+    LedMap,
+    add_orientations,
+    fill_gaps,
+    recenter,
+    rescale,
+)
 from marimapper.sfm import sfm
 
 logger = get_logger()
+
+# (what colmap was given, the rescaled map it made): this process's last solve.
+# One worker, one request at a time, so nothing else touches it
+_last_solve: tuple = (None, None)
 
 
 @dataclass
@@ -24,6 +41,7 @@ class ReconstructRequest:
     leds_2d: list
     interpolation_max_fill: int = 5
     interpolation_max_error: float = 0.2
+    gap_shape: str = STRAIGHT
 
 
 def reconstruct(
@@ -32,16 +50,38 @@ def reconstruct(
     camera_fov: int = 60,
     interpolation_max_fill: int = 5,
     interpolation_max_error: float = 0.2,
+    gap_shape: str = STRAIGHT,
 ) -> LedMap:
     """Turn a set of 2D detections into a 3D map: a pure function of its inputs."""
-    led_map = rescale(sfm(leds_2d, camera_model=camera_model, camera_fov=camera_fov))
+    led_map = solved(leds_2d, camera_model, camera_fov)
     led_map = fill_gaps(
         led_map,
         min_distance=1 - interpolation_max_error,
         max_distance=1 + interpolation_max_error,
         max_missing=interpolation_max_fill,
+        shape=gap_shape,
     )
-    return add_normals(recenter(led_map))
+    return add_orientations(recenter(led_map))
+
+
+def solved(leds_2d: list[LED2D], camera_model: str, camera_fov: int) -> LedMap:
+    """colmap's map, rescaled: the last one again if these are the inputs it
+    was made from. Nothing after this changes a map in place, so it is safe
+    to hand out twice."""
+    global _last_solve
+    inputs = (tuple(leds_2d), camera_model, camera_fov)
+    if _last_solve[0] == inputs:
+        logger.debug("same scans and camera as last time: reusing that solve")
+        return _last_solve[1]
+
+    led_map = rescale(sfm(leds_2d, camera_model=camera_model, camera_fov=camera_fov))
+    _last_solve = (inputs, led_map)
+    return led_map
+
+
+def forget_last_solve() -> None:
+    global _last_solve
+    _last_solve = (None, None)
 
 
 def solve(
@@ -57,6 +97,7 @@ def solve(
         camera_fov=camera_fov,
         interpolation_max_fill=request.interpolation_max_fill,
         interpolation_max_error=request.interpolation_max_error,
+        gap_shape=request.gap_shape,
     )
 
 

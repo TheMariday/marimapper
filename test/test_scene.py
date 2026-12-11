@@ -1,9 +1,8 @@
 import numpy as np
 import pytest
 
-from marimapper.led import LedMap, View
+from marimapper.led import MAX_STRIP_DISTANCE, LedMap, View
 from marimapper.scene import (
-    MAX_STRIP_DISTANCE,
     PARKED_ROOT,
     UnplacedView,
     strip_segments,

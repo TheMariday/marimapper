@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field, fields, asdict, replace
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL
-from marimapper.led import Detection
+from marimapper.led import STRAIGHT, Detection
 from marimapper.ui import movement
 
 from marimapper.ui import ranges
@@ -142,6 +142,7 @@ class Project:
     camera: CameraConfig = field(default_factory=CameraConfig)
     map_transform: Transform = field(default_factory=Transform)
     test_led: int = 0
+    gap_filling: bool = True  # off: no gap is filled, whatever the rest say
     led_fill: int = 5  # as V3's; -1 is no limit
     camera_model: str = DEFAULT_CAMERA_MODEL
     check_movement: bool = True
@@ -150,6 +151,7 @@ class Project:
     auto_reconstruct: bool = True
     reconstruct_delay: float = 1.0  # seconds between live reconstructions
     interpolation_max_error: float = 0.2  # of the LED spacing; -1 is no limit
+    gap_shape: str = STRAIGHT  # how a filled gap runs: straight, or curved
     # what the 3D view shows: the Reconstruction tab's View folder
     show_cameras: bool = True  # every camera, with its dots and name
     show_camera_names: bool = True
@@ -307,11 +309,13 @@ class MMState(Project, Session):
         return data
 
     def load_json(self, data: dict) -> None:
-        """Load the saved fields from data, all or nothing. Absent keys keep
-        their defaults, as a new project's do. Keys this version doesn't know,
-        at any depth, are left out: a project saved by a later version still
-        opens, without what that version added."""
-        changes = _known(Project, data)
+        """Load the saved fields from data, all or nothing. Absent keys take
+        their defaults, as a new project's do, rather than keeping what the
+        project open before had: a project saved before a setting existed
+        would otherwise inherit it. Keys this version doesn't know, at any
+        depth, are left out: a project saved by a later version still opens,
+        without what that version added."""
+        changes = _known(Project, {**MMState().to_json(), **data})
         if "scans" in changes:
             changes["scans"] = [_scan_from_json(scan) for scan in changes["scans"]]
         if "camera" in changes:
