@@ -57,7 +57,7 @@ def test_each_led_is_in_its_status_s_colour():
         palette.RED,  # two cameras, not reconstructed
         palette.GREEN,
         palette.BLUE,  # gap filled
-        palette.BLUE,  # merged
+        palette.RED,  # merged
         palette.STRIP_PENDING,
     ]
 

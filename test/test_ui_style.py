@@ -37,7 +37,7 @@ def test_a_colored_number_reads_as_easily_as_the_text(color):
     [
         (palette.GREEN, RECONSTRUCTED_TEXT),
         (palette.BLUE, GAP_FILLED_TEXT),
-        (palette.BLUE, MERGED_TEXT),
+        (palette.RED, MERGED_TEXT),
     ],
 )
 def test_a_colored_number_keeps_its_led_colour_s_hue(led, color):
