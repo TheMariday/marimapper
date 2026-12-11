@@ -40,6 +40,11 @@ MODEL_FOR_LEVEL = {level: model for model, level in DISTORTION_LEVELS.items()}
 VIEW_TOGGLES = {
     "show_strips": ("Strips", "Lines joining each LED to the next along the strip."),
     "show_normals": ("Normals", "Which way each LED faces."),
+    "show_mvr": (
+        "MVR fixtures",
+        "Each LED as Download MVR places it: its fixture's body, true to size "
+        "at 25mm a unit, and the way its beam points.",
+    ),
     "show_cameras": (
         "Cameras",
         "Every scan's camera, with the LEDs it saw and its name.",

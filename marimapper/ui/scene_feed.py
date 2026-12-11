@@ -71,6 +71,7 @@ class SceneFeed:
             camera_names=state.show_camera_names,
             strips=state.show_strips,
             normals=state.show_normals,
+            mvr=state.show_mvr,
             floor_grid=state.show_floor_grid,
             camera_scale=state.camera_scale,
             label_scale=state.label_scale,

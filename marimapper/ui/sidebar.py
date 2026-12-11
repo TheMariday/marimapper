@@ -181,6 +181,12 @@ class MarimapperSidebar:
                     icon=viser.Icon.DOWNLOAD,
                     hint="Downloads the reconstruction as index,x,y,z with normals.",
                 )
+                self.export_mvr_button = gui.add_button(
+                    exports.MVR_KIND,
+                    icon=viser.Icon.DOWNLOAD,
+                    hint="Downloads the reconstruction as an MVR scene, one "
+                    "fixture per LED, facing along its normal.",
+                )
             # what the backend chosen under Capture does with a map; its
             # buttons are named after it
             self.backend_export_folder = gui.add_folder("Backend export")
@@ -242,6 +248,7 @@ class MarimapperSidebar:
 
         self.export_2d_button.disabled = not state.active_scans()
         self.export_3d_button.disabled = state.reconstructed_count == 0
+        self.export_mvr_button.disabled = state.reconstructed_count == 0
         download_why = why_not_download(state)
         self.download_map_button.label = with_reason(
             map_button_label(DOWNLOAD, state), download_why
