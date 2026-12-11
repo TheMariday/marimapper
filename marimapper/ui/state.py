@@ -155,6 +155,7 @@ class Project:
     show_camera_names: bool = True
     show_strips: bool = True
     show_normals: bool = False
+    show_mvr: bool = False  # each LED as the MVR export places it
     show_floor_grid: bool = True  # and the origin's axes
     camera_scale: float = 1.0  # of each camera, its dots with it
     label_scale: float = 1.0  # of each camera's name

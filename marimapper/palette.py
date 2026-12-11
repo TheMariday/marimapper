@@ -57,3 +57,6 @@ STRIP_PENDING = (100, 100, 100)  # asked for, not reached yet
 STRIP_MISSED = (140, 140, 140)  # reached, not found
 STRIP_LIT = LIT
 STRIP_FOUND = GREEN
+
+# where each MVR fixture's beam points, in the View folder's MVR fixtures
+MVR_BEAM = (255, 170, 60)

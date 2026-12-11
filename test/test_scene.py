@@ -339,6 +339,7 @@ class Scene:
 
     def add_line_segments(self, name, **k):
         self.paths.append(name)
+        self.made[name] = k
 
     def add_label(self, name, text, **k):
         self.paths.append(name)
@@ -560,6 +561,82 @@ def test_strips_and_normals_off_leave_the_leds():
     scene = rendered(Shown(strips=False, normals=False))
 
     assert sorted(scene.removed) == ["/map/0/normals", "/map/0/strips"]
+
+
+def test_mvr_fixtures_take_the_place_of_the_spheres():
+    """A 5mm chip would sit hidden inside an LED's sphere."""
+    from marimapper.scene import Shown
+
+    scene = rendered(Shown(mvr=True))
+
+    assert "/map/0/leds" in scene.removed
+    assert {"/map/0/fixtures", "/map/0/beams"} <= set(scene.made)
+
+
+def test_mvr_fixtures_off_brings_the_spheres_back():
+    from marimapper.scene import SceneRenderer, Shown
+
+    scene = Scene()
+    renderer = SceneRenderer(scene)
+    for shown in (Shown(mvr=True), Shown()):
+        renderer.render(two_leds_seen_by_scan_3(), shown=shown)
+
+    assert {"/map/0/fixtures", "/map/0/beams"} <= set(scene.removed)
+    assert scene.paths[-1 - scene.paths[::-1].index("/map/0/leds")] == "/map/0/leds"
+    assert scene.paths.count("/map/0/leds") == 1
+
+
+@pytest.mark.parametrize("normal", [(0, 0, 1), (0, 1, 0), (1, 0, 0), (0.2, -0.6, 0.7)])
+def test_each_fixture_is_turned_so_its_beam_follows_the_normal(normal):
+    """The view turns each body as the file does: its -z along the LED's normal,
+    on the scene's own axes."""
+    import viser.transforms
+
+    from marimapper.scene import BEAM_LENGTH, SceneRenderer, Shown
+
+    scene = Scene()
+    leds = LedMap.of({0: (1.0, 2.0, 3.0)}, normals={0: normal})
+    SceneRenderer(scene).render(leds, shown=Shown(mvr=True))
+
+    wxyz = scene.made["/map/0/fixtures"]["batched_wxyzs"][0]
+    rotation = viser.transforms.SO3(np.asarray(wxyz)).as_matrix()
+    facing = np.array(normal, dtype=float) / np.linalg.norm(normal)
+    assert -rotation[:, 2] == pytest.approx(facing, abs=1e-6)
+
+    start, end = scene.made["/map/0/beams"]["points"][0]
+    assert start == pytest.approx([1.0, 2.0, 3.0])
+    assert end - start == pytest.approx(facing * BEAM_LENGTH, abs=1e-6)
+
+
+def test_each_fixture_lies_as_its_led_does():
+    """Its x runs the way the LED lies, on the scene's own axes."""
+    import viser.transforms
+
+    from marimapper.scene import SceneRenderer, Shown
+
+    from marimapper.led import facing
+
+    scene = Scene()
+    leds = LedMap.of({0: (0.0, 0.0, 0.0), 1: (0.0, 1.0, 0.0)}).changed(
+        orientations=np.array([facing((0, 0, 1), (0, 1, 0))] * 2)
+    )
+    SceneRenderer(scene).render(leds, shown=Shown(mvr=True))
+
+    for wxyz in scene.made["/map/0/fixtures"]["batched_wxyzs"]:
+        rotation = viser.transforms.SO3(np.asarray(wxyz)).as_matrix()
+        assert rotation[:, 0] == pytest.approx([0.0, 1.0, 0.0], abs=1e-6)
+
+
+def test_each_fixture_is_its_gdtf_body_true_to_size():
+    """The bundled 5mm x 5mm x 1.2mm chip, at 25mm a unit."""
+    from marimapper.scene import SceneRenderer, Shown
+
+    scene = Scene()
+    leds = LedMap.of({0: (0.0, 0.0, 0.0)}, normals={0: (0, -1, 0)})
+    SceneRenderer(scene).render(leds, shown=Shown(mvr=True))
+
+    vertices = scene.made["/map/0/fixtures"]["vertices"]
+    assert np.ptp(vertices, axis=0) == pytest.approx([0.2, 0.2, 0.048])
 
 
 def test_floor_grid_off_hides_the_grid_the_origin_and_the_logo():

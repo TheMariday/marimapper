@@ -24,6 +24,7 @@ class Controls:
         sidebar.projects_button.on_click(self.open_a_project)
         sidebar.export_2d_button.on_click(self.export(exports.SCANS_2D))
         sidebar.export_3d_button.on_click(self.export(exports.MAP_3D_KIND))
+        sidebar.export_mvr_button.on_click(self.export(exports.MVR_KIND))
         sidebar.download_map_button.on_click(self.download_map)
         sidebar.upload_map_button.on_click(self.upload_map)
         sidebar.backend_dropdown.on_update(self.change_backend)

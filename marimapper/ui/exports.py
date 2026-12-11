@@ -5,6 +5,7 @@ import re
 import zipfile
 from dataclasses import dataclass
 
+from marimapper import mvr
 from marimapper.backends import backend_utils
 from marimapper.file_tools import leds_2d_csv, leds_3d_csv
 from marimapper.led import LedMap
@@ -14,11 +15,13 @@ from marimapper.ui.state import MMState, Scan
 # the buttons, saying what comes out
 SCANS_2D = "Download 2D Scans"
 MAP_3D_KIND = "Download 3D Map"
+MVR_KIND = "Download MVR"
 # and one per driver offering its own map file: backend_utils.downloads()
 
 # when it was taken and what it swept: led_map_2d_26-Nov-10-49-56_0-127.csv
 MAP_2D = "led_map_2d_{taken}{swept}.csv"
 MAP_3D = "led_map_3d.csv"
+MVR_FILE = "led_map.mvr"
 # a browser takes one file at a time
 SCANS_ARCHIVE = "led_maps_2d.zip"
 
@@ -76,6 +79,11 @@ def map_3d(leds_3d: LedMap) -> Download:
     return Download(MAP_3D, leds_3d_csv(a_map(leds_3d)).encode())
 
 
+def map_mvr(leds_3d: LedMap, project: str) -> Download:
+    """One fixture per LED, of the GDTF chosen with --gdtf or the bundled pixel."""
+    return Download(MVR_FILE, mvr.mvr_file(a_map(leds_3d), project))
+
+
 def map_positions(leds_3d: LedMap) -> dict:
     """{led_id: (x, y, z)} for every placed LED: what a driver is handed."""
     return {
@@ -95,6 +103,8 @@ def build(kind: str, state: MMState, leds_3d: LedMap) -> Download:
         return scans_2d(state)
     if kind == MAP_3D_KIND:
         return map_3d(leds_3d)
+    if kind == MVR_KIND:
+        return map_mvr(leds_3d, state.name)
 
     spec = backend_utils.by_download_label(kind)
     if spec is None:

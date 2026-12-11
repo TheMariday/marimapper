@@ -127,6 +127,12 @@ even upload it straight to your backend if it supports that!
 
 The 3D CSV's columns are `index,x,y,z,xn,yn,zn,error`, and the zip holds one `index,u,v` CSV per enabled scan.
 
+**Download MVR** gives an [MVR](https://gdtf-share.com/) scene for lighting desks and visualisers:
+one RGB pixel fixture per LED, facing along its normal, with each map unit taken as 25mm.
+LEDs are patched by id from universe 1 address 1, as many whole pixels to a universe as fit.
+To place each LED as a different fixture, start marimapper with `--gdtf my_fixture.gdtf`,
+and `--gdtf-mode "Mode name"` if it shouldn't use the GDTF's first mode.
+
 Keep in mind that the **File** tab will only show you export options for whatever backend you've selected in the **Capture** tab.
 
 # Feedback
