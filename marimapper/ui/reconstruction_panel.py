@@ -122,6 +122,13 @@ class ReconstructionPanel:
             self.gap_list = GapList(gui)
 
         with gui.add_folder("Post-processing"):
+            self.gap_filling_checkbox = gui.add_checkbox(
+                "Fill gaps",
+                state.gap_filling,
+                hint="Place the LEDs no scan found between the neighbours "
+                "either side of them, as the settings below say. Off, only "
+                "LEDs a scan found are placed.",
+            )
             self.gap_fill_number = gui.add_number(
                 "Max gap fill",
                 state.led_fill,
@@ -211,6 +218,7 @@ class ReconstructionPanel:
             "label_scale",
             lambda value: within(value, LABEL_SCALES),
         )
+        bind(self.gap_filling_checkbox, state, "gap_filling")
         bind(self.spacing_error_number, state, "interpolation_max_error")
         bind(self.camera_model_dropdown, state, "camera_model", model_from)
         bind(self.gap_shape_dropdown, state, "gap_shape", shape_from)
@@ -241,6 +249,9 @@ class ReconstructionPanel:
         set_value(self.spacing_error_number, state.interpolation_max_error)
         set_value(self.camera_model_dropdown, model_label(state.camera_model))
         set_value(self.gap_shape_dropdown, shape_label(state.gap_shape))
+        set_value(self.gap_filling_checkbox, state.gap_filling)
+        for option in self.gap_options():
+            option.disabled = not state.gap_filling
 
         self.reset_transform_button.disabled = state.map_transform.is_identity()
 
@@ -254,4 +265,12 @@ class ReconstructionPanel:
         self.camera_scale_slider.disabled = not state.show_cameras
         self.label_scale_slider.disabled = not (
             state.show_cameras and state.show_camera_names
+        )
+
+    def gap_options(self) -> tuple:
+        """What Fill gaps greys out while it is off."""
+        return (
+            self.gap_fill_number,
+            self.spacing_error_number,
+            self.gap_shape_dropdown,
         )

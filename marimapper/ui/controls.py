@@ -27,6 +27,7 @@ class Controls:
         sidebar.download_map_button.on_click(self.download_map)
         sidebar.upload_map_button.on_click(self.upload_map)
         sidebar.backend_dropdown.on_update(self.change_backend)
+        reconstruction.gap_filling_checkbox.on_update(self.reconstruct)
         reconstruction.gap_fill_number.on_update(self.reconstruct)
         reconstruction.spacing_error_number.on_update(self.reconstruct)
         reconstruction.camera_model_dropdown.on_update(self.reconstruct)

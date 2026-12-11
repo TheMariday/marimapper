@@ -142,6 +142,7 @@ class Project:
     camera: CameraConfig = field(default_factory=CameraConfig)
     map_transform: Transform = field(default_factory=Transform)
     test_led: int = 0
+    gap_filling: bool = True  # off: no gap is filled, whatever the rest say
     led_fill: int = 5  # as V3's; -1 is no limit
     camera_model: str = DEFAULT_CAMERA_MODEL
     check_movement: bool = True

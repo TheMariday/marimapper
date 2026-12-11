@@ -92,7 +92,12 @@ class Mapping:
             camera_model=state.camera_model,
             request=ReconstructRequest(
                 leds_2d=leds_2d,
-                interpolation_max_fill=unlimited_as(state.led_fill, NO_LIMIT_FILL),
+                # off is a gap of no LEDs at most: none are filled
+                interpolation_max_fill=(
+                    unlimited_as(state.led_fill, NO_LIMIT_FILL)
+                    if state.gap_filling
+                    else 0
+                ),
                 interpolation_max_error=unlimited_as(
                     state.interpolation_max_error, NO_LIMIT_ERROR
                 ),
