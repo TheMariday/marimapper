@@ -126,8 +126,8 @@ class ReconstructionPanel:
                 "Fill gaps",
                 state.gap_filling,
                 hint="Place the LEDs no scan found between the neighbours "
-                "either side of them, as the settings below say. Off, only "
-                "LEDs a scan found are placed.",
+                "either side of them. On, the settings for how shows below it; "
+                "off, only LEDs a scan found are placed.",
             )
             self.gap_fill_number = gui.add_number(
                 "Max gap fill",
@@ -251,7 +251,7 @@ class ReconstructionPanel:
         set_value(self.gap_shape_dropdown, shape_label(state.gap_shape))
         set_value(self.gap_filling_checkbox, state.gap_filling)
         for option in self.gap_options():
-            option.disabled = not state.gap_filling
+            option.visible = state.gap_filling
 
         self.reset_transform_button.disabled = state.map_transform.is_identity()
 
@@ -268,7 +268,7 @@ class ReconstructionPanel:
         )
 
     def gap_options(self) -> tuple:
-        """What Fill gaps greys out while it is off."""
+        """What Fill gaps hides while it is off."""
         return (
             self.gap_fill_number,
             self.spacing_error_number,

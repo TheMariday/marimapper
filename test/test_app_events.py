@@ -2110,17 +2110,17 @@ def test_gaps_are_filled_unless_turned_off(app):
     assert app.sidebar.reconstruction.gap_filling_checkbox.value is True
 
 
-def test_gap_filling_off_greys_out_its_options(app):
+def test_gap_filling_off_hides_its_options(app):
     panel = app.sidebar.reconstruction
 
     app.state.gap_filling = False
     app.render()
-    assert [option.disabled for option in panel.gap_options()] == [True] * 3
+    assert [option.visible for option in panel.gap_options()] == [False] * 3
     assert panel.gap_filling_checkbox.value is False
 
     app.state.gap_filling = True
     app.render()
-    assert [option.disabled for option in panel.gap_options()] == [False] * 3
+    assert [option.visible for option in panel.gap_options()] == [True] * 3
 
 
 def test_minus_one_is_no_limit_for_both(app):
