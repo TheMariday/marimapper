@@ -23,6 +23,11 @@ def client_class():
     return pixelblaze.Pixelblaze
 
 
+def pixelblaze_axes(position) -> list:
+    x, y, z = (float(axis) for axis in position)
+    return [x, -z, y]
+
+
 def coordinates(positions: dict, led_count: int = 0) -> list:
     """Every LED's position, by LED id, for a strip this long.
 
@@ -35,8 +40,7 @@ def coordinates(positions: dict, led_count: int = 0) -> list:
 
     return [
         (
-            # json cannot write the numpy scalars a position is made of
-            [float(axis) for axis in positions[led_id]]
+            pixelblaze_axes(positions[led_id])
             if led_id in positions
             else list(UNPLACED_COORDINATE)
         )
