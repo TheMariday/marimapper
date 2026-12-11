@@ -272,9 +272,9 @@ def angles_from_the_surface(led_map) -> list:
 
 
 def test_every_normal_on_a_cylinder_points_out_of_it():
-    from marimapper.led import add_normals
+    from marimapper.led import add_orientations
 
-    leds = add_normals(a_cylinder_seen_from_all_round())
+    leds = add_orientations(a_cylinder_seen_from_all_round())
 
     assert max(angles_from_the_surface(leds)) < 45
 

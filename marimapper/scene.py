@@ -18,7 +18,7 @@ import viser
 import viser.transforms
 
 from marimapper import palette
-from marimapper.led import LedMap
+from marimapper.led import LedMap, strip_pairs
 from marimapper.utils import Same
 
 LED_COLOR_GREY = (204, 204, 204)
@@ -59,9 +59,6 @@ DOT_SIZE = 0.03
 
 MAP_ROOT = "/map"
 GIZMO_SCALE = 2.0
-
-# farther apart than this is a jump across the model, not a run of strip
-MAX_STRIP_DISTANCE = 1.50
 
 # a cell is one LED spacing, a section ten
 GRID_SIZE = 40.0
@@ -235,9 +232,7 @@ def side_position(index: int, spacing: float) -> tuple:
 def strip_segments(led_map: LedMap) -> np.ndarray:
     """Row pairs joining each LED to the next on the strip, where they are
     close enough to be a run of strip rather than a jump across the model."""
-    rows = led_map.neighbours()
-    steps = led_map.positions[rows + 1] - led_map.positions[rows]
-    rows = rows[np.linalg.norm(steps, axis=1) < MAX_STRIP_DISTANCE]
+    rows = strip_pairs(led_map)
     return np.column_stack((rows, rows + 1)).astype(int)
 
 

@@ -49,5 +49,5 @@ def applied(led_map: LedMap, transform: Transform) -> LedMap:
     rotation = viser_transforms.SO3(np.array(transform.wxyz)).as_matrix()
     return led_map.changed(
         positions=led_map.positions @ rotation.T + np.array(transform.position),
-        normals=led_map.normals @ rotation.T,
+        orientations=rotation @ led_map.orientations,
     )
