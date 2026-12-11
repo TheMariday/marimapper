@@ -96,6 +96,7 @@ class Mapping:
                 interpolation_max_error=unlimited_as(
                     state.interpolation_max_error, NO_LIMIT_ERROR
                 ),
+                gap_shape=state.gap_shape,
             ),
         )
 

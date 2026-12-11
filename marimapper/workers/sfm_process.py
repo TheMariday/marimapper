@@ -13,7 +13,15 @@ from dataclasses import dataclass
 from multiprocessing import get_logger
 
 from marimapper.database_populator import CAMERA_MODELS, DEFAULT_CAMERA_MODEL
-from marimapper.led import LED2D, LedMap, add_orientations, fill_gaps, recenter, rescale
+from marimapper.led import (
+    LED2D,
+    STRAIGHT,
+    LedMap,
+    add_orientations,
+    fill_gaps,
+    recenter,
+    rescale,
+)
 from marimapper.sfm import sfm
 
 logger = get_logger()
@@ -24,6 +32,7 @@ class ReconstructRequest:
     leds_2d: list
     interpolation_max_fill: int = 5
     interpolation_max_error: float = 0.2
+    gap_shape: str = STRAIGHT
 
 
 def reconstruct(
@@ -32,6 +41,7 @@ def reconstruct(
     camera_fov: int = 60,
     interpolation_max_fill: int = 5,
     interpolation_max_error: float = 0.2,
+    gap_shape: str = STRAIGHT,
 ) -> LedMap:
     """Turn a set of 2D detections into a 3D map: a pure function of its inputs."""
     led_map = rescale(sfm(leds_2d, camera_model=camera_model, camera_fov=camera_fov))
@@ -40,6 +50,7 @@ def reconstruct(
         min_distance=1 - interpolation_max_error,
         max_distance=1 + interpolation_max_error,
         max_missing=interpolation_max_fill,
+        shape=gap_shape,
     )
     return add_orientations(recenter(led_map))
 
@@ -57,6 +68,7 @@ def solve(
         camera_fov=camera_fov,
         interpolation_max_fill=request.interpolation_max_fill,
         interpolation_max_error=request.interpolation_max_error,
+        gap_shape=request.gap_shape,
     )
 
 

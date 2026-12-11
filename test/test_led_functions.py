@@ -1,7 +1,10 @@
 import numpy as np
 
 from marimapper import palette
+import pytest
+
 from marimapper.led import (
+    CURVED,
     MAX_STRIP_DISTANCE,
     LEDInfo,
     LedMap,
@@ -264,6 +267,73 @@ def test_an_led_facing_along_x_lies_along_z():
 
 def test_an_led_with_no_normal_has_no_orientation():
     assert not facing((0, 0, 0)).any()
+
+
+def round_a_circle(ids, radius=3.0):
+    """LEDs 1 apart round a circle, by id: a strip wrapped round a post."""
+    step = 2 * np.arcsin(0.5 / radius)
+    return {i: (radius * np.cos(i * step), radius * np.sin(i * step), 0.0) for i in ids}
+
+
+def filled_positions(led_map) -> dict:
+    return {
+        int(led_id): position
+        for led_id, position, kind in zip(
+            led_map.ids, led_map.positions, led_map.kinds, strict=True
+        )
+        if kind == LEDInfo.INTERPOLATED.value
+    }
+
+
+def test_a_curved_fill_follows_a_bend_a_straight_one_cuts_across():
+    truth = round_a_circle(range(10))
+    seen = {i: p for i, p in truth.items() if i not in (4, 5, 6)}
+
+    straight = filled_positions(fill_gaps(LedMap.of(seen)))
+    curved = filled_positions(fill_gaps(LedMap.of(seen), shape=CURVED))
+
+    assert sorted(curved) == sorted(straight) == [4, 5, 6]
+    off = {i: np.linalg.norm(curved[i] - truth[i]) for i in curved}
+    assert max(off.values()) < 0.05, off
+    assert np.linalg.norm(straight[5] - truth[5]) > 0.5, "the chord sags inside"
+
+
+def test_a_curved_fill_spaces_its_leds_evenly_along_the_curve():
+    seen = {i: p for i, p in round_a_circle(range(10)).items() if i not in (4, 5, 6)}
+
+    led_map = fill_gaps(LedMap.of(seen), shape=CURVED)
+
+    run = led_map.positions[3:8]
+    steps = np.linalg.norm(np.diff(run, axis=0), axis=1)
+    assert np.ptp(steps) < 0.01, steps
+
+
+def test_a_curved_fill_of_a_straight_strip_is_straight():
+    seen = {i: (float(i), 0.0, 0.0) for i in range(10) if i not in (4, 5, 6)}
+
+    straight = filled_positions(fill_gaps(LedMap.of(seen)))
+    curved = filled_positions(fill_gaps(LedMap.of(seen), shape=CURVED))
+
+    for led_id in straight:
+        assert np.allclose(curved[led_id], straight[led_id])
+
+
+def test_a_gap_with_nothing_either_side_is_filled_straight_either_way():
+    """No strip outside it to follow: the curve has only the chord to go by."""
+    seen = {0: (0.0, 0.0, 0.0), 4: (4.0, 0.0, 0.0)}
+
+    straight = filled_positions(fill_gaps(LedMap.of(seen)))
+    curved = filled_positions(fill_gaps(LedMap.of(seen), shape=CURVED))
+
+    for led_id in straight:
+        assert np.allclose(curved[led_id], straight[led_id])
+
+
+def test_a_gap_shape_nobody_offers_is_refused():
+    seen = {0: (0.0, 0.0, 0.0), 2: (2.0, 0.0, 0.0)}
+
+    with pytest.raises(ValueError, match="no gap shape"):
+        fill_gaps(LedMap.of(seen), shape="wiggly")
 
 
 def test_each_kind_is_drawn_in_its_colour():

@@ -24,6 +24,14 @@ MAX_LED_ID = 1_000_000
 # run of strip: a map is rescaled so they sit 1.0 apart
 MAX_STRIP_DISTANCE = 1.50
 
+# how a filled gap runs between its ends: a straight line, or a curve that
+# leaves and arrives the way the strip does either side of it
+STRAIGHT = "straight"
+CURVED = "curved"
+GAP_SHAPES = (STRAIGHT, CURVED)
+# points along a curve, for spacing its LEDs evenly along its length
+CURVE_SAMPLES = 200
+
 
 @dataclass(frozen=True)
 class View:
@@ -292,10 +300,12 @@ def fill_gaps(
     min_distance: float = 0.8,
     max_distance: float = 1.2,
     max_missing=5,
+    shape: str = STRAIGHT,
 ) -> LedMap:
     """Place the LEDs missing between two placed ones, evenly along the line
-    between them, where the gap is at most max_missing long and its ends
-    are about as far apart as that many LEDs should be.
+    between them, or along a curve with a CURVED shape, where the gap is at
+    most max_missing long and its ends are about as far apart as that many
+    LEDs should be.
 
     How far apart LEDs should be is judged from the neighbours nearby, not
     the whole map: one install can mix strips of different densities (a
@@ -317,13 +327,21 @@ def fill_gaps(
     if not len(fillable):
         return led_map
 
+    if shape not in GAP_SHAPES:
+        raise ValueError(f"no gap shape {shape!r}: {', '.join(GAP_SHAPES)}")
+    joined = set(strip_pairs(led_map).tolist())
+
     ids, positions, errors, seen = [], [], [], []
     for row in fillable:
         missing = int(gaps[row])
         fractions = np.arange(1, missing + 1) / (missing + 1)
         ids.extend(led_map.ids[row] + np.arange(1, missing + 1))
         start, end = led_map.positions[row], led_map.positions[row + 1]
-        positions.extend(start + fractions[:, None] * (end - start))
+        if shape == CURVED:
+            arriving, leaving = gap_ends(led_map, row, joined)
+            positions.extend(curve_between(start, end, arriving, leaving, missing))
+        else:
+            positions.extend(start + fractions[:, None] * (end - start))
         errors.extend(
             led_map.errors[row] * (1 - fractions) + led_map.errors[row + 1] * fractions
         )
@@ -353,6 +371,70 @@ def strip_pairs(led_map: LedMap) -> np.ndarray:
     rows = led_map.neighbours()
     steps = led_map.positions[rows + 1] - led_map.positions[rows]
     return rows[np.linalg.norm(steps, axis=1) < MAX_STRIP_DISTANCE]
+
+
+def gap_ends(led_map: LedMap, row: int, joined: set) -> tuple:
+    """Which way the strip arrives at a gap starting after this row, and
+    leaves the row after it, from the LEDs outside the gap: two on a side
+    give a quadratic's slope, which doesn't lag a bend as one step does. With
+    none on a side, the gap's own chord."""
+    p = led_map.positions
+    chord = _unit(p[row + 1] - p[row])
+
+    if row - 2 in joined and row - 1 in joined:
+        arriving = _unit(3 * p[row] - 4 * p[row - 1] + p[row - 2])
+    elif row - 1 in joined:
+        arriving = _unit(p[row] - p[row - 1])
+    else:
+        arriving = chord
+
+    after = row + 1
+    if after in joined and after + 1 in joined:
+        leaving = _unit(-3 * p[after] + 4 * p[after + 1] - p[after + 2])
+    elif after in joined:
+        leaving = _unit(p[after + 1] - p[after])
+    else:
+        leaving = chord
+
+    return arriving, leaving
+
+
+def curve_between(start, end, arriving, leaving, missing: int) -> np.ndarray:
+    """(missing, 3): LEDs evenly along a cubic Bezier from start to end,
+    leaving start the way the strip arrives and reaching end the way it
+    leaves. Its handles are sized so it follows a circular arc through that
+    turn; evenly along its length, as a Bezier's own steps bunch on a bend."""
+    chord = np.linalg.norm(end - start)
+    turn = np.arccos(np.clip(np.dot(arriving, leaving), -1.0, 1.0))
+    if turn < 1e-6:
+        reach = chord / 3
+    else:
+        reach = chord * (4 / 3) * np.tan(turn / 4) / (2 * np.sin(turn / 2))
+    controls = (start, start + arriving * reach, end - leaving * reach, end)
+
+    s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
+    points = _bezier(controls, s)
+    run = np.concatenate(
+        [[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
+    )
+    shares = np.arange(1, missing + 1) / (missing + 1)
+    return _bezier(controls, np.interp(shares * run[-1], run, s))
+
+
+def _bezier(controls, s: np.ndarray) -> np.ndarray:
+    b0, b1, b2, b3 = controls
+    s = s[:, None]
+    return (
+        (1 - s) ** 3 * b0
+        + 3 * (1 - s) ** 2 * s * b1
+        + 3 * (1 - s) * s**2 * b2
+        + s**3 * b3
+    )
+
+
+def _unit(vector) -> np.ndarray:
+    length = np.linalg.norm(vector)
+    return vector / length if length > 0 else np.zeros(3)
 
 
 def strip_directions(led_map: LedMap) -> np.ndarray:
