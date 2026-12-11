@@ -622,7 +622,7 @@ def test_an_uploaded_map_runs_the_length_of_the_strip_and_is_fitted(a_pixelblaze
 
     (sent,) = backend.pb.maps
     assert len(sent) == 6, "padded to the strip, not to the last LED placed"
-    assert sent[1] == [1.0, 2.0, 3.0]
+    assert sent[1] == [1.0, -3.0, 2.0], "turned to the Pixelblaze's z-up axes"
     assert sent[0] == [0.0, 0.0, 0.0]
     assert backend.pb.sent == [{"mapperFit": 0}]
 

@@ -1425,7 +1425,8 @@ def test_a_pixelblaze_map_is_moved_too(app):
     app.export(PIXELBLAZE, browser)
 
     sent = json.loads(browser.downloads[0][1].decode())
-    assert sent[0] == pytest.approx([11.0, 2.0, 3.0])
+    # moved to (11, 2, 3), then turned to the Pixelblaze's z-up axes
+    assert sent[0] == pytest.approx([11.0, -3.0, 2.0])
 
 
 def test_exporting_does_not_move_the_map_it_came_from(app):

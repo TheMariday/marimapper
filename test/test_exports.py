@@ -133,7 +133,8 @@ def test_a_driver_download_is_the_drivers_file():
     download = exports.driver_download(spec, placed(0, 1.0, 2.0, 3.0))
 
     assert download.filename == "pixelblaze_map.json"
-    assert json.loads(download.content) == [[1.0, 2.0, 3.0]]
+    # turned to the Pixelblaze's z-up axes
+    assert json.loads(download.content) == [[1.0, -3.0, 2.0]]
 
 
 def test_a_driver_download_with_nothing_placed_says_so():
@@ -151,10 +152,10 @@ def test_an_led_that_was_never_placed_still_gets_a_slot():
     from marimapper.backends.pixelblaze import coordinates
 
     assert coordinates({0: (1.0, 1.0, 1.0), 3: (4.0, 4.0, 4.0)}) == [
-        [1.0, 1.0, 1.0],
+        [1.0, -1.0, 1.0],
         [0.0, 0.0, 0.0],
         [0.0, 0.0, 0.0],
-        [4.0, 4.0, 4.0],
+        [4.0, -4.0, 4.0],
     ]
 
 
@@ -163,7 +164,7 @@ def test_the_map_runs_to_the_end_of_the_strip():
     from marimapper.backends.pixelblaze import coordinates
 
     assert coordinates({0: (1.0, 1.0, 1.0)}, 4) == [
-        [1.0, 1.0, 1.0],
+        [1.0, -1.0, 1.0],
         [0.0, 0.0, 0.0],
         [0.0, 0.0, 0.0],
         [0.0, 0.0, 0.0],
@@ -177,7 +178,23 @@ def test_a_strip_shorter_than_the_reconstruction_does_not_truncate_it():
     found = coordinates({5: (1.0, 1.0, 1.0)}, 2)
 
     assert len(found) == 6
-    assert found[5] == [1.0, 1.0, 1.0]
+    assert found[5] == [1.0, -1.0, 1.0]
+
+
+def test_the_pixelblaze_map_stands_up_the_way_a_pixelblaze_expects():
+    import numpy as np
+
+    from marimapper.backends.pixelblaze import coordinates
+
+    up, towards_camera = (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+    assert coordinates({0: up, 1: towards_camera, 2: (1.0, 2.0, 3.0)}) == [
+        [0.0, 0.0, 1.0],  # up is +z
+        [0.0, -1.0, 0.0],  # towards the camera is -y
+        [1.0, -3.0, 2.0],
+    ]
+    # a turn keeps handedness: x cross y is still z
+    x, y, z = (np.array(coordinates({0: axis})[0]) for axis in np.eye(3))
+    assert np.allclose(np.cross(x, y), z)
 
 
 def test_the_pixelblaze_file_is_json_a_pixelblaze_would_accept():

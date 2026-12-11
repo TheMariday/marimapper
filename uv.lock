@@ -152,7 +152,7 @@ sdist = { url = "https://files.pythonhosted.org/packages/ab/0c/28347673b45e5f097
 
 [[package]]
 name = "marimapper"
-version = "4.0.0"
+version = "4.0.2"
 source = { editable = "." }
 dependencies = [
     { name = "cv2-enumerate-cameras" },
