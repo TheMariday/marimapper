@@ -320,16 +320,21 @@ def test_a_curved_fill_is_as_long_as_the_strip_should_be():
     )
 
 
-def test_a_gap_already_as_long_as_the_strip_is_filled_straight():
-    """No slack to bend: the strip ran straight across it."""
+def test_a_gap_already_as_long_as_the_strip_still_follows_it():
+    """No slack to take up, so the curve isn't sized to the strip's length,
+    but it still leaves and arrives the way the strip does: here the strip
+    steps 0.1 up after the gap, leaving it 12 degrees off the chord."""
     seen = {i: (float(i), 0.1 * (i > 5), 0.0) for i in range(10) if i not in (4, 5)}
     seen[6] = (6.2, 0.0, 0.0)  # a touch further than three spacings on
 
     straight = filled_positions(fill_gaps(LedMap.of(seen)))
     curved = filled_positions(fill_gaps(LedMap.of(seen), shape=CURVED))
 
-    for led_id in straight:
-        assert np.allclose(curved[led_id], straight[led_id])
+    assert sorted(curved) == [4, 5]
+    for led_id in curved:
+        off = curved[led_id] - straight[led_id]
+        assert off[1] < -0.02, "dips below the chord, into the step's S"
+        assert np.linalg.norm(off) < 0.15
 
 
 def test_a_corner_wider_than_the_strip_s_spacing_still_curves():
@@ -355,7 +360,8 @@ def test_a_corner_wider_than_the_strip_s_spacing_still_curves():
 
 def test_a_strip_running_straight_through_a_gap_is_not_bent_to_take_up_slack():
     """Jitter makes a straight strip's spacing look a touch long; a curve
-    taking that up would bulge out of line."""
+    sized to take that up would bulge out of line. It follows the strip's
+    few degrees either side instead."""
     # either side a few degrees off the gap's line, both towards the same
     # side of it as jitter can leave them, and a little short across it
     seen = {i: (float(i), -0.12 * (3 - i), 0.0) for i in range(4)}  # 7 degrees
@@ -365,8 +371,8 @@ def test_a_strip_running_straight_through_a_gap_is_not_bent_to_take_up_slack():
     curved = filled_positions(fill_gaps(LedMap.of(seen), shape=CURVED))
 
     assert sorted(curved) == [4, 5]
-    for led_id in straight:
-        assert np.allclose(curved[led_id], straight[led_id])
+    for led_id in curved:
+        assert 0 < curved[led_id][1] - straight[led_id][1] < 0.1
 
 
 def test_a_curved_fill_of_a_straight_strip_is_straight():
