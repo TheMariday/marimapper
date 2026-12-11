@@ -570,6 +570,14 @@ def test_picking_a_gap_shape_writes_it_to_the_state(wired, sidebar):
     assert state.gap_shape == "curved"
 
 
+def test_unticking_fill_gaps_writes_it_to_the_state(wired, sidebar):
+    controls, state, _commands = wired
+
+    typed_into(sidebar.reconstruction.gap_filling_checkbox, False)
+
+    assert state.gap_filling is False
+
+
 def test_the_server_writing_the_dropdown_is_not_somebody_picking(wired, sidebar):
     """render() writes it every tick; that must not count as a change."""
     controls, state, _commands = wired
