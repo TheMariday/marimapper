@@ -2,14 +2,17 @@ import numpy as np
 
 from marimapper import palette
 from marimapper.led import (
+    MAX_STRIP_DISTANCE,
     LEDInfo,
     LedMap,
     View,
-    add_normals,
+    add_orientations,
+    facing,
     fill_gaps,
     get_color,
     merge_duplicates,
     rescale,
+    strip_directions,
 )
 
 
@@ -106,12 +109,161 @@ def test_a_filled_led_was_seen_from_where_its_ends_were():
 
 def test_a_normal_points_at_the_cameras_that_saw_it():
     cameras = [View(0, np.array([0.0, 0.0, 10.0])), View(1, np.array([0.0, 10.0, 0.0]))]
-    led_map = add_normals(
+    led_map = add_orientations(
         LedMap.of({0: (0, 0, 0), 1: (0, 0, 0)}, cameras, seen_from={0: (0,), 1: (0, 1)})
     )
 
     assert np.allclose(led_map.normals[0], [0, 0, 1])
     assert np.allclose(led_map.normals[1], np.array([0, 1, 1]) / np.sqrt(2))
+
+
+def a_strip(*positions, seen_by=None, ids=None):
+    """LEDs 0, 1, 2... at these positions, all seen by the cameras given."""
+    ids = ids or range(len(positions))
+    cameras = [View(i, np.array(at, dtype=float)) for i, at in enumerate(seen_by or ())]
+    views = tuple(range(len(cameras)))
+    return LedMap.of(
+        dict(zip(ids, positions, strict=True)),
+        cameras,
+        seen_from={led_id: views for led_id in ids},
+    )
+
+
+def test_a_strip_runs_from_the_led_before_to_the_one_after():
+    """Across a bend, the middle LED follows the chord past it."""
+    along = strip_directions(a_strip((0, 0, 0), (1, 0, 0), (1, 1, 0)))
+
+    assert np.allclose(along[1], np.array([1, 1, 0]) / np.sqrt(2))
+
+
+def test_a_strip_s_ends_follow_their_one_neighbour_up_the_strip():
+    along = strip_directions(a_strip((0, 0, 0), (1, 0, 0), (2, 0, 0)))
+
+    assert np.allclose(along, [[1, 0, 0]] * 3), "towards the next LED up"
+
+
+def test_an_led_with_no_strip_either_side_has_no_direction():
+    """A gap in ids, or a jump across the model, is not a run of strip."""
+    gap = strip_directions(a_strip((0, 0, 0), (1, 0, 0), ids=[0, 5]))
+    jump = strip_directions(a_strip((0, 0, 0), (MAX_STRIP_DISTANCE + 0.1, 0, 0)))
+
+    assert np.allclose(gap, 0)
+    assert np.allclose(jump, 0)
+
+
+def test_a_normal_is_square_to_its_strip_turned_towards_the_cameras():
+    """A camera off to one side along the strip turns it no further than square."""
+    led_map = add_orientations(
+        a_strip((0, 0, 0), (1, 0, 0), (2, 0, 0), seen_by=[(10.0, 0.0, 5.0)])
+    )
+
+    assert np.allclose(led_map.normals, [[0, 0, 1]] * 3)
+
+
+def test_a_normal_leans_round_the_strip_towards_the_cameras():
+    led_map = add_orientations(a_strip((0, 0, 0), (1, 0, 0), seen_by=[(3.0, 4.0, 4.0)]))
+
+    # (3, 4, 4) and (2, 4, 4) from each, less the part along the strip
+    assert np.allclose(led_map.normals, [np.array([0, 1, 1]) / np.sqrt(2)] * 2)
+
+
+def test_an_led_off_any_strip_faces_the_cameras():
+    led_map = add_orientations(a_strip((0, 0, 0), seen_by=[(3.0, 0.0, 4.0)]))
+
+    assert np.allclose(led_map.normals[0], [0.6, 0, 0.8])
+
+
+def test_an_led_seen_from_straight_along_its_strip_faces_the_cameras():
+    """No side of the strip is nearer the camera: there is nothing to square to."""
+    led_map = add_orientations(
+        a_strip((0, 0, 0), (1, 0, 0), seen_by=[(10.0, 0.0, 0.0)])
+    )
+
+    assert np.allclose(led_map.normals, [[1, 0, 0]] * 2)
+
+
+def test_each_led_lies_along_its_strip_towards_the_next_one_up():
+    led_map = add_orientations(
+        a_strip((0, 0, 0), (0, 1, 0), (0, 2, 0), seen_by=[(0.0, 1.0, 10.0)])
+    )
+
+    for orientation in led_map.orientations:
+        along, across, normal = orientation.T
+        assert np.allclose(along, [0, 1, 0])
+        assert np.allclose(normal, [0, 0, 1])
+        assert np.allclose(across, np.cross(normal, along))
+
+
+def a_filled_gap(before_faces, after_faces, missing=3):
+    """LED 0 and LED missing + 1 along x, seen by cameras far off each way they
+    face, with the gap between filled as fill_gaps does."""
+    last = missing + 1
+    far = 1e4
+    cameras = [
+        View(0, np.array([0.0, 0.0, 0.0]) + far * np.array(before_faces)),
+        View(1, np.array([float(last), 0.0, 0.0]) + far * np.array(after_faces)),
+    ]
+    ids = range(last + 1)
+    return LedMap.of(
+        {i: (float(i), 0.0, 0.0) for i in ids},
+        cameras,
+        seen_from={i: (0,) if i == 0 else (1,) if i == last else (0, 1) for i in ids},
+        kinds={i: LEDInfo.INTERPOLATED for i in range(1, last)},
+    )
+
+
+def test_a_gap_filled_led_is_turned_part_way_as_it_is_placed():
+    """A quarter of the way along the gap, a quarter of the way round: not the
+    cameras' average, which would turn every one of them half way."""
+    led_map = add_orientations(a_filled_gap((0, 0, 1), (0, 1, 0)))
+
+    for led_id, share in ((1, 0.25), (2, 0.5), (3, 0.75)):
+        angle = np.pi / 2 * share
+        assert np.allclose(led_map.normals[led_id], [0, np.sin(angle), np.cos(angle)])
+        assert np.allclose(led_map.orientations[led_id][:, 0], [1, 0, 0])
+
+
+def test_a_gap_s_ends_keep_their_own_way():
+    led_map = add_orientations(a_filled_gap((0, 0, 1), (0, 1, 0)))
+
+    assert np.allclose(led_map.normals[0], [0, 0, 1])
+    assert np.allclose(led_map.normals[4], [0, 1, 0])
+
+
+def test_a_gap_with_an_end_not_worked_out_is_left_as_its_cameras_have_it():
+    gap = a_filled_gap((0, 0, 1), (0, 1, 0))
+    gap = gap.changed(seen_from=((),) + gap.seen_from[1:])  # LED 0: no cameras
+
+    led_map = add_orientations(gap)
+
+    assert not led_map.orientations[0].any()
+    assert np.allclose(led_map.normals[2], np.array([0, 1, 1]) / np.sqrt(2))
+
+
+def test_every_orientation_is_a_turn():
+    """Not a stretch or a mirror, gap-filled or not."""
+    led_map = add_orientations(a_filled_gap((0, 0.6, 0.8), (0, -1, 0.1)))
+
+    for orientation in led_map.orientations:
+        assert np.allclose(orientation.T @ orientation, np.eye(3))
+        assert np.isclose(np.linalg.det(orientation), 1.0)
+
+
+def test_an_led_given_only_a_normal_lies_along_the_map_s_x():
+    along, _, normal = facing((0, 0, 2)).T
+
+    assert np.allclose(normal, [0, 0, 1]), "made unit"
+    assert np.allclose(along, [1, 0, 0])
+
+
+def test_an_led_facing_along_x_lies_along_z():
+    along, _, _ = facing((1, 0, 0)).T
+
+    assert np.allclose(along, [0, 0, 1])
+
+
+def test_an_led_with_no_normal_has_no_orientation():
+    assert not facing((0, 0, 0)).any()
 
 
 def test_each_kind_is_drawn_in_its_colour():

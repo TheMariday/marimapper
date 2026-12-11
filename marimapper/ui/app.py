@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import viser
 
+from marimapper import mvr
 from marimapper.backends import backend_utils
 from marimapper.scene import START_LOOK_AT, START_POSITION, SceneRenderer
 from marimapper.ui import exports
@@ -362,6 +363,19 @@ def parse_args(argv=None):
         "offered in the backend dropdown under that file's own name.",
     )
     parser.add_argument(
+        "--gdtf",
+        metavar="FILE",
+        type=existing_file,
+        help="A GDTF file to place each LED as in Download MVR, in place of the "
+        "bundled RGB pixel. LEDs are patched by id, as many whole pixels to a "
+        "universe as fit.",
+    )
+    parser.add_argument(
+        "--gdtf-mode",
+        metavar="NAME",
+        help="Which of the GDTF's DMX modes to patch each LED in. Defaults to its first.",
+    )
+    parser.add_argument(
         "-V",
         "--version",
         action="version",
@@ -373,7 +387,18 @@ def parse_args(argv=None):
         action="store_true",
         help="Log everything, for working out what went wrong.",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+
+    # read now, so a GDTF that won't do stops it before the server starts
+    args.fixture_type = None
+    if args.gdtf or args.gdtf_mode:
+        try:
+            args.fixture_type = mvr.read_gdtf(
+                args.gdtf or mvr.DEFAULT_GDTF, args.gdtf_mode
+            )
+        except mvr.BadGdtf as why:
+            parser.error(str(why))
+    return args
 
 
 def installed_version() -> str:
@@ -396,6 +421,14 @@ def main(argv=None):
     if args.custom_backend:
         named = backend_utils.use_custom_backend(args.custom_backend)
         logging.info("Using the custom LED driver in %s", named)
+
+    if args.fixture_type:
+        mvr.use_fixture_type(args.fixture_type)
+        logging.info(
+            "MVR exports place each LED as %s, mode %r",
+            args.fixture_type.filename,
+            args.fixture_type.mode,
+        )
 
     marimapper_ui = MarimapperUI(import_from=args.import_from)
     marimapper_ui.open_in_browser()

@@ -39,6 +39,12 @@ VIEW_TOGGLES = (
     ("show_camera_names", "Camera names", "Each camera's scan name."),
     ("show_strips", "Strips", "Lines joining each LED to the next along the strip."),
     ("show_normals", "Normals", "Which way each LED faces."),
+    (
+        "show_mvr",
+        "MVR fixtures",
+        "Each LED as Download MVR places it: its fixture's body, true to size "
+        "at 25mm a unit, and the way its beam points.",
+    ),
     ("show_floor_grid", "Floor grid", "The floor grid and the origin's axes."),
 )
 

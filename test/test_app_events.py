@@ -2113,6 +2113,7 @@ def test_the_view_folder_shows_the_project_s_choices(app):
     panel = app.sidebar.reconstruction
     assert panel.view_checkboxes["show_strips"].value is False
     assert panel.view_checkboxes["show_normals"].value is False, "off by default"
+    assert panel.view_checkboxes["show_mvr"].value is False, "off by default"
     assert panel.camera_scale_slider.value == 2.0
 
 

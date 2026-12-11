@@ -114,7 +114,7 @@ def binary_to_led_map_3d(map_dir: Path) -> LedMap:
     return LedMap(
         ids=ids,
         positions=positions,
-        normals=np.zeros_like(positions),
+        orientations=np.zeros((len(positions), 3, 3)),
         errors=errors,
         kinds=kinds,
         cameras=cameras,

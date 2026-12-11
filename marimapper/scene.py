@@ -17,8 +17,8 @@ import trimesh
 import viser
 import viser.transforms
 
-from marimapper import palette
-from marimapper.led import LedMap
+from marimapper import mvr, palette
+from marimapper.led import LedMap, strip_pairs
 from marimapper.utils import Same
 
 LED_COLOR_GREY = (204, 204, 204)
@@ -28,6 +28,8 @@ NORMAL_LENGTH = 0.2
 # neighbours never touch, even at the LED scale slider's top
 LED_RADIUS = 0.15
 LED_SPHERE = trimesh.creation.icosphere(subdivisions=1, radius=1.0)
+# how far each MVR fixture's beam line reaches: past a sphere, short of the next LED
+BEAM_LENGTH = 0.4
 # viser's meshes are lit, unlike its points and lines. Ambient light alone
 # shades every face alike, so the spheres show their palette colour flat;
 # this bright is nearest the colour. No default lights and no environment
@@ -59,9 +61,6 @@ DOT_SIZE = 0.03
 
 MAP_ROOT = "/map"
 GIZMO_SCALE = 2.0
-
-# farther apart than this is a jump across the model, not a run of strip
-MAX_STRIP_DISTANCE = 1.50
 
 # a cell is one LED spacing, a section ten
 GRID_SIZE = 40.0
@@ -132,6 +131,7 @@ class Shown:
     camera_names: bool = True
     strips: bool = True
     normals: bool = True
+    mvr: bool = False  # each LED as its MVR fixture, in place of its sphere
     floor_grid: bool = True  # and the origin's axes
     camera_scale: float = 1.0  # of each camera and its dots, not its name
     label_scale: float = 1.0  # of each camera's name, on screen
@@ -235,9 +235,7 @@ def side_position(index: int, spacing: float) -> tuple:
 def strip_segments(led_map: LedMap) -> np.ndarray:
     """Row pairs joining each LED to the next on the strip, where they are
     close enough to be a run of strip rather than a jump across the model."""
-    rows = led_map.neighbours()
-    steps = led_map.positions[rows + 1] - led_map.positions[rows]
-    rows = rows[np.linalg.norm(steps, axis=1) < MAX_STRIP_DISTANCE]
+    rows = strip_pairs(led_map)
     return np.column_stack((rows, rows + 1)).astype(int)
 
 
@@ -401,7 +399,7 @@ class SceneRenderer:
             # a reconstruction is a new list each time: which list says if it changed
             self._put(
                 f"{root}/map",
-                (Same(leds), shown.strips, shown.normals, shown.led_scale),
+                (Same(leds), shown.strips, shown.normals, shown.mvr, shown.led_scale),
                 lambda: self.draw_map(leds, root, shown),
             )
             wanted.update(self._map_nodes)
@@ -508,23 +506,57 @@ class SceneRenderer:
 
         return paths
 
+    def draw_fixtures(self, leds: LedMap, root: str) -> set:
+        """Each LED as Download MVR places it: its fixture's body, true to size
+        at the export's mm a unit and turned as the file turns it, coloured as
+        its sphere would be, and a line the way its beam points."""
+        turned = mvr.fixture_orientations(leds)
+        body = trimesh.creation.box(
+            extents=np.array(mvr.fixture_type().body) * 1000 / mvr.MM_PER_UNIT
+        )
+        positions = leds.positions
+
+        self._scene.add_batched_meshes_simple(
+            f"{root}/fixtures",
+            vertices=body.vertices,
+            faces=body.faces,
+            batched_wxyzs=viser.transforms.SO3.from_matrix(turned).wxyz,
+            batched_positions=positions,
+            batched_colors=leds.colors(),
+            lod="off",
+            flat_shading=True,
+            cast_shadow=False,
+            receive_shadow=False,
+        )
+        # a GDTF beam shines down its fixture's -z
+        beams = -turned[:, :, 2] * BEAM_LENGTH
+        self._scene.add_line_segments(
+            f"{root}/beams",
+            points=np.stack([positions, positions + beams], axis=1),
+            colors=palette.MVR_BEAM,
+        )
+        return {f"{root}/fixtures", f"{root}/beams"}
+
     def draw_map(self, leds: LedMap, root: str, shown: Shown = Shown()) -> None:
         """The LEDs, and their normals and strips if shown. A part left out
         is not in _map_nodes, so render takes it down."""
         positions = leds.positions
 
-        self._scene.add_batched_meshes_simple(
-            f"{root}/leds",
-            vertices=LED_SPHERE.vertices * (LED_RADIUS * shown.led_scale),
-            faces=LED_SPHERE.faces,
-            batched_wxyzs=np.tile((1.0, 0.0, 0.0, 0.0), (len(positions), 1)),
-            batched_positions=positions,
-            batched_colors=leds.colors(),
-            lod="off",  # each is a handful of faces: nothing to simplify
-            cast_shadow=False,
-            receive_shadow=False,
-        )
-        self._map_nodes = {f"{root}/leds"}
+        if shown.mvr:
+            self._map_nodes = self.draw_fixtures(leds, root)
+        else:
+            self._scene.add_batched_meshes_simple(
+                f"{root}/leds",
+                vertices=LED_SPHERE.vertices * (LED_RADIUS * shown.led_scale),
+                faces=LED_SPHERE.faces,
+                batched_wxyzs=np.tile((1.0, 0.0, 0.0, 0.0), (len(positions), 1)),
+                batched_positions=positions,
+                batched_colors=leds.colors(),
+                lod="off",  # each is a handful of faces: nothing to simplify
+                cast_shadow=False,
+                receive_shadow=False,
+            )
+            self._map_nodes = {f"{root}/leds"}
 
         if shown.normals:
             normals = leds.normals * NORMAL_LENGTH
