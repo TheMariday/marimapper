@@ -3,6 +3,7 @@
 import viser
 
 from marimapper.database_populator import CAMERA_MODELS, DEFAULT_CAMERA_MODEL
+from marimapper.led import GAP_SHAPES
 from marimapper.scene import CAMERA_SCALES, LABEL_SCALES, LED_SCALES, within
 from marimapper.ui.custom_ui_elements import bind, set_value
 from marimapper.ui.state import MMState
@@ -53,6 +54,15 @@ def model_from(label: str) -> str:
     """The colmap camera model a dropdown entry stands for."""
     label = label.removesuffix(DEFAULT_MARK)
     return MODEL_FOR_LEVEL.get(label, label)
+
+
+def shape_label(shape: str) -> str:
+    """A gap shape as the dropdown offers it: straight -> Straight."""
+    return shape.capitalize()
+
+
+def shape_from(label: str) -> str:
+    return label.lower()
 
 
 def parse_delay(text: str):
@@ -129,6 +139,15 @@ class ReconstructionPanel:
                 "would put them, as a fraction of the spacing, for the gap "
                 "to be filled. 0.2 is within 20%. -1 is no limit.",
             )
+            self.gap_shape_dropdown = gui.add_dropdown(
+                "Gap fill shape",
+                tuple(shape_label(shape) for shape in GAP_SHAPES),
+                initial_value=shape_label(state.gap_shape),
+                hint="How the LEDs filled into a gap run between its ends. "
+                "Straight: along the line between them. Curved: along a curve "
+                "that follows the strip either side, much closer on bends, "
+                "but a little off on a straight strip that was measured noisily.",
+            )
 
         with gui.add_folder("Orientation"):
             self.reset_transform_button = gui.add_button(
@@ -194,6 +213,7 @@ class ReconstructionPanel:
         )
         bind(self.spacing_error_number, state, "interpolation_max_error")
         bind(self.camera_model_dropdown, state, "camera_model", model_from)
+        bind(self.gap_shape_dropdown, state, "gap_shape", shape_from)
 
     def render(self, state: MMState, leds_3d, capture=None):
         self.reconstruction_status.content = (
@@ -220,6 +240,7 @@ class ReconstructionPanel:
         set_value(self.gap_fill_number, state.led_fill)
         set_value(self.spacing_error_number, state.interpolation_max_error)
         set_value(self.camera_model_dropdown, model_label(state.camera_model))
+        set_value(self.gap_shape_dropdown, shape_label(state.gap_shape))
 
         self.reset_transform_button.disabled = state.map_transform.is_identity()
 

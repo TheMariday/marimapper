@@ -2075,6 +2075,24 @@ def test_the_spacing_error_reaches_the_reconstruction(app):
     assert sent == [(4, 0.35)]
 
 
+def test_the_gap_shape_reaches_the_reconstruction(app):
+    sent = []
+    a_project_with_two_scans(app)
+    app.pipeline.reconstruct = lambda request, camera_model=None: sent.append(
+        request.gap_shape
+    )
+    app.state.gap_shape = "curved"
+
+    app.mapping.reconstruct_now()
+
+    assert sent == ["curved"]
+
+
+def test_gaps_are_filled_straight_unless_asked(app):
+    assert app.state.gap_shape == "straight"
+    assert app.sidebar.reconstruction.gap_shape_dropdown.value == "Straight"
+
+
 def test_minus_one_is_no_limit_for_both(app):
     """Handed through as -1, the gap filling would fill nothing at all."""
     from marimapper.ui.mapping import NO_LIMIT_ERROR, NO_LIMIT_FILL

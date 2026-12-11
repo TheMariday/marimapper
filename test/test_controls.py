@@ -560,6 +560,16 @@ def test_picking_a_camera_model_writes_it_to_the_state(wired, sidebar):
     assert state.camera_model == "FULL_OPENCV"
 
 
+def test_picking_a_gap_shape_writes_it_to_the_state(wired, sidebar):
+    controls, state, _commands = wired
+    dropdown = sidebar.reconstruction.gap_shape_dropdown
+
+    assert tuple(dropdown.options) == ("Straight", "Curved")
+    typed_into(dropdown, "Curved")
+
+    assert state.gap_shape == "curved"
+
+
 def test_the_server_writing_the_dropdown_is_not_somebody_picking(wired, sidebar):
     """render() writes it every tick; that must not count as a change."""
     controls, state, _commands = wired
