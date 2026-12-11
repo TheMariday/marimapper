@@ -94,8 +94,9 @@ INFO_COLORS = {
     LEDInfo.NONE: palette.GREY,
     LEDInfo.RECONSTRUCTED: palette.GREEN,
     LEDInfo.INTERPOLATED: palette.BLUE,
-    # placed twice from cameras that disagreed: measured, unlike a gap filled
-    LEDInfo.MERGED: palette.BLUE,
+    # placed twice from cameras that disagreed: measured, unlike a gap filled,
+    # but worth a second look
+    LEDInfo.MERGED: palette.RED,
     LEDInfo.DETECTED: palette.YELLOW,
     LEDInfo.UNRECONSTRUCTABLE: palette.RED,
 }

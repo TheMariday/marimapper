@@ -412,14 +412,15 @@ def test_each_kind_is_drawn_in_its_colour():
     assert [tuple(c) for c in led_map.colors()] == [
         palette.GREEN,
         palette.BLUE,
-        palette.BLUE,
+        palette.RED,
     ]
     assert get_color(LEDInfo.NONE) == palette.GREY
 
 
-def test_merged_and_gap_filled_leds_look_alike():
-    """Both blue: neither is a clean reconstruction."""
-    assert get_color(LEDInfo.INTERPOLATED) == get_color(LEDInfo.MERGED)
+def test_merged_and_gap_filled_leds_look_different():
+    """Gap filled is blue; merged, placed twice from cameras that disagreed, red."""
+    assert get_color(LEDInfo.INTERPOLATED) == palette.BLUE
+    assert get_color(LEDInfo.MERGED) == palette.RED
 
 
 def test_a_map_counts_its_kinds():
