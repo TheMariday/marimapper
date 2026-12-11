@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "marimapper"
-version = "V4.0.1"
+version = "V4.0.2"
 
 dependencies = [
     "numpy",
