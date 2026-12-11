@@ -18,7 +18,7 @@ from multiprocessing import get_logger
 from pathlib import Path
 
 from marimapper.database_populator import CAMERA_MODELS, DEFAULT_CAMERA_MODEL
-from marimapper.led import LED2D, LedMap, add_normals, fill_gaps, recenter, rescale
+from marimapper.led import LED2D, LedMap, add_orientations, fill_gaps, recenter, rescale
 from marimapper.sfm import sfm
 
 logger = get_logger()
@@ -46,7 +46,7 @@ def reconstruct(
         max_distance=1 + interpolation_max_error,
         max_missing=interpolation_max_fill,
     )
-    return add_normals(recenter(led_map))
+    return add_orientations(recenter(led_map))
 
 
 def solve(

@@ -10,6 +10,7 @@ from enum import Enum
 from multiprocessing import get_logger
 
 import numpy as np
+import viser.transforms
 
 from marimapper import palette
 
@@ -18,6 +19,10 @@ logger = get_logger()
 # the highest LED id anything handles: ranges and strips hold one entry per
 # id, so a bigger one is memory nobody has. The largest driver addresses 9,600.
 MAX_LED_ID = 1_000_000
+
+# neighbouring LEDs farther apart than this are a jump across the model, not a
+# run of strip: a map is rescaled so they sit 1.0 apart
+MAX_STRIP_DISTANCE = 1.50
 
 
 @dataclass(frozen=True)
@@ -96,7 +101,9 @@ class LedMap:
 
     ids: np.ndarray  # (n,) LED ids, ascending, unique
     positions: np.ndarray  # (n, 3)
-    normals: np.ndarray  # (n, 3); zero until worked out
+    # (n, 3, 3): which way each LED lies, its columns along the strip, across
+    # it, and out of its face. Zero until worked out
+    orientations: np.ndarray
     errors: np.ndarray  # (n,) colmap's reprojection error
     kinds: np.ndarray  # (n,) an LEDInfo value: reconstructed, interpolated, merged
     cameras: dict = field(default_factory=dict)  # view id -> View, each one placed
@@ -117,16 +124,17 @@ class LedMap:
         normals: dict = None,
     ) -> "LedMap":
         """A map from {led id: (x, y, z)}, one row per id: what a test or a
-        driver's file reader has to hand."""
+        driver's file reader has to hand. A normal given is all it has of
+        which way an LED lies: see facing."""
         ids = sorted(positions)
         seen_from, kinds = seen_from or {}, kinds or {}
         errors, normals = errors or {}, normals or {}
         return cls(
             ids=np.array(ids, dtype=np.int64),
             positions=np.array([positions[i] for i in ids], dtype=float).reshape(-1, 3),
-            normals=np.array(
-                [normals.get(i, (0.0, 0.0, 0.0)) for i in ids], dtype=float
-            ).reshape(-1, 3),
+            orientations=np.array(
+                [facing(normals.get(i, (0.0, 0.0, 0.0))) for i in ids], dtype=float
+            ).reshape(-1, 3, 3),
             errors=np.array([errors.get(i, 0.0) for i in ids], dtype=float),
             kinds=np.array(
                 [kinds.get(i, LEDInfo.RECONSTRUCTED).value for i in ids], dtype=np.int8
@@ -137,6 +145,11 @@ class LedMap:
 
     def __len__(self) -> int:
         return len(self.ids)
+
+    @property
+    def normals(self) -> np.ndarray:
+        """(n, 3): which way each LED faces. Zero until worked out."""
+        return self.orientations[:, :, 2]
 
     def changed(self, **fields) -> "LedMap":
         return replace(self, **fields)
@@ -323,7 +336,9 @@ def fill_gaps(
     return led_map.changed(
         ids=np.concatenate([led_map.ids, ids])[order],
         positions=np.concatenate([led_map.positions, positions])[order],
-        normals=np.concatenate([led_map.normals, np.zeros((len(ids), 3))])[order],
+        orientations=np.concatenate([led_map.orientations, np.zeros((len(ids), 3, 3))])[
+            order
+        ],
         errors=np.concatenate([led_map.errors, errors])[order],
         kinds=np.concatenate([led_map.kinds, np.full(len(ids), INTERPOLATED, np.int8)])[
             order
@@ -332,16 +347,104 @@ def fill_gaps(
     )
 
 
-def add_normals(led_map: LedMap) -> LedMap:
-    """Each LED's normal points from it towards the average of the cameras
-    that saw it: the surface it is on faces them."""
-    normals = np.zeros_like(led_map.positions)
+def strip_pairs(led_map: LedMap) -> np.ndarray:
+    """Rows joined to the next row by a run of strip: the next LED up, and
+    close enough not to be a jump across the model. The first of each pair."""
+    rows = led_map.neighbours()
+    steps = led_map.positions[rows + 1] - led_map.positions[rows]
+    return rows[np.linalg.norm(steps, axis=1) < MAX_STRIP_DISTANCE]
+
+
+def strip_directions(led_map: LedMap) -> np.ndarray:
+    """(n, 3): which way the strip runs through each LED, towards the next
+    LED up, from the one before to the one after. At a strip's end, from the
+    one neighbour it has. Zero for an LED with no strip either side."""
+    positions = led_map.positions
+    rows = strip_pairs(led_map)
+    after, before = positions.copy(), positions.copy()
+    after[rows] = positions[rows + 1]
+    before[rows + 1] = positions[rows]
+
+    along = after - before
+    lengths = np.linalg.norm(along, axis=1, keepdims=True)
+    return np.divide(along, lengths, out=np.zeros_like(along), where=lengths > 0)
+
+
+def facing(normal, along=None) -> np.ndarray:
+    """An orientation, its columns along, across and out of the LED, facing
+    this way and lying along this, squared to it. Zero with no normal.
+
+    With no strip to lie along, it lies along the map's x, or its z for an
+    LED facing along x: an LED facing straight down then lies flat."""
+    normal = np.asarray(normal, dtype=float)
+    length = np.linalg.norm(normal)
+    if length < 1e-9:
+        return np.zeros((3, 3))
+    normal = normal / length
+
+    for lies in (along, (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)):
+        if lies is None:
+            continue
+        lies = np.asarray(lies, dtype=float)
+        lies = lies - np.dot(lies, normal) * normal
+        if np.linalg.norm(lies) > 1e-6:
+            lies = lies / np.linalg.norm(lies)
+            return np.column_stack([lies, np.cross(normal, lies), normal])
+    raise AssertionError("x and z can't both run along one normal")
+
+
+def filled_runs(led_map: LedMap):
+    """(before, after): the rows either side of each run of gap-filled LEDs,
+    where both are on the strip it fills."""
+    filled = led_map.kinds == INTERPOLATED
+    row = 0
+    while row < len(led_map):
+        if not filled[row]:
+            row += 1
+            continue
+        before = row - 1
+        while row < len(led_map) and filled[row]:
+            row += 1
+        if before >= 0 and row < len(led_map):
+            if led_map.ids[row] - led_map.ids[before] == row - before:
+                yield before, row
+
+
+def turned_across_gaps(led_map: LedMap, orientations: np.ndarray) -> np.ndarray:
+    """Each gap-filled LED turned part way from the LED before its gap to the
+    one after, by as much of the way as it is placed: the shortest turn
+    between them. A gap with either end not worked out is left as it is."""
+    orientations = orientations.copy()
+    ids = led_map.ids
+    for before, after in filled_runs(led_map):
+        if not (orientations[before].any() and orientations[after].any()):
+            continue
+        first = viser.transforms.SO3.from_matrix(orientations[before])
+        turn = (
+            first.inverse() @ viser.transforms.SO3.from_matrix(orientations[after])
+        ).log()
+        for row in range(before + 1, after):
+            share = (ids[row] - ids[before]) / (ids[after] - ids[before])
+            orientations[row] = (
+                first @ viser.transforms.SO3.exp(turn * share)
+            ).as_matrix()
+    return orientations
+
+
+def add_orientations(led_map: LedMap) -> LedMap:
+    """Which way each LED lies: along its strip, facing as far towards the
+    cameras that saw it as being square to the strip allows. An LED with no
+    strip either side, or one seen from straight along its strip, faces the
+    cameras. A gap-filled LED is turned part way between the LEDs either side
+    of its gap, as it is placed part way between them."""
+    along = strip_directions(led_map)
+    orientations = np.zeros((len(led_map), 3, 3))
     for row, views in enumerate(led_map.seen_from):
         cameras = [led_map.cameras[v].position for v in views if v in led_map.cameras]
         if not cameras:
             continue
         towards = np.mean(cameras, axis=0) - led_map.positions[row]
-        length = np.linalg.norm(towards)
-        if length > 0:
-            normals[row] = towards / length
-    return led_map.changed(normals=normals)
+        square = towards - np.dot(towards, along[row]) * along[row]
+        normal = square if np.linalg.norm(square) > 1e-9 else towards
+        orientations[row] = facing(normal, along[row])
+    return led_map.changed(orientations=turned_across_gaps(led_map, orientations))
