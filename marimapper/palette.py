@@ -4,9 +4,10 @@ Red, green and yellow are the brand colours; blue and the greys are our own.
 
 LEDs, in the 3D view and as dots on a camera's image plane:
     green   reconstructed
-    blue    interpolated (gap filled) or merged
+    blue    interpolated (gap filled)
     yellow  seen by one camera alone, not reconstructed
-    red     seen by more than one camera, but still not reconstructed
+    red     seen by more than one camera, but still not reconstructed; or
+            merged: placed twice, from cameras that disagreed
 
 Cameras:
     grey    turned off

@@ -16,6 +16,7 @@ from marimapper.led import (
     merge_duplicates,
     rescale,
     strip_directions,
+    strip_pairs,
 )
 
 
@@ -185,6 +186,47 @@ def test_an_led_seen_from_straight_along_its_strip_faces_the_cameras():
     assert np.allclose(led_map.normals, [[1, 0, 0]] * 2)
 
 
+def angles_between_neighbours(led_map) -> np.ndarray:
+    cosines = (led_map.normals[:-1] * led_map.normals[1:]).sum(axis=1)
+    return np.degrees(np.arccos(np.clip(cosines, -1, 1)))
+
+
+def a_jittered_upright_strip(seen_by):
+    jitter = np.random.default_rng(1).normal(0, 0.02, (30, 3))
+    upright = np.array([(0.0, i, 0.0) for i in range(30)])
+    return a_strip(*(upright + jitter), seen_by=seen_by)
+
+
+def test_an_led_seen_from_nearly_along_its_strip_faces_the_cameras():
+    """Which side of the strip they were on came down to the jitter: normals
+    pointed every way round it, 105 degrees from one LED to the next."""
+    led_map = add_orientations(a_jittered_upright_strip([(0.0, 60.0, 0.0)]))
+
+    assert max(angles_between_neighbours(led_map)) < 1
+    assert np.allclose(led_map.normals, [0, 1, 0], atol=0.01)
+    # nor does it roll from one to the next
+    assert np.allclose(led_map.orientations, led_map.orientations[0], atol=0.01)
+
+
+def test_a_strip_seen_from_all_round_does_not_face_every_way():
+    """The cameras average out on its axis: the same as seeing it end on."""
+    turns = np.linspace(0, 2 * np.pi, 8, endpoint=False)
+    ring = [(20 * np.cos(turn), 15.0, 20 * np.sin(turn)) for turn in turns]
+
+    led_map = add_orientations(a_jittered_upright_strip(ring))
+
+    assert np.median(angles_between_neighbours(led_map)) < 1
+
+
+def test_a_strip_seen_at_a_slant_is_still_squared_to():
+    """Ten degrees off end on is enough to say which side the camera is."""
+    led_map = add_orientations(
+        a_strip((0, 0, 0), (1, 0, 0), seen_by=[(100.0, 0.0, 18.0)])
+    )
+
+    assert np.allclose(led_map.normals, [[0, 0, 1]] * 2)
+
+
 def test_each_led_lies_along_its_strip_towards_the_next_one_up():
     led_map = add_orientations(
         a_strip((0, 0, 0), (0, 1, 0), (0, 2, 0), seen_by=[(0.0, 1.0, 10.0)])
@@ -296,6 +338,42 @@ def test_a_curved_fill_follows_a_bend_a_straight_one_cuts_across():
     off = {i: np.linalg.norm(curved[i] - truth[i]) for i in curved}
     assert max(off.values()) < 0.05, off
     assert np.linalg.norm(straight[5] - truth[5]) > 0.5, "the chord sags inside"
+
+
+def a_sparser_strip(spacing, missing=(1004, 1005, 1006)):
+    """A long straight strip 1 apart, and another round a post this much
+    sparser: where the post's LEDs are, and the map without the missing."""
+    truth = {
+        1000 + i: spacing * np.array(p) for i, p in round_a_circle(range(16)).items()
+    }
+    seen = {i: (float(i), 50.0, 0.0) for i in range(100)}
+    seen.update({i: p for i, p in truth.items() if i not in missing})
+    return truth, LedMap.of(seen)
+
+
+@pytest.mark.parametrize("spacing", [1.6, 2.0, 4.0])
+def test_a_curved_fill_follows_a_strip_sparser_than_the_rest(spacing):
+    """Its steps are all jumps by the map's spacing, so it had no direction to
+    follow, and was filled straight."""
+    truth, led_map = a_sparser_strip(spacing)
+
+    curved = filled_positions(fill_gaps(led_map, shape=CURVED))
+
+    assert sorted(curved) == [1004, 1005, 1006]
+    off = {i: np.linalg.norm(curved[i] - truth[i]) / spacing for i in curved}
+    assert max(off.values()) < 0.05, off
+
+
+def test_a_jump_on_a_sparser_strip_is_still_a_jump():
+    """Two of its own spacings is no run of strip, any more than on the rest."""
+    seen = {i: (float(i), 50.0, 0.0) for i in range(100)}
+    seen.update({1000 + i: (2.0 * i + 2.0 * (i > 7), 0.0, 0.0) for i in range(16)})
+    led_map = LedMap.of(seen)
+
+    joined = led_map.ids[strip_pairs(led_map)]
+
+    assert 1006 in joined and 1008 in joined
+    assert 1007 not in joined
 
 
 def test_a_curved_fill_spaces_its_leds_evenly_along_the_curve():

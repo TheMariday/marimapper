@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field, fields, asdict, replace
 
 from marimapper.database_populator import DEFAULT_CAMERA_MODEL
-from marimapper.led import STRAIGHT, Detection
+from marimapper.led import GAP_SHAPES, STRAIGHT, Detection
 from marimapper.ui import movement
 
 from marimapper.ui import ranges
@@ -314,8 +314,11 @@ class MMState(Project, Session):
         project open before had: a project saved before a setting existed
         would otherwise inherit it. Keys this version doesn't know, at any
         depth, are left out: a project saved by a later version still opens,
-        without what that version added."""
+        without what that version added, and fills gaps straight if it had
+        another shape for them."""
         changes = _known(Project, {**MMState().to_json(), **data})
+        if changes["gap_shape"] not in GAP_SHAPES:
+            changes["gap_shape"] = STRAIGHT
         if "scans" in changes:
             changes["scans"] = [_scan_from_json(scan) for scan in changes["scans"]]
         if "camera" in changes:

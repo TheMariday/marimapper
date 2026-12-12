@@ -3,6 +3,7 @@ from dataclasses import fields, is_dataclass, replace
 
 import pytest
 
+from marimapper.led import CURVED
 from marimapper.ui.state import Detection, MMState, Project, Scan
 from marimapper.ui.transform import Transform
 
@@ -47,6 +48,7 @@ def test_every_project_setting_survives_a_save_and_load():
     state = MMState()
     for f in fields(Project):
         setattr(state, f.name, changed(getattr(state, f.name)))
+    state.gap_shape = CURVED  # one of a few: anything else loads as straight
 
     loaded = MMState()
     loaded.load_json(json.loads(json.dumps(state.to_json())))
@@ -131,6 +133,17 @@ def test_absent_keys_do_not_keep_the_last_project_s_values():
     assert state.gap_shape == fresh.gap_shape == "straight"
     assert state.led_fill == fresh.led_fill
     assert state.show_normals is fresh.show_normals is False
+
+
+@pytest.mark.parametrize("shape", ["spline", None])
+def test_a_gap_shape_from_a_later_version_opens_as_straight(shape):
+    """Kept, every map with a gap to fill failed to reconstruct."""
+    state = MMState()
+
+    state.load_json({"name": "tractor", "gap_shape": shape})
+
+    assert state.name == "tractor"
+    assert state.gap_shape == "straight"
 
 
 def test_a_fresh_state_owes_a_redraw():

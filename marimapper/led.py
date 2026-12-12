@@ -21,8 +21,11 @@ logger = get_logger()
 MAX_LED_ID = 1_000_000
 
 # neighbouring LEDs farther apart than this are a jump across the model, not a
-# run of strip: a map is rescaled so they sit 1.0 apart
+# run of strip: a map is rescaled so they sit 1.0 apart. On a strip sparser than
+# most of the map it is this many of that strip's own spacings
 MAX_STRIP_DISTANCE = 1.50
+# steps nearby it takes to say a strip is sparser: of a few, one may be the jump
+MIN_STEPS_TO_JUDGE = 5
 
 # how a filled gap runs between its ends: a straight line, or a curve that
 # leaves and arrives the way the strip does either side of it
@@ -37,6 +40,9 @@ CURVE_SEARCH_STEPS = 40
 # the strip's length: jitter makes a straight strip's spacing look a touch
 # long, and a curve taking up that slack would bulge. It follows an arc instead
 NEARLY_STRAIGHT_DEG = 10.0
+# cameras within this of straight along a strip don't say which side of it they
+# are on: an LED's position is out by enough to decide it
+END_ON_DEG = 5.0
 
 
 @dataclass(frozen=True)
@@ -276,11 +282,15 @@ def recenter(led_map: LedMap) -> LedMap:
 LOCAL_SPACING_REACH = 25
 
 
-def local_spacing(led_map: LedMap, ids: np.ndarray) -> np.ndarray:
+def local_spacing(
+    led_map: LedMap, ids: np.ndarray, at_least: int = 1, fallback: float = None
+) -> np.ndarray:
     """For each id, the median step between placed neighbours within
-    LOCAL_SPACING_REACH ids of it; the whole map's spacing where none are,
-    and 1 (what rescale makes it) where the map has no neighbours at all."""
-    fallback = led_map.spacing() or 1.0
+    LOCAL_SPACING_REACH ids of it. Where there are fewer than at_least, the
+    fallback: unless given, the whole map's spacing, and 1 (what rescale makes
+    it) where the map has no neighbours at all."""
+    if fallback is None:
+        fallback = led_map.spacing() or 1.0
     rows = led_map.neighbours()
     steps = np.linalg.norm(
         led_map.positions[rows + 1] - led_map.positions[rows], axis=1
@@ -296,7 +306,7 @@ def local_spacing(led_map: LedMap, ids: np.ndarray) -> np.ndarray:
     ends = np.searchsorted(at, ids + LOCAL_SPACING_REACH, side="right")
     return np.array(
         [
-            np.median(steps[start:end]) if end > start else fallback
+            np.median(steps[start:end]) if end - start >= at_least else fallback
             for start, end in zip(starts, ends, strict=True)
         ]
     )
@@ -378,10 +388,20 @@ def fill_gaps(
 
 def strip_pairs(led_map: LedMap) -> np.ndarray:
     """Rows joined to the next row by a run of strip: the next LED up, and
-    close enough not to be a jump across the model. The first of each pair."""
+    close enough not to be a jump across the model. The first of each pair.
+
+    A step too long for the map may still be a strip's own: one install can mix
+    strips of different densities, so it is judged against those nearby."""
     rows = led_map.neighbours()
-    steps = led_map.positions[rows + 1] - led_map.positions[rows]
-    return rows[np.linalg.norm(steps, axis=1) < MAX_STRIP_DISTANCE]
+    steps = np.linalg.norm(
+        led_map.positions[rows + 1] - led_map.positions[rows], axis=1
+    )
+    limits = np.full(len(rows), MAX_STRIP_DISTANCE)
+    far = steps >= MAX_STRIP_DISTANCE
+    limits[far] *= local_spacing(
+        led_map, led_map.ids[rows[far]], at_least=MIN_STEPS_TO_JUDGE, fallback=1.0
+    )
+    return rows[steps < limits]
 
 
 def gap_ends(led_map: LedMap, row: int, joined: set) -> tuple:
@@ -564,8 +584,8 @@ def turned_across_gaps(led_map: LedMap, orientations: np.ndarray) -> np.ndarray:
 def add_orientations(led_map: LedMap) -> LedMap:
     """Which way each LED lies: along its strip, facing as far towards the
     cameras that saw it as being square to the strip allows. An LED with no
-    strip either side, or one seen from straight along its strip, faces the
-    cameras. A gap-filled LED is turned part way between the LEDs either side
+    strip either side, or one seen from within END_ON_DEG of straight along its
+    strip, faces the cameras. A gap-filled LED is turned part way between the LEDs either side
     of its gap, as it is placed part way between them."""
     along = strip_directions(led_map)
     orientations = np.zeros((len(led_map), 3, 3))
@@ -575,6 +595,10 @@ def add_orientations(led_map: LedMap) -> LedMap:
             continue
         towards = np.mean(cameras, axis=0) - led_map.positions[row]
         square = towards - np.dot(towards, along[row]) * along[row]
-        normal = square if np.linalg.norm(square) > 1e-9 else towards
-        orientations[row] = facing(normal, along[row])
+        aside = np.linalg.norm(square) / max(np.linalg.norm(towards), 1e-9)
+        if aside > np.sin(np.radians(END_ON_DEG)):
+            orientations[row] = facing(square, along[row])
+        else:
+            # facing along its strip, so there is no lying along it as well
+            orientations[row] = facing(towards)
     return led_map.changed(orientations=turned_across_gaps(led_map, orientations))
