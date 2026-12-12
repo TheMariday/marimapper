@@ -21,15 +21,8 @@ logger = get_logger()
 MAX_LED_ID = 1_000_000
 
 # neighbouring LEDs farther apart than this are a jump across the model, not a
-# run of strip: a map is rescaled so they sit 1.0 apart. On a strip sparser than
-# most of the map it is this many of that strip's own spacings
+# run of strip: a map is rescaled so they sit 1.0 apart
 MAX_STRIP_DISTANCE = 1.50
-# what it takes to say a strip is sparser, rather than its LEDs badly placed or
-# its steps jumps: this many steps to one side, this share of them that long,
-# and this share of those within this much of their median
-MIN_STEPS_TO_JUDGE = 5
-SPARSE_SHARE = 0.8
-SPARSE_AGREEMENT = 0.25
 
 # how a filled gap runs between its ends: a straight line, or a curve that
 # leaves and arrives the way the strip does either side of it
@@ -38,12 +31,6 @@ CURVED = "curved"
 GAP_SHAPES = (STRAIGHT, CURVED)
 # points along a curve, for measuring it and spacing its LEDs along it
 CURVE_SAMPLES = 200
-# halvings in the search for the handle that gives a curve its length
-CURVE_SEARCH_STEPS = 40
-# a strip arriving and leaving within this of its gap's chord is not bent to
-# the strip's length: jitter makes a straight strip's spacing look a touch
-# long, and a curve taking up that slack would bulge. It follows an arc instead
-NEARLY_STRAIGHT_DEG = 10.0
 # cameras within this of straight along a strip don't say which side of it they
 # are on: an LED's position is out by enough to decide it
 END_ON_DEG = 5.0
@@ -340,27 +327,23 @@ def fill_gaps(
 
     expected = local_spacing(led_map, led_map.ids[candidates])
     ratio = per_led[candidates] / expected
-    fillable = candidates[(ratio > min_distance) & (ratio < max_distance)]
-    if not len(fillable):
+    fits = (ratio > min_distance) & (ratio < max_distance)
+    if not fits.any():
         return led_map
 
     if shape not in GAP_SHAPES:
         raise ValueError(f"no gap shape {shape!r}: {', '.join(GAP_SHAPES)}")
-    joined = set(strip_pairs(led_map).tolist())
-    spacing_at = dict(zip(candidates.tolist(), expected.tolist(), strict=True))
 
     ids, positions, errors, seen = [], [], [], []
-    for row in fillable:
+    for row, spacing in zip(candidates[fits], expected[fits], strict=True):
         missing = int(gaps[row])
         fractions = np.arange(1, missing + 1) / (missing + 1)
         ids.extend(led_map.ids[row] + np.arange(1, missing + 1))
         start, end = led_map.positions[row], led_map.positions[row + 1]
-        arriving, leaving = gap_ends(led_map, row, joined)
-        length = spacing_at[row] * (missing + 1)
         if shape == CURVED:
-            positions.extend(
-                curve_between(start, end, arriving, leaving, length, missing)
-            )
+            from_start = into_gap(led_map, row, -1, spacing)
+            from_end = into_gap(led_map, row + 1, 1, spacing)
+            positions.extend(curve_between(start, end, from_start, from_end, fractions))
         else:
             positions.extend(start + fractions[:, None] * (end - start))
         errors.extend(
@@ -388,107 +371,48 @@ def fill_gaps(
 
 def strip_pairs(led_map: LedMap) -> np.ndarray:
     """Rows joined to the next row by a run of strip: the next LED up, and
-    close enough not to be a jump across the model. The first of each pair.
-
-    A step too long for the map may still be a strip's own: one install can mix
-    strips of different densities. See sparse_spacing."""
+    close enough not to be a jump across the model. The first of each pair."""
     rows = led_map.neighbours()
-    steps = np.linalg.norm(
-        led_map.positions[rows + 1] - led_map.positions[rows], axis=1
-    )
-    joined = steps < MAX_STRIP_DISTANCE
-    at = led_map.ids[rows]
-    for step in np.flatnonzero(~joined):
-        first = np.searchsorted(at, at[step] - LOCAL_SPACING_REACH, side="left")
-        last = np.searchsorted(at, at[step] + LOCAL_SPACING_REACH, side="right")
-        for side in (steps[first:step], steps[step + 1 : last]):
-            spacing = sparse_spacing(side)
-            if spacing and steps[step] < MAX_STRIP_DISTANCE * spacing:
-                joined[step] = True
-    return rows[joined]
+    steps = led_map.positions[rows + 1] - led_map.positions[rows]
+    return rows[np.linalg.norm(steps, axis=1) < MAX_STRIP_DISTANCE]
 
 
-def sparse_spacing(steps: np.ndarray):
-    """The spacing of the sparser strip these steps run along, or None when
-    they don't: a strip's steps are nearly all long and alike. Those between
-    LEDs placed badly are any length, and jumps have strip between them."""
-    if len(steps) < MIN_STEPS_TO_JUDGE:
+def into_gap(led_map: LedMap, row: int, outwards: int, spacing: float):
+    """Which way the strip runs into a gap from this row, at its edge, judged
+    from the next two rows outwards (-1 is down the strip, 1 up it): a
+    quadratic's slope, which doesn't lag a bend as one step does. From one
+    where there is only one, and None with no strip outside the gap, going by
+    how far apart LEDs are nearby."""
+    run = [row]
+    for further in (row + outwards, row + 2 * outwards):
+        if not 0 <= further < len(led_map):
+            break
+        step = np.linalg.norm(led_map.positions[further] - led_map.positions[run[-1]])
+        next_led = led_map.ids[further] - led_map.ids[run[-1]] == outwards
+        if not next_led or step >= MAX_STRIP_DISTANCE * spacing:
+            break
+        run.append(further)
+
+    p = led_map.positions[run]
+    if len(run) == 1:
         return None
-    long = steps[steps >= MAX_STRIP_DISTANCE]
-    if len(long) < SPARSE_SHARE * len(steps):
-        return None
-    spacing = float(np.median(long))
-    alike = np.abs(long - spacing) < SPARSE_AGREEMENT * spacing
-    return spacing if np.mean(alike) >= SPARSE_SHARE else None
+    return _unit(p[0] - p[1] if len(run) == 2 else 3 * p[0] - 4 * p[1] + p[2])
 
 
-def gap_ends(led_map: LedMap, row: int, joined: set) -> tuple:
-    """Which way the strip arrives at a gap starting after this row, and
-    leaves the row after it, from the LEDs outside the gap: two on a side
-    give a quadratic's slope, which doesn't lag a bend as one step does.
-    None for a side with no strip outside the gap."""
-    p = led_map.positions
-    arriving = leaving = None
-
-    if row - 2 in joined and row - 1 in joined:
-        arriving = _unit(3 * p[row] - 4 * p[row - 1] + p[row - 2])
-    elif row - 1 in joined:
-        arriving = _unit(p[row] - p[row - 1])
-
-    after = row + 1
-    if after in joined and after + 1 in joined:
-        leaving = _unit(-3 * p[after] + 4 * p[after + 1] - p[after + 2])
-    elif after in joined:
-        leaving = _unit(p[after + 1] - p[after])
-
-    return arriving, leaving
-
-
-def curve_between(start, end, arriving, leaving, length, missing: int) -> np.ndarray:
-    """(missing, 3): LEDs evenly along a cubic Bezier from start to end,
-    leaving start the way the strip arrives and reaching end the way it
-    leaves. A side with no direction leaves along the chord, so a gap with
-    none either side comes out straight: the one time a curve is a line.
-
-    The handles are as long as make the curve as long as the strip between
-    the ends should be, where that can be done: the strip's length is the one
-    thing known for sure about the gap. Where it can't (the chord already that
-    long, as round a panel's corner where the wire runs longer between pixels;
-    a turn too sharp to stretch that far) or shouldn't (a strip running nearly
-    along the chord, whose length jitter has stretched), they follow a
-    circular arc through the turn instead."""
+def curve_between(start, end, from_start, from_end, fractions) -> np.ndarray:
+    """LEDs these fractions of the way along a cubic Bezier from start to end,
+    which runs into the gap from either end the way the strip does, or along
+    the chord where there is no strip to go by. Its handles are as long as
+    follow a circular arc through the turn."""
     chord = end - start
-    across = _unit(chord)
-    arriving = across if arriving is None else arriving
-    leaving = across if leaving is None else leaving
-    shares = np.arange(1, missing + 1) / (missing + 1)
+    from_start = _unit(chord) if from_start is None else from_start
+    from_end = _unit(-chord) if from_end is None else from_end
+    reach = arc_reach(np.linalg.norm(chord), from_start, -from_end)
+    controls = (start, start + from_start * reach, end + from_end * reach, end)
+
     s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
-
-    def measured(reach):
-        controls = (start, start + arriving * reach, end - leaving * reach, end)
-        return controls, _run_along(_bezier(controls, s))
-
-    nearly_straight = min(np.dot(arriving, across), np.dot(leaving, across)) >= (
-        np.cos(np.radians(NEARLY_STRAIGHT_DEG))
-    )
-    if (
-        nearly_straight
-        or np.linalg.norm(chord) >= length
-        or measured(length)[1][-1] < length
-    ):
-        controls, run = measured(arc_reach(np.linalg.norm(chord), arriving, leaving))
-        return _bezier(controls, np.interp(shares * run[-1], run, s))
-
-    low, high = 0.0, length
-    for _ in range(CURVE_SEARCH_STEPS):
-        middle = (low + high) / 2
-        if measured(middle)[1][-1] < length:
-            low = middle
-        else:
-            high = middle
-
-    controls, run = measured((low + high) / 2)
-    return _bezier(controls, np.interp(shares * run[-1], run, s))
+    run = _run_along(_bezier(controls, s))
+    return _bezier(controls, np.interp(fractions * run[-1], run, s))
 
 
 def arc_reach(chord: float, arriving, leaving) -> float:

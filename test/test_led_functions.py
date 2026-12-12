@@ -16,7 +16,6 @@ from marimapper.led import (
     merge_duplicates,
     rescale,
     strip_directions,
-    strip_pairs,
 )
 
 
@@ -356,8 +355,8 @@ def a_sparser_strip(spacing, missing=(1004, 1005, 1006)):
 
 @pytest.mark.parametrize("spacing", [1.6, 2.0, 4.0])
 def test_a_curved_fill_follows_a_strip_sparser_than_the_rest(spacing):
-    """Its steps are all jumps by the map's spacing, so it had no direction to
-    follow, and was filled straight."""
+    """Its steps are all jumps by the map's spacing: judged by that it had no
+    direction to follow, and was filled straight."""
     truth, led_map = a_sparser_strip(spacing)
 
     curved = filled_positions(fill_gaps(led_map, shape=CURVED))
@@ -365,52 +364,6 @@ def test_a_curved_fill_follows_a_strip_sparser_than_the_rest(spacing):
     assert sorted(curved) == [1004, 1005, 1006]
     off = {i: np.linalg.norm(curved[i] - truth[i]) / spacing for i in curved}
     assert max(off.values()) < 0.05, off
-
-
-def test_a_jump_on_a_sparser_strip_is_still_a_jump():
-    """Two of its own spacings is no run of strip, any more than on the rest."""
-    seen = {i: (float(i), 50.0, 0.0) for i in range(100)}
-    seen.update({1000 + i: (2.0 * i + 2.0 * (i > 7), 0.0, 0.0) for i in range(16)})
-    led_map = LedMap.of(seen)
-
-    joined = led_map.ids[strip_pairs(led_map)]
-
-    assert 1006 in joined and 1008 in joined
-    assert 1007 not in joined
-
-
-@pytest.mark.parametrize("off_by", [1.0, 1.5, 3.0])
-def test_badly_placed_leds_are_not_a_sparser_strip(off_by):
-    """Their steps are long too, but any length: joined up, they were drawn as
-    a zigzag, and a curved fill followed it."""
-    positions = np.array([(float(i), 0.0, 0.0) for i in range(300)])
-    noise = np.random.default_rng(3).normal(0, off_by, (60, 3))
-    positions[120:180] += noise
-    led_map = LedMap.of(dict(enumerate(positions)))
-    steps = np.linalg.norm(np.diff(positions, axis=0), axis=1)
-
-    assert strip_pairs(led_map).tolist() == (
-        np.flatnonzero(steps < MAX_STRIP_DISTANCE).tolist()
-    )
-
-
-def test_a_sparser_strip_is_followed_to_where_a_denser_one_starts():
-    """Numbered straight on from it: half the steps about its end are short."""
-    positions = [(4.0 * i, 0.0, 0.0) for i in range(40)]
-    positions += [(4.0 * 39, 20.0 + i, 0.0) for i in range(200)]
-    led_map = LedMap.of(dict(enumerate(positions)))
-
-    joined = strip_pairs(led_map).tolist()
-
-    assert joined == [row for row in range(239) if row != 39]
-
-
-def test_jumps_as_long_as_each_other_are_still_jumps():
-    """Pairs of LEDs 4 apart: every other step is long, and all those alike."""
-    positions = [(4.0 * (i // 2) + i % 2, 0.0, 0.0) for i in range(80)]
-    led_map = LedMap.of(dict(enumerate(positions)))
-
-    assert strip_pairs(led_map).tolist() == list(range(0, 80, 2))
 
 
 def test_a_curved_fill_spaces_its_leds_evenly_along_the_curve():
@@ -436,9 +389,8 @@ def test_a_curved_fill_is_as_long_as_the_strip_should_be():
 
 
 def test_a_gap_already_as_long_as_the_strip_still_follows_it():
-    """No slack to take up, so the curve isn't sized to the strip's length,
-    but it still leaves and arrives the way the strip does: here the strip
-    steps 0.1 up after the gap, leaving it 12 degrees off the chord."""
+    """However little slack there is, it leaves and arrives the way the strip
+    does: here the strip steps 0.1 up after the gap."""
     seen = {i: (float(i), 0.1 * (i > 5), 0.0) for i in range(10) if i not in (4, 5)}
     seen[6] = (6.2, 0.0, 0.0)  # a touch further than three spacings on
 
@@ -454,9 +406,8 @@ def test_a_gap_already_as_long_as_the_strip_still_follows_it():
 
 def test_a_corner_wider_than_the_strip_s_spacing_still_curves():
     """Round a panel's corner the wire runs longer between pixels, so the
-    chord is longer than the spacing says the strip is: its length can't size
-    the curve, but the turn still can. A square corner at (5.8, 0): ids 0-4
-    along x, 6-10 up y, 1 apart, and LED 5 missing round it."""
+    chord is longer than the spacing says the strip is. A square corner at
+    (5.8, 0): ids 0-4 along x, 6-10 up y, 1 apart, and LED 5 missing round it."""
     seen = {i: (float(i), 0.0, 0.0) for i in range(5)}
     seen.update({i: (5.8, 1.2 + (i - 6), 0.0) for i in range(6, 11)})
     corner = np.array([5.8, 0.0, 0.0])
@@ -473,10 +424,9 @@ def test_a_corner_wider_than_the_strip_s_spacing_still_curves():
     assert np.dot(curved[5] - middle, out) > 0.3
 
 
-def test_a_strip_running_straight_through_a_gap_is_not_bent_to_take_up_slack():
-    """Jitter makes a straight strip's spacing look a touch long; a curve
-    sized to take that up would bulge out of line. It follows the strip's
-    few degrees either side instead."""
+def test_a_strip_running_nearly_straight_through_a_gap_hardly_bends():
+    """Jitter leaves a straight strip a few degrees off either side of a gap:
+    the curve follows those, and bulges no further out of line."""
     # either side a few degrees off the gap's line, both towards the same
     # side of it as jitter can leave them, and a little short across it
     seen = {i: (float(i), -0.12 * (3 - i), 0.0) for i in range(4)}  # 7 degrees
