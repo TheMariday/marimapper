@@ -191,19 +191,22 @@ def angles_between_neighbours(led_map) -> np.ndarray:
     return np.degrees(np.arccos(np.clip(cosines, -1, 1)))
 
 
-def a_jittered_upright_strip(seen_by):
+def a_jittered_strip(way, seen_by):
+    """Thirty LEDs from the origin, this way."""
     jitter = np.random.default_rng(1).normal(0, 0.02, (30, 3))
-    upright = np.array([(0.0, i, 0.0) for i in range(30)])
-    return a_strip(*(upright + jitter), seen_by=seen_by)
+    line = np.arange(30)[:, None] * np.array(way, dtype=float)
+    return a_strip(*(line + jitter), seen_by=seen_by)
 
 
-def test_an_led_seen_from_nearly_along_its_strip_faces_the_cameras():
+@pytest.mark.parametrize("way", [(1, 0, 0), (0, 1, 0), (0, 0, 1)], ids="xyz")
+def test_an_led_seen_from_nearly_along_its_strip_faces_the_cameras(way):
     """Which side of the strip they were on came down to the jitter: normals
     pointed every way round it, 105 degrees from one LED to the next."""
-    led_map = add_orientations(a_jittered_upright_strip([(0.0, 60.0, 0.0)]))
+    camera = 60.0 * np.array(way)
+    led_map = add_orientations(a_jittered_strip(way, [camera]))
 
     assert max(angles_between_neighbours(led_map)) < 1
-    assert np.allclose(led_map.normals, [0, 1, 0], atol=0.01)
+    assert np.allclose(led_map.normals, way, atol=0.01)
     # nor does it roll from one to the next
     assert np.allclose(led_map.orientations, led_map.orientations[0], atol=0.01)
 
@@ -213,7 +216,7 @@ def test_a_strip_seen_from_all_round_does_not_face_every_way():
     turns = np.linspace(0, 2 * np.pi, 8, endpoint=False)
     ring = [(20 * np.cos(turn), 15.0, 20 * np.sin(turn)) for turn in turns]
 
-    led_map = add_orientations(a_jittered_upright_strip(ring))
+    led_map = add_orientations(a_jittered_strip((0, 1, 0), ring))
 
     assert np.median(angles_between_neighbours(led_map)) < 1
 
@@ -374,6 +377,40 @@ def test_a_jump_on_a_sparser_strip_is_still_a_jump():
 
     assert 1006 in joined and 1008 in joined
     assert 1007 not in joined
+
+
+@pytest.mark.parametrize("off_by", [1.0, 1.5, 3.0])
+def test_badly_placed_leds_are_not_a_sparser_strip(off_by):
+    """Their steps are long too, but any length: joined up, they were drawn as
+    a zigzag, and a curved fill followed it."""
+    positions = np.array([(float(i), 0.0, 0.0) for i in range(300)])
+    noise = np.random.default_rng(3).normal(0, off_by, (60, 3))
+    positions[120:180] += noise
+    led_map = LedMap.of(dict(enumerate(positions)))
+    steps = np.linalg.norm(np.diff(positions, axis=0), axis=1)
+
+    assert strip_pairs(led_map).tolist() == (
+        np.flatnonzero(steps < MAX_STRIP_DISTANCE).tolist()
+    )
+
+
+def test_a_sparser_strip_is_followed_to_where_a_denser_one_starts():
+    """Numbered straight on from it: half the steps about its end are short."""
+    positions = [(4.0 * i, 0.0, 0.0) for i in range(40)]
+    positions += [(4.0 * 39, 20.0 + i, 0.0) for i in range(200)]
+    led_map = LedMap.of(dict(enumerate(positions)))
+
+    joined = strip_pairs(led_map).tolist()
+
+    assert joined == [row for row in range(239) if row != 39]
+
+
+def test_jumps_as_long_as_each_other_are_still_jumps():
+    """Pairs of LEDs 4 apart: every other step is long, and all those alike."""
+    positions = [(4.0 * (i // 2) + i % 2, 0.0, 0.0) for i in range(80)]
+    led_map = LedMap.of(dict(enumerate(positions)))
+
+    assert strip_pairs(led_map).tolist() == list(range(0, 80, 2))
 
 
 def test_a_curved_fill_spaces_its_leds_evenly_along_the_curve():
