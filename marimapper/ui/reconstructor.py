@@ -56,7 +56,13 @@ class Reconstructor:
             self._pool = self._make_pool()
         self._discard = False
         self._in_flight_model = model
-        self._in_flight = self._pool.submit(solve, request, model, self._camera_fov)
+        call = (solve, request, model, self._camera_fov)
+        try:
+            self._in_flight = self._pool.submit(*call)
+        except BrokenProcessPool:
+            # its worker died with nothing to do, so no answer ever said so
+            self._pool = self._make_pool()
+            self._in_flight = self._pool.submit(*call)
 
     def poll(self) -> list:
         future = self._in_flight
