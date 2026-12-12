@@ -7,10 +7,15 @@ that dies is a `BrokenProcessPool` on that Future rather than a silence.
 """
 
 import multiprocessing
+import pickle
 import signal
-from concurrent.futures import Executor, ProcessPoolExecutor
+import tempfile
+import threading
+from concurrent.futures import Executor, Future, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from multiprocessing import get_logger
+from pathlib import Path
 
 from marimapper.database_populator import CAMERA_MODELS, DEFAULT_CAMERA_MODEL
 from marimapper.led import LED2D, LedMap, add_normals, fill_gaps, recenter, rescale
@@ -66,6 +71,72 @@ def _ignore_ctrl_c() -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
+def _call_from_file(path: str):
+    """In the worker: make the call SolverPool.submit left in path."""
+    with open(path, "rb") as file:
+        fn, args, kwargs = pickle.load(file)
+    _remove(path)  # now, not after the solve: a crash would leave it behind
+    return fn(*args, **kwargs)
+
+
+def _remove(path: str) -> None:
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError:
+        # Windows can hold it a moment longer: leave it in the temp folder
+        logger.debug("could not remove %s", path)
+
+
+class SolverPool(ProcessPoolExecutor):
+    """A process pool that hands its worker each call in a temporary file, and
+    only the file's name down the pipe.
+
+    A scan is far bigger than a pipe's buffer, so sending it blocks until the
+    worker reads it. On Windows, killing the worker just as that write starts
+    can leave it blocked for good: multiprocessing closes the pipe without
+    cancelling the write, and Python waits for it on exit. A name fits in the
+    buffer, so writing it never blocks.
+    """
+
+    def submit(self, fn, /, *args, **kwargs) -> Future:
+        """As any pool's, but a call that can't be written fails its Future.
+        Written on a thread of its own: a big scan takes long enough to be
+        seen in the UI."""
+        if self._broken:
+            raise BrokenProcessPool(self._broken)
+        answer: Future = Future()
+        answer.set_running_or_notify_cancel()  # past cancelling from here on
+        call = (fn, args, kwargs)
+        threading.Thread(
+            target=self._send, args=(answer, call), name="solver-send"
+        ).start()
+        return answer
+
+    def _send(self, answer: Future, call: tuple) -> None:
+        path = None
+        try:
+            handle, path = tempfile.mkstemp(prefix="marimapper_", suffix=".pickle")
+            with open(handle, "wb") as file:
+                pickle.dump(call, file, pickle.HIGHEST_PROTOCOL)
+            solving = super().submit(_call_from_file, path)
+        except BaseException as failure:  # a full disk, or stopped meanwhile
+            if path is not None:
+                _remove(path)
+            answer.set_exception(failure)
+            return
+
+        def answered(solving: Future) -> None:
+            _remove(path)  # still there if the worker was killed before reading it
+            try:
+                result = solving.result()
+            except BaseException as failure:
+                answer.set_exception(failure)
+            else:
+                answer.set_result(result)
+
+        solving.add_done_callback(answered)
+
+
 def solver() -> Executor:
     """The pool reconstructions run in: one worker, so one at a time.
 
@@ -73,7 +144,7 @@ def solver() -> Executor:
     whose other threads (the camera, the backend, viser) may hold locks the
     copy can never release.
     """
-    return ProcessPoolExecutor(
+    return SolverPool(
         max_workers=1,
         mp_context=multiprocessing.get_context("spawn"),
         initializer=_ignore_ctrl_c,
@@ -87,7 +158,9 @@ def stop_now(executor: Executor) -> None:
     if terminate is not None:
         terminate()
         return
-    workers = list((getattr(executor, "_processes", None) or {}).values())
+    processes = getattr(executor, "_processes", None) or {}
     executor.shutdown(wait=False, cancel_futures=True)
-    for worker in workers:
+    # looked up only now: a call still being sent could start the worker up
+    # until the shutdown, and one missed here would be waited for on exit
+    for worker in list(processes.values()):
         worker.terminate()

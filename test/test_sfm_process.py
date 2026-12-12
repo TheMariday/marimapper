@@ -1,11 +1,21 @@
 """The reconstruction pool, for real: colmap in a worker process."""
 
+import multiprocessing.connection
+import os
+import pickle
 import subprocess
 import sys
+import tempfile
+import threading
+import time
+from concurrent.futures import ProcessPoolExecutor, wait
 
 import pytest
 
 from utils import SCANS, get_all_2d_led_maps, get_test_dir
+from marimapper.events import Reconstructed
+from marimapper.led import LED2D
+from marimapper.ui.reconstructor import Reconstructor
 from marimapper.workers.sfm_process import (
     ReconstructRequest,
     solve,
@@ -69,6 +79,9 @@ def test_an_unknown_camera_model_is_refused(pool):
 # ------------------------------------------------- quitting with work in hand
 
 QUIT_SCRIPT = """
+import sys
+import time
+
 from marimapper.led import LED2D
 from marimapper.ui.reconstructor import Reconstructor
 from marimapper.workers.sfm_process import ReconstructRequest
@@ -78,25 +91,151 @@ if __name__ == "__main__":
     # a big set, still being solved when the app quits
     leds = [LED2D(i, i % 8, 0.5, 0.5) for i in range(20000)]
     reconstructor.reconstruct(ReconstructRequest(leds), "SIMPLE_PINHOLE")
+    time.sleep(float(sys.argv[1]))
     reconstructor.close()
     print("stopped", flush=True)
 """
 
 
-def test_quitting_mid_reconstruction_does_not_hang(tmp_path):
-    """Issue #49: marimapper hung on exit, waiting on the solver. Bench step K1."""
+@pytest.mark.parametrize("after", [0, 0.05, 1.5])
+def test_quitting_mid_reconstruction_does_not_hang(tmp_path, after):
+    """Issue #49: marimapper hung on exit, waiting on the solver. Bench step K1.
+    As the scan is written out, as the worker starts, and once it has it."""
     script = tmp_path / "quit.py"
     script.write_text(QUIT_SCRIPT)
 
     try:
         finished = subprocess.run(
-            [sys.executable, str(script)], capture_output=True, text=True, timeout=30
+            [sys.executable, str(script), str(after)],
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
     except subprocess.TimeoutExpired as hung:
         pytest.fail(f"still running after 30s, having printed {hung.stdout!r}")
 
     assert finished.returncode == 0, finished.stderr
     assert "stopped" in finished.stdout
+
+
+def test_a_big_scan_does_not_go_down_the_pipe(pool, monkeypatch, tmp_path):
+    """On Windows, killing the worker as a write too big for the pipe's buffer
+    starts could leave it blocked, and Python waiting for it on exit."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    sent = []
+    submit = ProcessPoolExecutor.submit
+
+    def recorded(self, fn, /, *args, **kwargs):
+        sent.append(len(pickle.dumps((fn, args, kwargs))))
+        return submit(self, fn, *args, **kwargs)
+
+    monkeypatch.setattr(ProcessPoolExecutor, "submit", recorded)
+    leds = [LED2D(i, i % 8, 0.5, 0.5) for i in range(20000)]
+
+    assert pool.submit(len, leds).result(ANSWER_SECONDS) == len(leds)
+    assert len(sent) == 1
+    assert sent[0] < multiprocessing.connection.BUFSIZE / 2
+
+
+@pytest.mark.parametrize("ending", ["answered", "raised", "killed"])
+def test_a_request_leaves_no_file_behind(monkeypatch, tmp_path, ending):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    executor = solver()
+    if ending == "answered":
+        future = executor.submit(len, [1, 2, 3])
+    elif ending == "raised":
+        future = executor.submit(len, 3)
+    else:
+        future = executor.submit(time.sleep, ANSWER_SECONDS)
+        stop_now(executor)
+    done, _ = wait([future], ANSWER_SECONDS)
+    if ending != "killed":
+        stop_now(executor)
+
+    assert done, "it was never answered"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_file_is_gone_before_the_work_starts(pool, monkeypatch, tmp_path):
+    """So that a crash part way through a solve leaves nothing behind."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    assert pool.submit(os.listdir, tmp_path).result(ANSWER_SECONDS) == []
+
+
+def test_a_scan_that_cannot_be_written_fails_its_future(pool, monkeypatch, tmp_path):
+    """A full disk is a reconstruction that failed, not an error in the UI loop."""
+    with monkeypatch.context() as broken:
+        broken.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+        future = pool.submit(len, [1, 2, 3])
+        with pytest.raises(FileNotFoundError):
+            future.result(ANSWER_SECONDS)
+
+    assert pool.submit(len, [1, 2, 3]).result(ANSWER_SECONDS) == 3
+
+
+def test_submitting_does_not_wait_for_the_scan_to_be_written(pool, monkeypatch):
+    written = threading.Event()
+    dump = pickle.dump
+
+    def slow_dump(*args):
+        assert written.wait(ANSWER_SECONDS)
+        dump(*args)
+
+    monkeypatch.setattr(pickle, "dump", slow_dump)
+    future = pool.submit(len, [1, 2, 3])
+    assert not future.done()
+
+    written.set()
+    assert future.result(ANSWER_SECONDS) == 3
+
+
+def test_stopping_while_a_scan_is_written_starts_no_worker(monkeypatch, tmp_path):
+    """The worker it would have started would be waited for on exit."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    written = threading.Event()
+    dump = pickle.dump
+
+    def slow_dump(*args):
+        assert written.wait(ANSWER_SECONDS)
+        dump(*args)
+
+    monkeypatch.setattr(pickle, "dump", slow_dump)
+    executor = solver()
+    processes = executor._processes
+    future = executor.submit(time.sleep, ANSWER_SECONDS)
+    stop_now(executor)
+    written.set()
+
+    with pytest.raises(RuntimeError, match="shutdown"):
+        future.result(ANSWER_SECONDS)
+    assert not processes
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_worker_that_dies_idle_is_replaced():
+    """Nothing was in flight to say it had gone, and every later request failed."""
+    reconstructor = Reconstructor()
+
+    def ask():
+        reconstructor.reconstruct(ReconstructRequest([]), "SIMPLE_PINHOLE")
+        wait([reconstructor._in_flight], ANSWER_SECONDS)
+        (event,) = reconstructor.poll()
+        return event
+
+    try:
+        assert isinstance(ask(), Reconstructed)
+        dead = reconstructor._pool
+        for worker in list(dead._processes.values()):
+            worker.terminate()
+        deadline = time.monotonic() + ANSWER_SECONDS
+        while not dead._broken and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        assert isinstance(ask(), Reconstructed)
+        assert reconstructor._pool is not dead
+    finally:
+        reconstructor.close()
 
 
 def test_the_solver_is_spawned_not_forked_on_every_os():
