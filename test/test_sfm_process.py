@@ -1,11 +1,17 @@
 """The reconstruction pool, for real: colmap in a worker process."""
 
+import multiprocessing.connection
+import pickle
 import subprocess
 import sys
+import tempfile
+import time
+from concurrent.futures import ProcessPoolExecutor, wait
 
 import pytest
 
 from utils import SCANS, get_all_2d_led_maps, get_test_dir
+from marimapper.led import LED2D
 from marimapper.workers.sfm_process import (
     ReconstructRequest,
     solve,
@@ -97,6 +103,50 @@ def test_quitting_mid_reconstruction_does_not_hang(tmp_path):
 
     assert finished.returncode == 0, finished.stderr
     assert "stopped" in finished.stdout
+
+
+def test_a_big_scan_does_not_go_down_the_pipe(pool, monkeypatch, tmp_path):
+    """On Windows, killing the worker as a write too big for the pipe's buffer
+    starts could leave it blocked, and Python waiting for it on exit."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    sent = []
+    submit = ProcessPoolExecutor.submit
+
+    def recorded(self, fn, /, *args, **kwargs):
+        sent.append(len(pickle.dumps((fn, args, kwargs))))
+        return submit(self, fn, *args, **kwargs)
+
+    monkeypatch.setattr(ProcessPoolExecutor, "submit", recorded)
+    leds = [LED2D(i, i % 8, 0.5, 0.5) for i in range(20000)]
+
+    assert pool.submit(len, leds).result(ANSWER_SECONDS) == len(leds)
+    assert len(sent) == 1
+    assert sent[0] < multiprocessing.connection.BUFSIZE / 2
+
+
+@pytest.mark.parametrize("ending", ["answered", "raised", "killed"])
+def test_a_request_leaves_no_file_behind(monkeypatch, tmp_path, ending):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    executor = solver()
+    try:
+        if ending == "answered":
+            future = executor.submit(len, [1, 2, 3])
+        elif ending == "raised":
+            future = executor.submit(len, 3)
+        else:
+            future = executor.submit(time.sleep, ANSWER_SECONDS)
+            stop_now(executor)
+        wait([future], ANSWER_SECONDS)
+        assert future.done()
+
+        # the file goes in a callback, which can run just after the wait ends
+        deadline = time.monotonic() + 5
+        while list(tmp_path.iterdir()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert list(tmp_path.iterdir()) == []
+    finally:
+        if ending != "killed":
+            stop_now(executor)
 
 
 def test_the_solver_is_spawned_not_forked_on_every_os():
