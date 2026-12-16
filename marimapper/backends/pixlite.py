@@ -6,15 +6,19 @@ Originally written by James Walton for V3 (PR #99), ported to V4's backends.
 
 from base64 import urlsafe_b64encode
 from hashlib import sha256
+from http.client import HTTPConnection, HTTPException
+import json
 import logging
 from multiprocessing import get_logger
 import os
-import re
+import socket
 import ssl
+import time
 from urllib.parse import SplitResult, urlsplit
 
-import requests
-from requests.adapters import HTTPAdapter
+from websockets.exceptions import ConnectionClosed, InvalidHandshake
+from websockets.protocol import State
+from websockets.sync.client import connect
 
 from marimapper.ui.project import data_directory
 
@@ -29,21 +33,21 @@ UNKNOWN = -1
 # where a PixLite listens for HTTPS
 SECURE_PORT = 4443
 
+# how long it gets to connect, or to answer
+TIMEOUT_SECONDS = 3
+
+# the WebSocket close code for a password that is wrong
+BAD_PASSWORD = 4001
+
 # the certificate trusted at each address, a line each: address, fingerprint.
 # For every project, and a line deleted by hand is a certificate forgotten
 FINGERPRINTS = data_directory().parent / "pixlite_fingerprints.txt"
 
 
-def hide_auth(record: logging.LogRecord) -> bool:
-    """Every URL requested is logged with --verbose, and a PixLite's holds its
-    password's hash, which is as good as the password."""
-    record.msg = re.sub(r"([?&]auth=)[^&\s]+", r"\1(hidden)", record.getMessage())
-    record.args = ()
-    return True
-
-
-# where requests' URLs are logged from
-logging.getLogger("urllib3.connectionpool").addFilter(hide_auth)
+# The connection logs its URL when debugging, with --verbose. That holds the
+# password's hash, which is as good as the password.
+quiet = logging.getLogger("marimapper.pixlite.websocket")
+quiet.setLevel(logging.INFO)
 
 
 def read_fingerprints() -> dict:
@@ -57,19 +61,30 @@ def read_fingerprints() -> dict:
     return {line[0]: line[-1].lower() for line in lines if line}
 
 
-class TrustOnly(HTTPAdapter):
-    """Trust the one certificate with this fingerprint, and no other.
+def open_socket(url: SplitResult) -> socket.socket:
+    """Connected to a controller, securely if it's an https address.
 
-    A PixLite's own certificate can't pass the usual checks, whoever is
-    trusted: it doesn't hold its address, or say it is for a web server."""
-
-    def __init__(self, fingerprint: str):
-        super().__init__()
-        self.fingerprint = fingerprint
-
-    def cert_verify(self, conn, url, verify, cert) -> None:
-        conn.assert_fingerprint = self.fingerprint
-        conn.cert_reqs = "CERT_NONE"  # the fingerprint is checked in its place
+    Its own certificate can't pass the usual checks, whoever is trusted: it
+    doesn't hold its address, or say it is for a web server. So none are made
+    here, and its fingerprint is for the caller to check before sending a thing."""
+    try:
+        sock = socket.create_connection(
+            (url.hostname, url.port or 80), timeout=TIMEOUT_SECONDS
+        )
+    except (OSError, ValueError):
+        raise Unreachable(f"No answer from a PixLite at {url.geturl()}") from None
+    if url.scheme != "https":
+        return sock
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    try:
+        return context.wrap_socket(sock, server_hostname=url.hostname)
+    except (OSError, ValueError):
+        sock.close()
+        raise Unreachable(
+            f"Could not make a secure connection to {url.geturl()}"
+        ) from None
 
 
 class PixLiteRequestError(RuntimeError):
@@ -110,9 +125,8 @@ class Backend:
         self.lit = UNKNOWN  # the one LED lit, or None once all are out
         self.in_test_mode = False
         self.new_fingerprint = ""  # a line for the file, if there is one to add
-        # for the certificate it trusts: a PixLite hangs up after every reply, so
-        # this can't save connecting again for each request
-        self.session = requests.Session()
+        self.websocket = None  # held open from here until Disconnect
+        self.last_id = 0  # of the requests sent on it
         url = self._read_address(str(server).strip())
         try:
             mode = self._log_in(self._find(url))
@@ -121,21 +135,26 @@ class Backend:
             self._check_mode(mode)
             self._read_layout()
         except Exception:
-            self.session.close()
+            self._hang_up()
             raise
 
     @staticmethod
     def _read_address(server: str) -> SplitResult:
         """An IP address or host name, or a whole URL."""
-        url = urlsplit(server if "://" in server else f"http://{server}")
-        if (
-            url.scheme not in ("http", "https")
-            or not url.hostname
-            or url.username is not None
-            or url.path not in ("", "/")
-            or url.query
-            or url.fragment
-        ):
+        try:
+            url = urlsplit(server if "://" in server else f"http://{server}")
+            good = (
+                url.scheme in ("http", "https")
+                and url.hostname
+                and url.port != 0  # raises if it isn't a port at all
+                and url.username is None
+                and url.path in ("", "/")
+                and not url.query
+                and not url.fragment
+            )
+        except ValueError:
+            good = False
+        if not good:
             raise ValueError(
                 "IP address should be the PixLite's IP address or host name, "
                 "such as 192.168.0.50"
@@ -161,33 +180,58 @@ class Backend:
         host = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
         port = url.port if url.scheme == "https" and url.port else SECURE_PORT
         self.base_url = f"https://{host}:{port}"
+        if version:
+            return version
         try:
-            fingerprint = self._read_fingerprint()
-        except RuntimeError as failure:
+            return self._read_version()
+        except Unreachable as failure:
             # nothing there either: what was asked for is what to say
             raise (no_plain or failure) from None
-        self._trust(f"{host}:{port}", fingerprint)
-        return version or self._read_version()
+
+    def _open(self) -> socket.socket:
+        """A connection to base_url, to a certificate that is trusted."""
+        sock = open_socket(urlsplit(self.base_url))
+        try:
+            if self.base_url.startswith("https"):
+                certificate = sock.getpeercert(binary_form=True)
+                self._trust(
+                    urlsplit(self.base_url).netloc, sha256(certificate).hexdigest()
+                )
+        except Exception:
+            sock.close()
+            raise
+        return sock
 
     def _read_version(self) -> dict:
-        """Raises if what answers isn't a PixLite this can drive."""
+        """Raises if what answers isn't a PixLite this can drive. Asked for over
+        plain HTTP or HTTPS, as a WebSocket needs the password first."""
+        http = HTTPConnection(urlsplit(self.base_url).netloc)
+        http.sock = self._open()
         try:
-            version = self._request("version")
-            if version["prodFamilyName"] == "PixLite Mk3" and any(
-                api["maj"] == "v1" and api["min"][0] <= 9 <= api["min"][1]
-                for api in version["apiVer"]
+            http.request("GET", "/ver")
+            response = http.getresponse()
+            version = json.loads(response.read())["result"]
+            if (
+                response.status == 200
+                and version["prodFamilyName"] == "PixLite Mk3"
+                and any(
+                    api["maj"] == "v1" and api["min"][0] <= 9 <= api["min"][1]
+                    for api in version["apiVer"]
+                )
             ):
                 return version
-        except Unreachable:
-            raise
-        except (RuntimeError, LookupError, TypeError):
+        except OSError:
+            raise Unreachable(f"No answer from a PixLite at {self.base_url}") from None
+        except (HTTPException, ValueError, LookupError, TypeError):
             pass  # a router's web page, say
+        finally:
+            http.close()
         raise RuntimeError(
             f"What answered at {self.base_url} isn't a PixLite Mk3 with API v1.9"
         )
 
     def _trust(self, address: str, fingerprint: str) -> None:
-        """Only this certificate from here on, unless another was remembered."""
+        """Raises if another certificate was remembered for this address."""
         before = read_fingerprints().get(address)
         if before not in (None, fingerprint):
             raise RuntimeError(
@@ -197,7 +241,6 @@ class Backend:
             )
         if before is None:
             self.new_fingerprint = f"{address} {fingerprint}\n"
-        self.session.mount("https://", TrustOnly(fingerprint))
 
     def _remember(self) -> None:
         """A certificate seen for the first time, once it has proved any use."""
@@ -217,7 +260,7 @@ class Backend:
     def _log_in(self, version: dict) -> str:
         """Returns the mode it is in, asked for to see the password accepted."""
         # The E16-S rejects modeTestData for the operator account.
-        self.api_url = f"{self.base_url}/v1.9/?user=admin"
+        self.login = "user=admin"
         if version["authReqd"]:
             password = os.environ.get("PIXLITE_PASSWORD")
             if not password:
@@ -227,18 +270,33 @@ class Backend:
                 )
             digest = urlsafe_b64encode(sha256(password.encode("utf-8")).digest())
             # Mk3 expects the Base64URL hash without URL escaping.
-            self.api_url += f"&auth={digest.decode('ascii').rstrip('=')}"
+            self.login += f"&auth={digest.decode('ascii').rstrip('=')}"
+        self._connect()
+        return self._read_mode()
+
+    def _connect(self) -> None:
+        """The connection everything but the version is asked for on."""
+        sock = self._open()
+        # the WebSocket waits on it for as long as nothing is said
+        sock.settimeout(None)
         try:
-            return self._read_mode()
-        except RuntimeError:
-            if not version["authReqd"]:
-                raise
-            # it has just answered without one, so this is the password: a wrong
-            # one gets HTTP 400, or no reply at all
+            self.websocket = connect(
+                # ws even when it's secure: the socket already sees to that
+                f"ws://{urlsplit(self.base_url).netloc}/v1.9?{self.login}",
+                sock=sock,
+                open_timeout=TIMEOUT_SECONDS,
+                close_timeout=1,
+                # a PixLite hangs up on a ping, and can't compress
+                ping_interval=None,
+                compression=None,
+                logger=quiet,
+            )
+        except InvalidHandshake:
             raise RuntimeError(
-                "The PixLite refused the password in PIXLITE_PASSWORD. Check it "
-                "is the admin password, then set it and start Marimapper again"
+                f"The PixLite at {self.base_url} refused a WebSocket connection"
             ) from None
+        except OSError:
+            raise Unreachable(f"No answer from a PixLite at {self.base_url}") from None
 
     def _check_mode(self, mode: str) -> None:
         """Refuse to interrupt playback, or anything else but live mode.
@@ -322,57 +380,29 @@ class Backend:
             self.led_count,
         )
 
-    def _read_fingerprint(self) -> str:
-        """Of whatever certificate is there, sending it nothing."""
-        url = urlsplit(self.base_url)
-        try:
-            certificate = ssl.get_server_certificate(
-                (url.hostname, url.port), timeout=3
-            )
-        except ssl.SSLError:
-            raise Unreachable(
-                f"Could not make a secure connection to {self.base_url}"
-            ) from None
-        except (OSError, ValueError):
-            raise Unreachable(f"No answer from a PixLite at {self.base_url}") from None
-        return sha256(ssl.PEM_cert_to_DER_cert(certificate)).hexdigest()
-
     def _request(self, name: str, params: dict | None = None) -> dict:
-        # The URL holds the password's hash, so no message repeats what requests says.
+        if self.websocket.state is not State.OPEN:
+            # it restarted, say, or had too many clients. Configure carries on
+            # past a failed blink, and Disconnect has live mode to go back to
+            self._connect()
+        self.last_id += 1
+        # "req" has to come first
+        payload = {"req": name, "id": self.last_id}
+        if params is not None:
+            payload["params"] = params
         try:
-            if name == "version":
-                response = self.session.get(
-                    f"{self.base_url}/ver", timeout=3, allow_redirects=False
-                )
-            else:
-                payload = {"req": name, "id": 1}
-                if params is not None:
-                    payload["params"] = params
-                response = self.session.post(
-                    self.api_url, json=payload, timeout=3, allow_redirects=False
-                )
-        except requests.exceptions.SSLError:
-            self._read_fingerprint()  # raises if the certificate isn't the trouble
-            raise Unreachable(
-                f"The certificate at {self.base_url} changed while connected, so this "
-                "may not be your PixLite"
-            ) from None
-        except (requests.RequestException, ValueError):
+            self.websocket.send(json.dumps(payload))
+            body = self._read_reply()
+        except ConnectionClosed as closed:
+            raise self._why_it_closed(closed) from None
+        except OSError:
             raise Unreachable(f"No answer from a PixLite at {self.base_url}") from None
-        if response.status_code != 200:
-            raise RuntimeError(f"PixLite {name} returned HTTP {response.status_code}")
-        try:
-            body = response.json()
         except ValueError:
             raise RuntimeError(f"PixLite {name} returned invalid JSON") from None
-        if (
-            not isinstance(body, dict)
-            or body.get("resp") != name
-            or (name != "version" and body.get("id") != 1)
-        ):
+        if body.get("resp") != name:
             raise RuntimeError(f"PixLite returned an invalid {name} reply")
         error = body.get("err")
-        # HTTP 200 confirms delivery. A controller rejection is in the JSON body.
+        # A reply confirms delivery. A controller rejection is inside it.
         if isinstance(error, dict):
             raise PixLiteRequestError(
                 f"PixLite rejected {name} (code {error.get('code')})"
@@ -380,6 +410,36 @@ class Backend:
         if not isinstance(body.get("result"), dict):
             raise RuntimeError(f"PixLite returned no result for {name}")
         return body["result"]
+
+    def _read_reply(self) -> dict:
+        """To the last request. Anything else is news of what other apps have
+        done, or late: the reply to a request that was given up on."""
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        while True:
+            left = max(0, deadline - time.monotonic())
+            message = json.loads(self.websocket.recv(timeout=left))
+            if not isinstance(message, dict):
+                raise ValueError
+            if message.get("id") == self.last_id:
+                return message
+            if message.get("notify") == "disconnect":
+                # it says why, then hangs up
+                reason = message.get("params", {}).get("reason", {}).get("msg")
+                raise Unreachable(
+                    f"The PixLite at {self.base_url} disconnected Marimapper: {reason}"
+                )
+
+    def _why_it_closed(self, closed: ConnectionClosed) -> RuntimeError:
+        if closed.rcvd is not None and closed.rcvd.code == BAD_PASSWORD:
+            return RuntimeError(
+                "The PixLite refused the password in PIXLITE_PASSWORD. Check it "
+                "is the admin password, then set it and start Marimapper again"
+            )
+        return Unreachable(f"The PixLite at {self.base_url} closed the connection")
+
+    def _hang_up(self) -> None:
+        if self.websocket is not None:
+            self.websocket.close()
 
     @property
     def led_count(self) -> int:
@@ -451,4 +511,4 @@ class Backend:
                     raise RuntimeError("PixLite did not return to live mode")
                 self.in_test_mode = False
         finally:
-            self.session.close()
+            self._hang_up()

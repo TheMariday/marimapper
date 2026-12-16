@@ -7,11 +7,11 @@ Configure your pixel outputs in Advatek Assistant first. Then pick **PixLite** f
 set **IP address** to your controller's IP address or host name. It starts as `192.168.0.50`.
 
 Start with the controller in live mode. Press **Connect**, then **Configure**, and your chosen LED should blink.
-Pressing **Disconnect** puts the controller back into live mode. If the connection drops while disconnecting, or
-Marimapper is closed without disconnecting, press **Connect** then **Disconnect** to put it back into live mode, or
-use Advatek Assistant.
+Pressing **Disconnect** puts the controller back into live mode. If the connection drops, or Marimapper is closed
+without disconnecting, press **Connect** then **Disconnect** to put it back into live mode, or use Advatek Assistant.
 
-Use a dedicated controller while scanning: test-data mode replaces its live output.
+Use a dedicated controller while scanning: test-data mode replaces its live output. Close other apps connected to it
+too, as a PixLite only takes so many at once, and disconnects the one that has been quiet the longest.
 
 ## How LEDs are numbered
 
@@ -77,14 +77,5 @@ file is, which is:
 - Linux: `~/.local/share/marimapper/pixlite_fingerprints.txt`
 
 The password isn't a setting in the app, so it is never saved in your project.
-
-### Scans are slower with a password
-
-A password means HTTPS, and a PixLite sets up a new secure connection for every request. On an E4-S Mk3 that took about
-0.35 seconds each time, against 0.01 without a password. Each LED needs two requests, one on and one off, so expect
-around 0.7 seconds more per LED, or 6 minutes more for 500.
-
-In a hurry? Remove the admin password while you scan and put it back afterwards, but only on a network you trust, as
-anyone on it could control the PixLite in the meantime.
 
 This backend was written by James Walton of Advatek.

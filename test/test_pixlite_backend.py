@@ -3,16 +3,16 @@
 From James Walton's V3 tests (PR #99), driven through V4's light(led_id).
 """
 
+from contextlib import contextmanager
 from hashlib import sha256
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
 import logging
-import ssl
+import socket
 from threading import Thread
 from unittest.mock import Mock
 
 import pytest
-import requests
-import urllib3
+from websockets.sync.server import serve
 
 from marimapper.backends import pixlite
 from marimapper.backends.pixlite import Backend, PixLiteRequestError
@@ -32,32 +32,35 @@ def fingerprints(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def asked_for_certificate(monkeypatch, fingerprints):
-    """Where a certificate was asked for; there is one wherever that is."""
-    asked = []
+def opened(monkeypatch, fingerprints):
+    """Every address connected to, and every login sent; none of it real."""
+    said = {"addresses": [], "logins": []}
 
-    def certificate(address, timeout):
-        asked.append(address)
-        return ssl.DER_cert_to_PEM_cert(A_CERTIFICATE)
+    def open_socket(url):
+        said["addresses"].append(url.geturl())
+        return Mock(**{"getpeercert.return_value": A_CERTIFICATE})
 
-    monkeypatch.setattr(ssl, "get_server_certificate", certificate)
-    return asked
+    def connect(uri, **_options):
+        said["logins"].append(uri)
+        return Mock()
+
+    monkeypatch.setattr(pixlite, "open_socket", open_socket)
+    monkeypatch.setattr(pixlite, "connect", connect)
+    return said
 
 
 @pytest.fixture
-def controller(monkeypatch, asked_for_certificate):
+def controller(monkeypatch, opened):
     state = {"mode": "live", "commands": [], "counts": [2, 0, 3, 0]}
+
+    def read_version(self):
+        if state.get("https_only") and self.base_url.startswith("http://"):
+            raise pixlite.Unreachable("No answer over plain HTTP")
+        self._open()
+        return {"authReqd": state.get("password", False)}
 
     def request(self, name, params=None):
         state.setdefault("requests", []).append(name)
-        if name == "version":
-            if state.get("https_only") and self.base_url.startswith("http://"):
-                raise pixlite.Unreachable("No answer over plain HTTP")
-            return {
-                "prodFamilyName": "PixLite Mk3",
-                "apiVer": [{"maj": "v1", "min": [0, 9]}],
-                "authReqd": state.get("password", False),
-            }
         if name == "constantRead":
             return {
                 "constant": {
@@ -90,9 +93,10 @@ def controller(monkeypatch, asked_for_certificate):
         else:
             assert name == "statusRead"
             if state.get("refuse_login"):
-                raise RuntimeError("PixLite statusRead returned HTTP 400")
+                raise RuntimeError("refused the password")
         return {"status": {"mode": state["mode"]}}
 
+    monkeypatch.setattr(Backend, "_read_version", read_version)
     monkeypatch.setattr(Backend, "_request", request)
     return state
 
@@ -335,7 +339,14 @@ def test_rejects_missing_expanded_port_entries(controller):
 
 @pytest.mark.parametrize(
     "server",
-    ["", "ftp://pixlite.local", "http://admin@pixlite.local", "pixlite.local/x"],
+    [
+        "",
+        "ftp://pixlite.local",
+        "http://admin@pixlite.local",
+        "pixlite.local/x",
+        "pixlite.local:port",
+        "[pixlite.local",
+    ],
 )
 def test_refuses_what_is_not_a_controller_address(controller, server):
     with pytest.raises(ValueError, match="IP address should be"):
@@ -349,41 +360,32 @@ def password(controller, monkeypatch):
     controller["password"] = True
 
 
-def trusted_by(backend) -> str:
-    """The one fingerprint its connections will accept."""
-    adapter = backend.session.get_adapter(backend.base_url)
-    pool = urllib3.HTTPSConnectionPool("pixlite.local")
-    adapter.cert_verify(pool, backend.base_url, True, None)
-    return pool.assert_fingerprint
-
-
 @pytest.mark.parametrize(
     "server", ["192.168.0.50", " 192.168.0.50/ ", "http://192.168.0.50"]
 )
-def test_without_a_password_it_stays_on_plain_http(
-    controller, asked_for_certificate, fingerprints, server
-):
-    backend = Backend(server)
-    assert backend.base_url == "http://192.168.0.50"
+def test_without_a_password_nothing_is_secure(opened, controller, fingerprints, server):
+    Backend(server)
+    assert opened["addresses"] == ["http://192.168.0.50"] * 2
+    assert opened["logins"] == ["ws://192.168.0.50/v1.9?user=admin"]
     assert not fingerprints.exists()
-    assert asked_for_certificate == []
 
 
 @pytest.mark.parametrize(
-    ("server", "url"),
+    ("server", "host"),
     [
-        ("192.168.0.50", "https://192.168.0.50:4443"),
-        ("192.168.0.50:8080", "https://192.168.0.50:4443"),  # that one is HTTP's
-        ("https://192.168.0.50", "https://192.168.0.50:4443"),
-        ("https://192.168.0.50:8443", "https://192.168.0.50:8443"),
-        ("[fe80::1]", "https://[fe80::1]:4443"),
+        ("192.168.0.50", "192.168.0.50:4443"),
+        ("192.168.0.50:8080", "192.168.0.50:4443"),  # that one is HTTP's
+        ("https://192.168.0.50", "192.168.0.50:4443"),
+        ("https://192.168.0.50:8443", "192.168.0.50:8443"),
+        ("[fe80::1]", "[fe80::1]:4443"),
     ],
 )
-def test_a_password_moves_it_to_https(password, server, url):
-    """Where its hash is sent, and nowhere else."""
-    assert Backend(server).api_url == (
-        f"{url}/v1.9/?user=admin&auth=9S-9MrKzuG_4jvbEkGKChfSCrxXdyylUH5S89Saj9sc"
-    )
+def test_a_password_is_sent_securely_and_once(password, opened, server, host):
+    Backend(server)
+    assert opened["addresses"][-1] == f"https://{host}"
+    assert opened["logins"] == [
+        f"ws://{host}/v1.9?user=admin&auth=9S-9MrKzuG_4jvbEkGKChfSCrxXdyylUH5S89Saj9sc"
+    ]
 
 
 def test_https_is_tried_when_plain_http_is_turned_off(controller):
@@ -393,7 +395,8 @@ def test_https_is_tried_when_plain_http_is_turned_off(controller):
 
 def test_nothing_at_either_says_so_of_the_address_typed(controller, monkeypatch):
     controller["https_only"] = True
-    monkeypatch.setattr(ssl, "get_server_certificate", Mock(side_effect=OSError))
+    nothing = Mock(side_effect=pixlite.Unreachable("No answer over HTTPS"))
+    monkeypatch.setattr(pixlite, "open_socket", nothing)
     with pytest.raises(RuntimeError, match="No answer over plain HTTP"):
         Backend("pixlite.local")
 
@@ -404,32 +407,21 @@ def test_a_password_that_is_not_set_says_where_to(password, monkeypatch):
         Backend("pixlite.local")
 
 
-def test_connecting_asks_for_everything_once(password, controller):
-    """Each is a third of a second over HTTPS."""
-    Backend("pixlite.local")
-    assert sorted(controller["requests"]) == [
-        "configRead",
-        "constantRead",
-        "statusRead",
-        "version",
-    ]
-
-
-def test_a_wrong_password_is_called_one(password, controller, fingerprints):
-    """The controller only says HTTP 400, or hangs up."""
+def test_a_failed_login_remembers_nothing_and_hangs_up(
+    password, controller, fingerprints, monkeypatch
+):
+    websocket = Mock()
+    monkeypatch.setattr(pixlite, "connect", Mock(return_value=websocket))
     controller["refuse_login"] = True
     with pytest.raises(RuntimeError, match="refused the password"):
         Backend("pixlite.local")
     assert not fingerprints.exists(), "nothing to remember it for yet"
+    websocket.close.assert_called_once()
 
 
-def test_a_certificate_is_remembered_by_its_address(
-    password, fingerprints, asked_for_certificate
-):
-    backend = Backend("pixlite.local")
-    assert trusted_by(backend) == ITS_FINGERPRINT
+def test_a_certificate_is_remembered_by_its_address(password, fingerprints):
+    Backend("pixlite.local")
     assert fingerprints.read_text() == f"pixlite.local:4443 {ITS_FINGERPRINT}\n"
-    assert asked_for_certificate == [("pixlite.local", 4443)]
 
     Backend("pixlite.local")
     assert len(fingerprints.read_text().splitlines()) == 1, "once is enough"
@@ -441,7 +433,7 @@ def test_a_certificate_is_remembered_by_its_address(
 
 
 def test_a_changed_certificate_is_refused_until_its_line_is_deleted(
-    password, fingerprints
+    password, fingerprints, opened
 ):
     other = f"other.local:4443 {'cd' * 32}"
     fingerprints.parent.mkdir()
@@ -453,9 +445,10 @@ def test_a_changed_certificate_is_refused_until_its_line_is_deleted(
             Backend("pixlite.local")
         assert str(fingerprints) in str(refused.value), "where to look"
     assert fingerprints.read_text() == before
+    assert opened["logins"] == [], "refused before the password is sent"
 
     fingerprints.write_text(other)  # as an editor may leave it: no last newline
-    assert trusted_by(Backend("pixlite.local")) == ITS_FINGERPRINT
+    Backend("pixlite.local")
     assert pixlite.read_fingerprints() == {
         "other.local:4443": "cd" * 32,
         "pixlite.local:4443": ITS_FINGERPRINT,
@@ -479,132 +472,267 @@ def test_a_file_that_can_t_be_read_is_not_taken_for_an_empty_one(
         Backend("pixlite.local")
 
 
-@pytest.fixture
-def unconnected():
-    """A backend that has sent nothing, with a stand-in for its connection."""
-    backend = Backend.__new__(Backend)
-    backend.base_url = "https://pixlite.local:4443"
-    backend.api_url = f"{backend.base_url}/v1.9/?user=admin&auth=secret"
-    backend.session = Mock(spec=requests.Session)
-    return backend
+# From here on, against a controller that really listens, on this computer
 
 
-def test_http_success_can_contain_a_controller_rejection(unconnected):
-    response = unconnected.session.post.return_value
-    response.status_code = 200
-    response.json.return_value = {"resp": "modeTestData", "id": 1, "err": {"code": 10}}
+@contextmanager
+def listening(answer=None, version=None, status=200):
+    """Its address. `answer` is given each request, and the connection."""
+    if version is None:
+        version = {
+            "prodFamilyName": "PixLite Mk3",
+            "apiVer": [{"maj": "v1", "min": [0, 9]}],
+            "authReqd": False,
+        }
 
-    with pytest.raises(PixLiteRequestError, match="modeTestData.*code 10"):
-        unconnected._request("modeTestData")
+    def get_version(connection, request):
+        if request.path == "/ver":
+            return connection.respond(status, json.dumps({"result": version}))
+        return None
 
+    def talk(websocket):
+        for message in websocket:
+            request = json.loads(message)
+            assert next(iter(request)) == "req", "the document says it's first"
+            answer(websocket, request)
 
-@pytest.mark.parametrize(
-    ("failure", "said"),
-    [
-        (requests.ConnectTimeout, "No answer from a PixLite at https://pixlite.local"),
-        (requests.ConnectionError, "No answer from a PixLite at https://pixlite.local"),
-    ],
-)
-def test_no_connection_says_where_and_never_the_password(unconnected, failure, said):
-    unconnected.session.post.side_effect = failure(unconnected.api_url)
-
-    with pytest.raises(RuntimeError, match=said) as raised:
-        unconnected._request("statusRead")
-    assert "secret" not in str(raised.value)
-
-
-@pytest.mark.parametrize(
-    ("status", "body"),
-    [
-        (404, None),
-        (200, ValueError("a router's web page")),
-        (200, {"a": 1}),
-        (200, {"resp": "version", "result": {"fwVer": "1"}}),
-        (
-            200,
-            {
-                "resp": "version",
-                "result": {"prodFamilyName": "PixLite Mk2", "apiVer": []},
-            },
-        ),
-    ],
-)
-def test_something_else_at_the_address_is_said_to_be(unconnected, status, body):
-    response = unconnected.session.get.return_value
-    response.status_code = status
-    response.json.side_effect = [body]
-
-    with pytest.raises(RuntimeError, match="isn't a PixLite Mk3"):
-        unconnected._read_version()
+    with serve(talk, "127.0.0.1", 0, process_request=get_version) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        host, port = server.socket.getsockname()
+        yield f"{host}:{port}"
+        server.shutdown()
 
 
-def test_nothing_at_the_address_is_not_something_else(unconnected):
-    unconnected.session.get.side_effect = requests.ConnectTimeout
-    with pytest.raises(RuntimeError, match="No answer"):
-        unconnected._read_version()
+def reply(websocket, request, **body):
+    websocket.send(json.dumps({"resp": request["req"], "id": request["id"], **body}))
 
 
-def test_another_certificate_than_the_one_trusted_is_refused(
-    unconnected, asked_for_certificate
-):
-    unconnected.session.post.side_effect = requests.exceptions.SSLError
-
-    with pytest.raises(RuntimeError, match="may not be your PixLite"):
-        unconnected._request("statusRead")
-
-
-@pytest.mark.parametrize(
-    ("failure", "said"),
-    [(ssl.SSLError, "Could not make a secure connection"), (OSError, "No answer")],
-)
-def test_no_certificate_to_read_says_why(unconnected, monkeypatch, failure, said):
-    monkeypatch.setattr(ssl, "get_server_certificate", Mock(side_effect=failure))
-
-    with pytest.raises(RuntimeError, match=said):
-        unconnected._read_fingerprint()
+def works(websocket, request):
+    """As a PixLite with one port of three pixels answers."""
+    modes = {"modeTestData": "testData"}
+    result = {
+        "constantRead": {"constant": {"dev": {"pixPorts": 1}}},
+        "configRead": {
+            "config": {
+                "pix": {"expand": False, "colorType": "RGB"},
+                "pixPort": {"pixCount": [3], "nullPix": [0], "group": [1]},
+            }
+        },
+    }.get(request["req"])
+    if result is None:
+        result = {"status": {"mode": modes.get(request["req"], "live")}}
+    reply(websocket, request, result=result)
 
 
-def test_the_password_s_hash_is_kept_out_of_the_verbose_log(unconnected, caplog):
-    """Through a real request, as it is urllib3 that logs the URL."""
+def test_everything_goes_down_one_connection():
+    heard = []
 
-    class Refuses(BaseHTTPRequestHandler):
-        def do_POST(self):
-            self.send_error(404)
+    def answer(websocket, request):
+        heard.append((websocket.id, request["req"], request["id"]))
+        works(websocket, request)
 
-        def log_message(self, *_args):
-            pass
+    with listening(answer) as address:
+        backend = Backend(address)
+        backend.light(None)
+        backend.light(2)
+        backend.light(None)
+        backend.close()
 
-    server = HTTPServer(("127.0.0.1", 0), Refuses)
-    Thread(target=server.handle_request, daemon=True).start()
-    unconnected.api_url = (
-        f"http://127.0.0.1:{server.server_port}/v1.9/?user=admin&auth=secret"
+    connections, names, ids = zip(*heard, strict=True)
+    assert len(set(connections)) == 1
+    assert list(ids) == list(range(1, len(heard) + 1))
+    assert names == (
+        "statusRead",
+        "configRead",
+        "constantRead",
+        "statusRead",  # it may have changed since Connect
+        "modeTestData",
+        "modeTestData",
+        "modeTestData",
+        "modeLive",
     )
-    unconnected.session = requests.Session()
-
-    with caplog.at_level(logging.DEBUG), unconnected.session, server:
-        with pytest.raises(RuntimeError, match="HTTP 404"):
-            unconnected._request("statusRead")
-
-    assert "user=admin&auth=(hidden)" in caplog.text, "the URL is still logged"
-    assert "secret" not in caplog.text
 
 
-def test_an_answer_that_is_not_json_says_so(unconnected):
-    response = unconnected.session.post.return_value
-    response.status_code = 200
-    response.json.side_effect = requests.JSONDecodeError("no", "<html>", 0)
+def test_news_and_late_replies_are_not_taken_for_the_answer():
+    def answer(websocket, request):
+        websocket.send(json.dumps({"notify": "statusChange", "params": {}}))
+        late = {"resp": request["req"], "id": request["id"] - 1, "result": {}}
+        websocket.send(json.dumps(late))
+        works(websocket, request)
 
-    with pytest.raises(RuntimeError, match="statusRead returned invalid JSON"):
-        unconnected._request("statusRead")
+    with listening(answer) as address:
+        backend = Backend(address)
+        assert backend.led_count == 3
+        backend.close()
 
 
-def test_the_connection_is_put_down_even_if_live_mode_is_not_reached(unconnected):
-    unconnected.in_test_mode = True
-    unconnected.session.post.side_effect = requests.ConnectionError
+def test_a_dropped_connection_is_made_again_for_the_next_request():
+    """Configure logs a failed blink and tries again, so it has to be able to;
+    and Disconnect is no use if it can't put it back to live mode."""
+    connections, heard = [], []
 
-    with pytest.raises(RuntimeError, match="No answer"):
-        unconnected.close()
-    unconnected.session.close.assert_called_once()
+    def answer(websocket, request):
+        if websocket not in connections:
+            connections.append(websocket)
+        heard.append(request["req"])
+        works(websocket, request)
+
+    def drop():
+        connections[-1].close()
+        backend.websocket.recv_events_thread.join(5)  # until it has noticed
+
+    with listening(answer) as address:
+        backend = Backend(address)
+        backend.light(0)
+        drop()
+        backend.light(1)
+        drop()
+        backend.close()
+
+    assert len(connections) == 3
+    assert heard[-1] == "modeLive"
+
+
+def test_a_password_changed_meanwhile_is_said_on_connecting_again():
+    def answer(websocket, request):
+        if len(logins) > 1:
+            websocket.close(pixlite.BAD_PASSWORD)
+        else:
+            works(websocket, request)
+
+    logins = []
+    with listening(answer) as address:
+        backend = Backend(address)
+        logins += ["first", "second"]
+        with pytest.raises(RuntimeError, match="refused the password"):
+            backend.light(0)
+        with pytest.raises(RuntimeError, match="refused the password"):
+            backend.light(0)  # and again, rather than that it's closed
+
+
+def failing(answer):
+    """What a request says went wrong, once connected."""
+
+    def works_at_first(websocket, request):
+        if request["req"] == "modeTestData":
+            answer(websocket, request)
+        else:
+            works(websocket, request)
+
+    with listening(works_at_first) as address:
+        backend = Backend(address)
+        with pytest.raises(RuntimeError) as raised:
+            backend.light(None)
+        backend._hang_up()
+    return raised.value
+
+
+def test_a_rejection_is_told_from_a_failure():
+    said = failing(lambda ws, request: reply(ws, request, err={"code": 10}))
+    assert isinstance(said, PixLiteRequestError)
+    assert "rejected modeTestData (code 10)" in str(said)
+
+
+def test_no_reply_is_given_up_on(monkeypatch):
+    monkeypatch.setattr(pixlite, "TIMEOUT_SECONDS", 0.5)
+    assert "No answer from a PixLite" in str(failing(lambda *_args: None))
+
+
+def test_being_put_off_by_the_controller_says_why():
+    def too_many(websocket, _request):
+        params = {"reason": {"code": 0, "msg": "Too many clients."}}
+        websocket.send(json.dumps({"notify": "disconnect", "params": params}))
+        websocket.close()
+
+    assert "disconnected Marimapper: Too many clients." in str(failing(too_many))
+
+
+def test_a_connection_that_closes_says_so():
+    assert "closed the connection" in str(failing(lambda ws, _request: ws.close()))
+
+
+@pytest.mark.parametrize("message", ["<html>", "[]"])
+def test_an_answer_that_is_not_json_says_so(message):
+    said = failing(lambda ws, _request: ws.send(message))
+    assert "modeTestData returned invalid JSON" in str(said)
+
+
+def test_the_connection_is_put_down_even_if_live_mode_is_not_reached():
+    def answer(websocket, request):
+        if request["req"] == "modeLive":
+            reply(websocket, request, err={"code": 10})
+        else:
+            works(websocket, request)
+
+    with listening(answer) as address:
+        backend = Backend(address)
+        backend.light(None)
+        with pytest.raises(PixLiteRequestError):
+            backend.close()
+        assert backend.websocket.close_code == 1000
+
+
+def test_a_wrong_password_is_called_one_and_kept_out_of_the_log(caplog, monkeypatch):
+    """The controller lets it connect, then hangs up with a code of its own."""
+    monkeypatch.setenv("PIXLITE_PASSWORD", "hunter2")
+    logins = []
+
+    def answer(websocket, _request):
+        logins.append(websocket.request.path)
+        websocket.close(pixlite.BAD_PASSWORD)
+
+    # the stand-in's own log, which isn't Marimapper's
+    caplog.set_level(logging.INFO, logger="websockets.server")
+    caplog.set_level(logging.DEBUG)  # last, as each sets what is captured
+    with listening(answer) as address:
+        backend = Backend.__new__(Backend)
+        backend.base_url, backend.last_id = f"http://{address}", 0
+        with pytest.raises(RuntimeError, match="refused the password") as raised:
+            backend._log_in({"authReqd": True})
+        backend._hang_up()
+
+    digest = logins[0].partition("auth=")[2]
+    assert digest.startswith("9S-9MrKz")
+    assert digest not in caplog.text
+    assert digest not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"status": 404},
+        {"version": {"fwVer": "1"}},
+        {"version": ["a router's"]},
+        {"version": {"prodFamilyName": "PixLite Mk2", "apiVer": []}},
+    ],
+)
+def test_something_else_at_the_address_is_said_to_be(answers, monkeypatch):
+    # nor is there anything where HTTPS would be
+    monkeypatch.setattr(pixlite, "TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(pixlite, "SECURE_PORT", a_port_with_nothing_on_it())
+    with listening(**answers) as address:
+        with pytest.raises(RuntimeError, match="isn't a PixLite Mk3"):
+            Backend(address)
+
+
+def a_port_with_nothing_on_it() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def test_nothing_at_the_address_is_not_something_else(monkeypatch):
+    monkeypatch.setattr(pixlite, "TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(pixlite, "SECURE_PORT", a_port_with_nothing_on_it())
+    with pytest.raises(RuntimeError, match="No answer from a PixLite at http://127"):
+        Backend(f"127.0.0.1:{a_port_with_nothing_on_it()}")
+
+
+def test_an_address_that_is_not_secure_says_so():
+    """HTTPS typed for a port that only speaks HTTP."""
+    with listening() as address:
+        with pytest.raises(RuntimeError, match="Could not make a secure connection"):
+            Backend(f"https://{address}")
 
 
 def test_is_driven_by_light_not_through_set_led():
