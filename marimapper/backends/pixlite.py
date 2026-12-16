@@ -14,6 +14,12 @@ import requests
 
 logger = get_logger()
 
+# what a pixel of each color type is sent: red, green and blue, then any whites
+COLOR_CHANNELS = {"RGB": 3, "RGBW": 4, "RGBWX": 5}
+
+# in place of the lit LED: before the first command, or after one that failed
+UNKNOWN = -1
+
 
 class PixLiteRequestError(RuntimeError):
     """The controller explicitly rejected a request."""
@@ -35,17 +41,18 @@ class Backend:
         (
             "brightness",
             "Brightness",
-            64,
-            "How bright the lit LED is, 1 to 255. Only for scanning: the "
-            "controller's saved intensity is left alone.",
+            255,
+            "How bright the lit LED is. Set it before you connect. Only for "
+            "scanning: the controller's saved intensity is left alone.",
+            range(1, 256),
         ),
     ]
 
-    def __init__(self, server: str, brightness: int = 64):
+    def __init__(self, server: str, brightness: int = 255):
         if not 1 <= brightness <= 255:
             raise ValueError("PixLite brightness must be between 1 and 255")
         self.brightness = brightness
-        self.lit = None  # the one LED lit, as far as anything here knows
+        self.lit = UNKNOWN  # the one LED lit, or None once all are out
         server = str(server).strip()
         base_url = server if "://" in server else f"http://{server}"
         url = urlsplit(base_url)
@@ -63,6 +70,18 @@ class Backend:
         # The E16-S rejects modeTestData for the operator account.
         self.api_url = f"{self.base_url}/v1.9/?user=admin"
         self.in_test_mode = False
+        # one connection kept open, rather than a new one for every LED
+        self.session = requests.Session()
+        try:
+            self._log_in(url.scheme)
+            # said on Connect, rather than by an LED that never lights
+            self._check_mode()
+            self._read_layout()
+        except Exception:
+            self.session.close()
+            raise
+
+    def _log_in(self, scheme: str) -> None:
         version = self._request("version")
         if version["prodFamilyName"] != "PixLite Mk3" or not any(
             api["maj"] == "v1" and api["min"][0] <= 9 <= api["min"][1]
@@ -72,7 +91,7 @@ class Backend:
 
         if version["authReqd"]:
             password = os.environ.get("PIXLITE_PASSWORD")
-            if url.scheme != "https" or not password:
+            if scheme != "https" or not password:
                 raise RuntimeError(
                     "A password-protected PixLite requires an HTTPS URL and PIXLITE_PASSWORD"
                 )
@@ -80,13 +99,25 @@ class Backend:
             # Mk3 expects the Base64URL hash without URL escaping.
             self.api_url += f"&auth={digest.decode('ascii').rstrip('=')}"
 
+    def _check_mode(self) -> None:
+        """Refuse to interrupt playback, or anything else but live mode.
+
+        Test mode is let through, and put back to live on Disconnect: it is
+        where a scan that never got to disconnect leaves the controller."""
+        mode = self._request("statusRead", {"path": ["mode"]})["status"]["mode"]
+        if mode not in ("live", "testData"):
+            raise RuntimeError(
+                f"PixLite must be in live mode before scanning, but it is in {mode} mode"
+            )
+        self.in_test_mode = mode == "testData"
+
+    def _read_layout(self) -> None:
+        """The color type, and how many logical LEDs are on each port."""
         config = self._request(
             "configRead",
             {
                 "path": [
                     "pix.colorType",
-                    "pix.pixType",
-                    "pix.inFormat",
                     "pix.expand",
                     "pixPort.pixCount",
                     "pixPort.nullPix",
@@ -94,32 +125,17 @@ class Backend:
                 ]
             },
         )["config"]
-        constants = self._request(
-            "constantRead", {"path": ["dev.pixPorts", "pixTypes"]}
-        )["constant"]
+        constants = self._request("constantRead", {"path": ["dev.pixPorts"]})[
+            "constant"
+        ]
         pixel = config["pix"]
-        pixel_type = next(
-            (
-                item
-                for item in constants["pixTypes"]
-                if item["pixType"] == pixel["pixType"]
-            ),
-            None,
-        )
-        if pixel_type is None or pixel["colorType"] not in pixel_type["colorTypes"]:
-            raise RuntimeError("PixLite pixel type or color type is unsupported")
-        if pixel["expand"] and not pixel_type["canExpand"]:
-            raise RuntimeError("PixLite pixel type does not support expanded mode")
-
-        self.color_channels = {"RGB": 3, "RGBW": 4, "RGBWX": 5}[pixel["colorType"]]
-        bytes_per_color = {"8Bit": 1, "16BitHL": 2, "16BitLH": 2}.get(pixel["inFormat"])
-        if bytes_per_color is None or (
-            bytes_per_color == 2 and pixel_type["bitRes"] == 8
-        ):
-            raise RuntimeError("PixLite pixel type does not support this input format")
-        # DMX footprint describes input channels, not the number of scan points.
-        # Test mode accepts color values separately from the live input format.
-        self.channel_footprint = self.color_channels * bytes_per_color
+        color_type = pixel["colorType"]
+        if color_type not in COLOR_CHANNELS:
+            raise RuntimeError(
+                f"PixLite color type {color_type} is not supported, "
+                f"only {', '.join(COLOR_CHANNELS)}"
+            )
+        self.color_channels = COLOR_CHANNELS[color_type]
         # The config arrays can include entries for inactive expanded ports.
         port_count = constants["dev"]["pixPorts"] * (2 if pixel["expand"] else 1)
         ports = config["pixPort"]
@@ -140,56 +156,59 @@ class Backend:
                 continue
             null = ports["nullPix"][index]
             group = ports["group"][index]
-            if not 0 <= null <= count or not 1 <= group <= count:
+            if not 0 <= null <= count or group < 1:
                 raise RuntimeError(
                     f"PixLite port {index + 1} has invalid pixel settings"
                 )
             # Null pixels consume physical positions but do not belong to a group.
-            # Round up so a short group at the end still gets an LED index.
+            # Round up so a short group at the end still gets an LED index, as
+            # does a group longer than its port.
             logical_count = (count - null + group - 1) // group
             self.counts.append(logical_count)
             logger.info(
-                "PixLite port %d: %d physical, %d null, group %d, %d logical LEDs, %d DMX channels",
+                "PixLite port %d: %d physical, %d null, group %d, %d logical LEDs",
                 index + 1,
                 count,
                 null,
                 group,
                 logical_count,
-                logical_count * self.channel_footprint,
             )
         if not self.led_count:
             raise RuntimeError("PixLite has no scannable pixels")
         logger.info(
-            "PixLite: %d output ports, %s, %s, %d channels per logical LED, %d LEDs total",
+            "PixLite: %d output ports, %s, %d LEDs total",
             port_count,
-            pixel["colorType"],
-            pixel["inFormat"],
-            self.channel_footprint,
+            color_type,
             self.led_count,
         )
 
     def _request(self, name: str, params: dict | None = None) -> dict:
+        # The URL holds the password's hash, so no message repeats what requests says.
         try:
             if name == "version":
-                response = requests.get(
+                response = self.session.get(
                     f"{self.base_url}/ver", timeout=3, allow_redirects=False
                 )
             else:
                 payload = {"req": name, "id": 1}
                 if params is not None:
                     payload["params"] = params
-                response = requests.post(
+                response = self.session.post(
                     self.api_url, json=payload, timeout=3, allow_redirects=False
                 )
-            if response.status_code != 200:
-                raise RuntimeError(
-                    f"PixLite {name} returned HTTP {response.status_code}"
-                )
-            body = response.json()
-        except (requests.RequestException, ValueError):
+        except requests.exceptions.SSLError:
             raise RuntimeError(
-                f"PixLite {name} failed or returned invalid JSON"
+                f"Could not make a secure connection to the PixLite at {self.base_url}. "
+                "Its certificate must be trusted"
             ) from None
+        except (requests.RequestException, ValueError):
+            raise RuntimeError(f"No answer from a PixLite at {self.base_url}") from None
+        if response.status_code != 200:
+            raise RuntimeError(f"PixLite {name} returned HTTP {response.status_code}")
+        try:
+            body = response.json()
+        except ValueError:
+            raise RuntimeError(f"PixLite {name} returned invalid JSON") from None
         if (
             not isinstance(body, dict)
             or body.get("resp") != name
@@ -211,16 +230,15 @@ class Backend:
         """Logical LEDs on every port, for numbering them across ports."""
         return sum(self.counts)
 
-    def _set_color(self, port: int, pixel: int, on: bool) -> None:
+    def _set_color(self, port: int, pixel: int, brightness: int) -> None:
         was_in_test_mode = self.in_test_mode
         if not was_in_test_mode:
-            status = self._request("statusRead", {"path": ["mode"]})["status"]
-            if status["mode"] != "live":
-                raise RuntimeError("PixLite must be in live mode before scanning")
+            # it may have changed since Connect
+            self._check_mode()
             # A request can take effect even if its response is lost.
             self.in_test_mode = True
 
-        color = [self.brightness if on else 0] * 3 + [0] * (self.color_channels - 3)
+        color = [brightness] * 3 + [0] * (self.color_channels - 3)
         try:
             result = self._request(
                 "modeTestData",
@@ -239,7 +257,7 @@ class Backend:
         if result["status"]["mode"] != "testData":
             raise RuntimeError("PixLite did not enter test-data mode")
 
-    def _set_led(self, led_index: int, on: bool) -> None:
+    def _light_one(self, led_index: int) -> None:
         """Translate a global zero-based LED index to a port and local pixel."""
         if not 0 <= led_index < self.led_count:
             raise IndexError(f"PixLite LED index out of range: {led_index}")
@@ -248,31 +266,33 @@ class Backend:
                 # Management Guide V20260618, section 7.1: test mode applies
                 # null pixels, grouping, zigzag and reverse on the controller.
                 # Send the one-based logical index without remapping it here.
-                self._set_color(port, led_index + 1, on)
+                self._set_color(port, led_index + 1, self.brightness)
                 return
             led_index -= count
 
     def _blackout(self) -> None:
         # Zero selects every port and pixel in test-data mode.
-        self._set_color(0, 0, False)
+        self._set_color(0, 0, 0)
 
     def light(self, led_id: int | None) -> None:
         """That LED lit and every other one out; None: all out.
 
         All out is one request for the whole controller, sent every time it is
         asked for, as an "off" can be lost on its way."""
-        if led_id is None:
+        was_lit, self.lit = self.lit, UNKNOWN  # until every command is through
+        if led_id is None or was_lit not in (None, led_id):
             self._blackout()
-        else:
-            if self.lit is not None and self.lit != led_id:
-                self._set_led(self.lit, False)
-            self._set_led(led_id, True)
+        if led_id is not None:
+            self._light_one(led_id)
         self.lit = led_id
 
     def close(self) -> None:
         """Back to live mode, on Disconnect."""
-        if self.in_test_mode:
-            result = self._request("modeLive")
-            if result["status"]["mode"] != "live":
-                raise RuntimeError("PixLite did not return to live mode")
-            self.in_test_mode = False
+        try:
+            if self.in_test_mode:
+                result = self._request("modeLive")
+                if result["status"]["mode"] != "live":
+                    raise RuntimeError("PixLite did not return to live mode")
+                self.in_test_mode = False
+        finally:
+            self.session.close()

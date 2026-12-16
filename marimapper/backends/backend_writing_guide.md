@@ -60,18 +60,20 @@ Holding a serial port or running a thread? Add `close` and let go of it, this is
 
 ## Settings
 
-Each setting is `(name, label, default, hint)`:
+Each setting is `(name, label, default, hint, choices)`:
 
 - The name is the `__init__` argument it's handed to
 - The label is what people see next to the box
 - The default decides the box. `True`/`False` gets a checkbox, a whole number gets a number box, anything else gets text
 - The hint pops up when you hover over it, and it's optional
+- The choices are optional too. A `range` gets a slider, so `range(1, 256)` slides from 1 to 255, and a tuple gets a
+  dropdown. The default should be one of them, or it starts on the first
 
 ```python
 class Backend:
     settings = [
         ("server", "Server", "4.3.2.1", "Your controller's IP address."),
-        ("brightness", "Brightness", 100),
+        ("brightness", "Brightness", 100, "How bright the lit LED is.", range(1, 256)),
         ("rgbw", "RGBW", False, "Tick if your LEDs have a white channel."),
     ]
 

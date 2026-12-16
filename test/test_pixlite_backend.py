@@ -28,16 +28,6 @@ def controller(monkeypatch):
             return {
                 "constant": {
                     "dev": {"pixPorts": state.get("pix_ports", 2)},
-                    "pixTypes": [
-                        {
-                            "pixType": "TestPixel",
-                            "colorTypes": state.get(
-                                "color_types", ["RGB", "RGBW", "RGBWX"]
-                            ),
-                            "canExpand": state.get("can_expand", True),
-                            "bitRes": state.get("bit_res", 16),
-                        }
-                    ],
                 }
             }
         if name == "configRead":
@@ -46,8 +36,6 @@ def controller(monkeypatch):
                     "pix": {
                         "expand": state.get("expanded", True),
                         "colorType": state.get("color_type", "RGBW"),
-                        "pixType": "TestPixel",
-                        "inFormat": state.get("in_format", "8Bit"),
                     },
                     "pixPort": {
                         "pixCount": state["counts"],
@@ -90,15 +78,17 @@ def test_expanded_port_mapping_and_all_out(controller):
         backend.light(5)
 
     assert sent(controller) == [
+        (*ALL, False),  # whatever was showing before
         (1, 2, True),
-        (1, 2, False),  # the LED before put out
+        (*ALL, False),  # the LED before put out
         (3, 1, True),  # port 2 has none, so LED 2 is port 3's first
         (*ALL, False),
     ]
     assert [c["color"] for c in controller["commands"]] == [
-        [64, 64, 64, 0],
         [0] * 4,
-        [64, 64, 64, 0],
+        [255, 255, 255, 0],
+        [0] * 4,
+        [255, 255, 255, 0],
         [0] * 4,
     ]
     backend.close()
@@ -111,20 +101,40 @@ def test_all_out_is_sent_every_time_it_is_asked_for(controller):
     backend.light(0)
     backend.light(None)
     backend.light(None)
-    assert sent(controller) == [(1, 1, True), (*ALL, False), (*ALL, False)]
+    assert sent(controller)[1:] == [(1, 1, True), (*ALL, False), (*ALL, False)]
+
+
+def test_an_led_after_all_out_is_one_request(controller):
+    """As a scan does it: nothing more is sent than it needs."""
+    backend = Backend("pixlite.local")
+    backend.light(None)
+    backend.light(0)
+    assert sent(controller) == [(*ALL, False), (1, 1, True)]
+
+
+def test_an_led_that_may_have_lit_is_put_out_before_another(controller):
+    """Its reply was lost, so nothing here knows whether it did."""
+    backend = Backend("pixlite.local")
+    backend.light(None)
+    controller["timeout"] = True
+    with pytest.raises(RuntimeError, match="response lost"):
+        backend.light(0)
+    controller["timeout"] = False
+    backend.light(1)
+    assert sent(controller)[-2:] == [(*ALL, False), (1, 2, True)]
 
 
 def test_lighting_the_lit_led_again_puts_nothing_out(controller):
     backend = Backend("pixlite.local")
     backend.light(3)
     backend.light(3)
-    assert sent(controller) == [(3, 2, True), (3, 2, True)]
+    assert sent(controller)[1:] == [(3, 2, True), (3, 2, True)]
 
 
 def test_brightness_applies_to_on_and_all_out_remains_zero(controller):
-    backend = Backend("pixlite.local", brightness=255)
+    backend = Backend("pixlite.local", brightness=64)
     backend.light(0)
-    assert controller["commands"][-1]["color"] == [255, 255, 255, 0]
+    assert controller["commands"][-1]["color"] == [64, 64, 64, 0]
     backend.light(None)
     assert controller["commands"][-1]["color"] == [0, 0, 0, 0]
     backend.close()
@@ -156,6 +166,31 @@ def test_refuses_to_interrupt_playback(controller):
     assert controller["commands"] == []
 
 
+def test_playback_is_refused_on_connect(controller):
+    """Not left for the first LED to say, which Configure only logs."""
+    controller["mode"] = "playback"
+    with pytest.raises(RuntimeError, match="it is in playback mode"):
+        Backend("pixlite.local")
+    assert controller["mode"] == "playback"
+
+
+def test_a_controller_left_in_test_mode_is_picked_up_again(controller):
+    """By a lost reply on Disconnect, or Marimapper closed without one."""
+    controller["mode"] = "testData"
+    backend = Backend("pixlite.local")
+    backend.light(0)
+    backend.close()
+    # an LED that scan left lit is put out first
+    assert sent(controller) == [(*ALL, False), (1, 1, True)]
+    assert controller["mode"] == "live"
+
+
+def test_disconnecting_unlit_still_takes_it_out_of_test_mode(controller):
+    controller["mode"] = "testData"
+    Backend("pixlite.local").close()
+    assert controller["mode"] == "live"
+
+
 def test_does_not_restore_mode_after_initial_rejection(controller):
     backend = Backend("pixlite.local")
     controller["reject"] = True
@@ -174,6 +209,7 @@ def test_does_not_restore_mode_after_initial_rejection(controller):
         (8, 2, 1, 6, [1, 2, 3, 4, 5, 6]),
         (8, 0, 4, 2, [1, 2]),
         (8, 8, 1, 0, []),
+        (8, 2, 60, 1, [1]),  # a group longer than its port
     ],
 )
 def test_logical_pixel_count_and_port_boundary(
@@ -192,19 +228,15 @@ def test_logical_pixel_count_and_port_boundary(
     backend.light(expected)
     assert sent(controller)[-1] == (3, 1, True)
     if expected:
-        # the last LED on port 1 put out on its own port, before port 3's first
-        assert sent(controller)[-2] == (1, scan_points[-1], False)
-        assert controller["commands"][-2]["color"] == [0] * 4
+        # the last LED on port 1 put out before port 3's first is lit
+        assert sent(controller)[-2] == (*ALL, False)
     backend.close()
 
 
 @pytest.mark.parametrize("physical_ports", [4, 16], ids=["A4", "E16"])
 @pytest.mark.parametrize("expanded", [False, True], ids=["normal", "expanded"])
 @pytest.mark.parametrize("color_type", ["RGB", "RGBW", "RGBWX"])
-@pytest.mark.parametrize("in_format", ["8Bit", "16BitHL", "16BitLH"])
-def test_every_port_and_pixel_footprint(
-    controller, physical_ports, expanded, color_type, in_format
-):
+def test_every_port_and_pixel(controller, physical_ports, expanded, color_type):
     port_count = physical_ports * (2 if expanded else 1)
     # Exercise unused, all-null and partial-group ports on both device layouts.
     layouts = [(3, 0, 1, 3), (0, 0, 1, 0), (4, 4, 1, 0), (8, 2, 4, 2)]
@@ -213,7 +245,6 @@ def test_every_port_and_pixel_footprint(
         pix_ports=physical_ports,
         expanded=expanded,
         color_type=color_type,
-        in_format=in_format,
         counts=[row[0] for row in active_layouts],
         null_pixels=[row[1] for row in active_layouts],
         groups=[row[2] for row in active_layouts],
@@ -226,7 +257,6 @@ def test_every_port_and_pixel_footprint(
 
     backend = Backend("pixlite.local")
     channels = {"RGB": 3, "RGBW": 4, "RGBWX": 5}[color_type]
-    assert backend.channel_footprint == channels * (1 if in_format == "8Bit" else 2)
     assert backend.led_count == 5 * (port_count // 4)
     led_index = 0
     for port, (_, _, _, count) in enumerate(active_layouts, start=1):
@@ -235,7 +265,7 @@ def test_every_port_and_pixel_footprint(
             command = controller["commands"][-1]
             assert (command["pixPortNum"], command["pixNum"]) == (port, local_index + 1)
             assert command["colorRes"] == "8Bit"
-            assert command["color"] == [64] * 3 + [0] * (channels - 3)
+            assert command["color"] == [255] * 3 + [0] * (channels - 3)
             backend.light(None)
             assert controller["commands"][-1]["color"] == [0] * channels
             led_index += 1
@@ -245,17 +275,9 @@ def test_every_port_and_pixel_footprint(
     assert controller["mode"] == "live"
 
 
-@pytest.mark.parametrize(
-    "settings",
-    [
-        {"expanded": True, "can_expand": False},
-        {"color_type": "RGBW", "color_types": ["RGB"]},
-        {"in_format": "16BitHL", "bit_res": 8},
-    ],
-)
-def test_rejects_settings_incompatible_with_pixel_constants(controller, settings):
-    controller.update(settings)
-    with pytest.raises(RuntimeError, match="PixLite pixel type"):
+def test_a_color_type_it_does_not_know_is_named(controller):
+    controller["color_type"] = "CCT"
+    with pytest.raises(RuntimeError, match="color type CCT is not supported"):
         Backend("pixlite.local")
     assert controller["commands"] == []
 
@@ -284,15 +306,57 @@ def test_refuses_what_is_not_a_controller_address(controller, server):
         Backend(server)
 
 
-def test_http_success_can_contain_a_controller_rejection(monkeypatch):
+@pytest.fixture
+def unconnected():
+    """A backend that has sent nothing, with a stand-in for its connection."""
     backend = Backend.__new__(Backend)
-    backend.api_url = "https://pixlite.local:4443/v1.9/?user=admin"
-    response = Mock(spec=requests.Response, status_code=200)
+    backend.base_url = "https://pixlite.local:4443"
+    backend.api_url = f"{backend.base_url}/v1.9/?user=admin&auth=secret"
+    backend.session = Mock(spec=requests.Session)
+    return backend
+
+
+def test_http_success_can_contain_a_controller_rejection(unconnected):
+    response = unconnected.session.post.return_value
+    response.status_code = 200
     response.json.return_value = {"resp": "modeTestData", "id": 1, "err": {"code": 10}}
-    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: response)
 
     with pytest.raises(PixLiteRequestError, match="modeTestData.*code 10"):
-        backend._request("modeTestData")
+        unconnected._request("modeTestData")
+
+
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [
+        (requests.ConnectTimeout, "No answer from a PixLite at https://pixlite.local"),
+        (requests.ConnectionError, "No answer from a PixLite at https://pixlite.local"),
+        (requests.exceptions.SSLError, "certificate must be trusted"),
+    ],
+)
+def test_no_connection_says_where_and_never_the_password(unconnected, failure, said):
+    unconnected.session.post.side_effect = failure(unconnected.api_url)
+
+    with pytest.raises(RuntimeError, match=said) as raised:
+        unconnected._request("statusRead")
+    assert "secret" not in str(raised.value)
+
+
+def test_an_answer_that_is_not_json_says_so(unconnected):
+    response = unconnected.session.post.return_value
+    response.status_code = 200
+    response.json.side_effect = requests.JSONDecodeError("no", "<html>", 0)
+
+    with pytest.raises(RuntimeError, match="statusRead returned invalid JSON"):
+        unconnected._request("statusRead")
+
+
+def test_the_connection_is_put_down_even_if_live_mode_is_not_reached(unconnected):
+    unconnected.in_test_mode = True
+    unconnected.session.post.side_effect = requests.ConnectionError
+
+    with pytest.raises(RuntimeError, match="No answer"):
+        unconnected.close()
+    unconnected.session.close.assert_called_once()
 
 
 def test_is_driven_by_light_not_through_set_led():

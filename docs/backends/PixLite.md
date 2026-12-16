@@ -8,7 +8,8 @@ set **Server** to your controller's IP address or host name. It starts as `192.1
 
 Start with the controller in live mode. Press **Connect**, then **Configure**, and your chosen LED should blink.
 Pressing **Disconnect** puts the controller back into live mode. If the connection drops while disconnecting, or
-Marimapper is closed without disconnecting, put it back into live mode in Advatek Assistant.
+Marimapper is closed without disconnecting, press **Connect** then **Disconnect** to put it back into live mode, or
+use Advatek Assistant.
 
 Use a dedicated controller while scanning: test-data mode replaces its live output.
 
@@ -30,8 +31,9 @@ the LEDs you have, and scan one output at a time if that's easier to check.
 
 ## Brightness
 
-Too dim for the camera? Turn **Brightness** up from 64, up to 255. It only sets how bright the test pixel is: the
-controller's saved intensity settings are left alone.
+The **Brightness** slider starts at 255, its brightest. Too bright for the camera? Press **Disconnect**, slide it down, as
+low as 1, and press **Connect** again. It only sets how bright the test pixel is: the controller's saved intensity
+settings are left alone.
 
 Use the lowest brightness and exposure that still detect every LED. Reflections on a wall or desk can be detected
 as LEDs when the LED itself is hidden.

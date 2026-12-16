@@ -5,8 +5,8 @@ the command line. Both are handled the same way here: the only difference is
 where the class comes from.
 
 name                           the dropdown's name for it, saved in projects
-settings                       [(name, label, default, hint)]: a box each, handed
-                               to __init__ by name on Connect
+settings                       [(name, label, default, hint, choices)]: a box each,
+                               handed to __init__ by name on Connect
 light(self, led_id: int | None)  that LED lit and every other one out; None: all out
 
 or instead of light, as every V3 backend has:
@@ -40,8 +40,8 @@ DOWNLOAD = "download_map"
 
 
 def settings_of(driver_class) -> tuple:
-    """The boxes a Backend asks for: one for each (name, label, default, hint)
-    in its settings attribute, the hint being optional."""
+    """The boxes a Backend asks for: one for each (name, label, default, hint,
+    choices) in its settings attribute, the hint and choices being optional."""
     asked = getattr(driver_class, "settings", ()) if driver_class else ()
     return tuple(Setting(*each) for each in asked)
 
