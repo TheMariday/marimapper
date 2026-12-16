@@ -388,22 +388,16 @@ def test_a_discarded_scan_is_not_recorded(app):
     assert app.capture is None
 
 
-def test_connecting_with_a_camera_says_so(app):
-    app.led_backend.connected(has_camera=True, error=None)
+def test_connecting_marks_the_backend_connected(app):
+    app.led_backend.connected(error=None)
 
     assert app.state.backend_connected
     assert not app.state.connecting
 
 
-def test_connecting_without_a_camera_says_so(app):
-    app.led_backend.connected(has_camera=False, error=None)
-
-    assert app.state.backend_connected
-
-
 def test_a_connection_that_failed_is_not_reported_as_connected(app):
     with pytest.raises(RuntimeError):
-        app.led_backend.connected(has_camera=True, error=RuntimeError("no backend"))
+        app.led_backend.connected(error=RuntimeError("no backend"))
 
     assert not app.state.backend_connected
     assert not app.state.connecting
@@ -2938,16 +2932,6 @@ def test_a_default_that_is_not_a_choice_starts_at_the_first(choices, first):
     assert starting_value(setting, {"level": choices[1]}) == choices[1]
 
 
-def test_connecting_without_a_camera_points_at_the_camera_panel(app):
-    said = []
-    app.say = lambda message, error=False: said.append(message)
-
-    app.led_backend.connected(False, None)
-
-    assert "Line up" not in said[-1]
-    assert "Camera" in said[-1]
-
-
 # --------------------------------------------------------------- the CLI
 
 
@@ -3175,7 +3159,6 @@ def test_connecting_brings_a_real_driver_up_and_down(app, tmp_path, monkeypatch)
     strip.write_text(SIMULATED_STRIP)
     backend_utils.use_custom_backend(strip)
 
-    said = said_by(app)
     app.projects.started("rig")
     app.led_backend.choose("strip")
     (server,) = app.led_backend.ui.handles.values()
@@ -3190,7 +3173,6 @@ def test_connecting_brings_a_real_driver_up_and_down(app, tmp_path, monkeypatch)
         assert app.state.backend_connected is True
         app.settle()
         assert app.state.connecting is False
-        assert "Connected to the backend" in said[-1][0]
 
         app.led_backend.disconnect()
         app.jobs.wait()
