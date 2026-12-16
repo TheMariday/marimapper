@@ -388,16 +388,22 @@ def test_a_discarded_scan_is_not_recorded(app):
     assert app.capture is None
 
 
-def test_connecting_marks_the_backend_connected(app):
-    app.led_backend.connected(error=None)
+def test_connecting_with_a_camera_says_so(app):
+    app.led_backend.connected(has_camera=True, error=None)
 
     assert app.state.backend_connected
     assert not app.state.connecting
 
 
+def test_connecting_without_a_camera_says_so(app):
+    app.led_backend.connected(has_camera=False, error=None)
+
+    assert app.state.backend_connected
+
+
 def test_a_connection_that_failed_is_not_reported_as_connected(app):
     with pytest.raises(RuntimeError):
-        app.led_backend.connected(error=RuntimeError("no backend"))
+        app.led_backend.connected(has_camera=True, error=RuntimeError("no backend"))
 
     assert not app.state.backend_connected
     assert not app.state.connecting
@@ -2906,7 +2912,7 @@ def test_a_setting_with_a_range_is_a_slider(app):
     slider = app.led_backend.ui.handles["brightness"]
 
     assert (slider.min, slider.max, slider.step) == (1, 255, 1)
-    assert slider.value == 255
+    assert slider.value == 64
 
 
 @pytest.mark.parametrize(
@@ -2930,6 +2936,16 @@ def test_a_default_that_is_not_a_choice_starts_at_the_first(choices, first):
 
     assert starting_value(setting, {}) == first
     assert starting_value(setting, {"level": choices[1]}) == choices[1]
+
+
+def test_connecting_without_a_camera_points_at_the_camera_panel(app):
+    said = []
+    app.say = lambda message, error=False: said.append(message)
+
+    app.led_backend.connected(False, None)
+
+    assert "Line up" not in said[-1]
+    assert "Camera" in said[-1]
 
 
 # --------------------------------------------------------------- the CLI
@@ -3159,6 +3175,7 @@ def test_connecting_brings_a_real_driver_up_and_down(app, tmp_path, monkeypatch)
     strip.write_text(SIMULATED_STRIP)
     backend_utils.use_custom_backend(strip)
 
+    said = said_by(app)
     app.projects.started("rig")
     app.led_backend.choose("strip")
     (server,) = app.led_backend.ui.handles.values()
@@ -3173,6 +3190,7 @@ def test_connecting_brings_a_real_driver_up_and_down(app, tmp_path, monkeypatch)
         assert app.state.backend_connected is True
         app.settle()
         assert app.state.connecting is False
+        assert "Connected to the backend" in said[-1][0]
 
         app.led_backend.disconnect()
         app.jobs.wait()
@@ -3182,6 +3200,41 @@ def test_connecting_brings_a_real_driver_up_and_down(app, tmp_path, monkeypatch)
         assert app.pipeline.connected() is False
     finally:
         app.pipeline.close()
+
+
+def test_the_backend_is_locked_from_the_press_of_connect(app, monkeypatch):
+    """Another chosen meanwhile would be shown as the one connected."""
+    from threading import Event
+
+    from marimapper.backends import backend_utils
+
+    answer = Event()
+
+    class Backend:
+        settings = [("server", "Server", "here")]
+
+        def __init__(self, server):
+            answer.wait(10)
+            raise RuntimeError("nobody there")
+
+    spec = backend_utils.BackendSpec("slow", Backend)
+    monkeypatch.setitem(backend_utils.BY_NAME, "slow", spec)
+    app.projects.started("rig")
+    app.led_backend.choose("slow")
+    dropdown = app.sidebar.backend_dropdown
+    (server,) = app.led_backend.ui.handles.values()
+    app.tick()
+    assert not dropdown.disabled and not server.disabled
+
+    try:
+        app.commands.later(app.led_backend.connect)
+        app.tick()
+        assert dropdown.disabled and server.disabled
+    finally:
+        answer.set()
+    app.jobs.wait()
+    app.tick()
+    assert not dropdown.disabled and not server.disabled, "free to try again"
 
 
 def test_a_setting_the_driver_refuses_reaches_the_browser(app):

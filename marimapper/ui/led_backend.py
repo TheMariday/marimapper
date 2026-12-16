@@ -76,11 +76,11 @@ class LedBackend:
         self._app.jobs.start(
             jobs.CONNECTING,
             start,
-            lambda _result, error: self.connected(error),
+            lambda _result, error: self.connected(self._app.cameras.live(), error),
             lane=jobs.BACKEND,
         )
 
-    def connected(self, error) -> None:
+    def connected(self, has_camera: bool, error) -> None:
         state = self._state
         if error is not None:
             raise error
@@ -89,6 +89,14 @@ class LedBackend:
         # a custom driver may only say what it offers once built
         if not state.upload_to and self._pipeline.can_upload_map():
             state.upload_to = state.backend
+
+        if has_camera:
+            self._app.say("Connected to the camera and the backend.")
+        else:
+            self._app.say(
+                "Connected to the backend. "
+                "Choose a camera under Camera to configure and scan."
+            )
 
     def disconnect(self, then=None) -> None:
         """Put the LED backend down, as a job, then carry on with `then`."""

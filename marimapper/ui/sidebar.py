@@ -255,11 +255,13 @@ class MarimapperSidebar:
         )
         self.upload_map_button.disabled = bool(state.why_not_upload())
 
-        # the driver is built in the backend thread, so its settings are fixed
+        # the driver is built in the backend thread, so its settings are fixed:
+        # from the press of Connect, so what's shown is what gets connected
+        locked = state.backend_connected or state.connecting
         if self.led_driver_ui is not None:
-            self.led_driver_ui.disabled(state.backend_connected)
+            self.led_driver_ui.disabled(locked)
 
-        self.backend_dropdown.disabled = state.backend_connected
+        self.backend_dropdown.disabled = locked
         draw_toggle(
             self.led_driver_connect,
             on=state.backend_connected,

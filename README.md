@@ -70,10 +70,10 @@ Please see below for the specifics of each backend:
 
 - 🟢 [FadeCandy](docs/backends/FadeCandy.md) - Tested
 - 🟢 [FCMega](docs/backends/FCMEGA.md) - Tested
+- 🟢 [PixLite Mk3](docs/backends/PixLite.md) - Tested
 - 🟠 [WLED](docs/backends/WLED.md) - Community tested
 - 🟠 [Pixelblaze](docs/backends/PixelBlaze.md) - Community tested
 - 🔴 [ArtNet](docs/backends/ArtNet.md) - Experimental
-- 🔴 [PixLite Mk3](docs/backends/PixLite.md) - Experimental
 
 If your LED backend isn't supported, you need to write your own, [it's super simple](docs/backends/custom.md)!
 
