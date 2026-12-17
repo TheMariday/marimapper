@@ -99,6 +99,7 @@ class Pipeline:
                 fourcc=spec.fourcc,
                 focus=spec.focus,
                 gain=spec.gain,
+                ignore_steady_lights=spec.ignore_steady_lights,
             )
         except Exception as failure:
             logger.warning("could not open camera %s: %s", spec.device, failure)
@@ -259,6 +260,10 @@ class Pipeline:
     def set_gain(self, gain: int) -> None:
         if self._camera is not None:
             self._camera.set_gain(gain)
+
+    def set_ignore_steady_lights(self, on: bool) -> None:
+        if self._camera is not None:
+            self._camera.set_ignore_steady_lights(on)
 
     def set_dark(self, on: bool) -> None:
         """Hold the camera at scanning exposure while idle, so the preview matches."""

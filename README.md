@@ -96,6 +96,10 @@ Lower the **Exposure** until the scene is dark, then set the **Threshold** so th
 
 If LED 0 isn't in view, you can change it to one that is.
 
+Got a window, a lamp or anything else bright you can't keep out of the picture? Tick **Ignore steady lights**.
+A picture is then taken just before each LED lights, and only light that's new since then counts.
+Keep the camera still while it scans, as a knock shows up as new light too.
+
 > [!IMPORTANT]
 > The entire reconstruction process hinges on the scans being correct, 
 > so if your camera is struggling to detect your LED, 

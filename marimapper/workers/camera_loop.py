@@ -125,6 +125,7 @@ class CameraLoop(Thread):
         fourcc: str | None = None,
         focus: int | None = 0,
         gain: int = 0,
+        ignore_steady_lights: bool = False,
     ) -> "CameraLoop":
         """Open the camera here, so a missing one raises where it was asked for.
 
@@ -145,7 +146,16 @@ class CameraLoop(Thread):
             let_go(camera)
             raise
 
-        loop = cls(camera, dark_exposure, threshold, frame_queue, dark, focus, gain)
+        loop = cls(
+            camera,
+            dark_exposure,
+            threshold,
+            frame_queue,
+            dark,
+            focus,
+            gain,
+            ignore_steady_lights,
+        )
         loop.controls_exposure = controls_exposure
         return loop
 
@@ -158,6 +168,7 @@ class CameraLoop(Thread):
         dark: bool = False,
         focus: int | None = 0,
         gain: int = 0,
+        ignore_steady_lights: bool = False,
     ):
         super().__init__()
         self._camera = camera
@@ -167,6 +178,9 @@ class CameraLoop(Thread):
         self._dark = dark
         self._focus = focus  # None: autofocus
         self._gain = gain
+        # a picture is taken before each LED lights and subtracted, so only
+        # new light counts: a window or lamp in view is not taken for an LED
+        self._ignore_steady_lights = ignore_steady_lights
         self.controls_exposure = True
 
         self._output_queues: list[EventQueue] = []
@@ -219,6 +233,10 @@ class CameraLoop(Thread):
         """Hold the camera at scanning exposure while idle, so the preview matches a scan."""
         self._settings.put(("dark", on))
 
+    def set_ignore_steady_lights(self, on: bool) -> None:
+        """Count only light that is new since just before each LED was lit."""
+        self._settings.put(("ignore_steady_lights", on))
+
     def stop(self) -> None:
         self._exit_event.set()
 
@@ -259,6 +277,8 @@ class CameraLoop(Thread):
                 self._focus = value
             elif setting == "gain":
                 self._gain = value
+            elif setting == "ignore_steady_lights":
+                self._ignore_steady_lights = value
 
     def dark_settings(self) -> tuple:
         """(exposure, focus, gain): what set_cam_dark is given."""
@@ -341,9 +361,15 @@ class CameraLoop(Thread):
 
             # the strip is out, so a lit pixel now is not an LED
             if find_led(cam, self._threshold, display) is not None:
-                logger.error("an LED is visible when none should be")
-                self.emit(ScanFailed())
-                return
+                if not self._ignore_steady_lights:
+                    logger.error("an LED is visible when none should be")
+                    self.emit(ScanFailed())
+                    return
+                # only new light counts, so it is left out of every look
+                logger.warning(
+                    "something bright is in view with every LED out; it is "
+                    "ignored, as only light new since each LED was lit counts"
+                )
 
             for led_id in led_ids:
                 # before lighting, so a stop pressed early lights nothing
@@ -418,12 +444,12 @@ class CameraLoop(Thread):
         else:
             self.emit(ScanFinished(view_id, kept=True))
 
-    def look(self, cam, display, timeout_controller):
+    def look(self, cam, display, timeout_controller, reference=None):
         start = time.time()
         deadline = start + timeout_controller.timeout
 
         while time.time() < deadline:
-            point = find_led(cam, self._threshold, display)
+            point = find_led(cam, self._threshold, display, reference)
             if point is not None:
                 timeout_controller.add_response_time(time.time() - start)
                 return point
@@ -432,17 +458,20 @@ class CameraLoop(Thread):
 
     def light_and_look(self, cam, display, timeout_controller, backend, led_id):
         """Light one LED, look for it, and see it out before anything else."""
+        # taken again for every LED, so daylight drifting and the camera's
+        # own adjustments don't build up over a long scan
+        reference = cam.read() if self._ignore_steady_lights else None
         backend.light(led_id)
-        point = self.look(cam, display, timeout_controller)
-        self.put_out(cam, display, backend, led_id)
+        point = self.look(cam, display, timeout_controller, reference)
+        self.put_out(cam, display, backend, led_id, reference)
         return point
 
-    def put_out(self, cam, display, backend, led_id: int) -> None:
+    def put_out(self, cam, display, backend, led_id: int, reference=None) -> None:
         """Ask for the LED out until it is: a lost "off" would otherwise be
         found as the next LED. Raises StillLit if it never goes."""
         for _ in range(PUT_OUT_ATTEMPTS):
             backend.put_out(led_id)
-            if self.wait_for_darkness(cam, display):
+            if self.wait_for_darkness(cam, display, reference):
                 return
             logger.warning(f"LED {led_id} is still visible after being turned off")
 
@@ -452,11 +481,11 @@ class CameraLoop(Thread):
             "controller, and that nothing else bright is in view."
         )
 
-    def wait_for_darkness(self, cam, display) -> bool:
+    def wait_for_darkness(self, cam, display, reference=None) -> bool:
         deadline = time.time() + DARKNESS_TIMEOUT_SECONDS
 
         while time.time() < deadline:
-            if find_led(cam, self._threshold, display) is None:
+            if find_led(cam, self._threshold, display, reference) is None:
                 return True
 
         return False
