@@ -415,7 +415,7 @@ def test_the_backend_button_sits_under_its_settings(app):
     """However many settings the chosen driver turns out to have."""
     from marimapper.ui.ui_style import BELOW_EVERYTHING
 
-    app.led_backend.choose("ArtNet")  # five settings
+    app.led_backend.choose("ArtNet")  # four settings
     settings = list(app.led_backend.ui.handles.values())
 
     assert settings, "ArtNet should have declared some"

@@ -393,13 +393,34 @@ def test_a_stray_led_fails_the_scan_before_anything_is_lit(monkeypatch):
     from marimapper.workers import camera_loop
 
     monkeypatch.setattr(camera_loop, "find_led", lambda *_: Spot(0.5, 0.5))
+    monkeypatch.setattr(camera_loop, "DARKNESS_TIMEOUT_SECONDS", 0.1)
     loop, said = a_loop()
+    del loop.wait_for_darkness  # the real one
     backend = Backend()
 
     loop.run_scan(loop._camera, None, None, [0, 1], 7, False, backend)
 
     assert said.said == [ScanFailed()]
     assert backend.asked == ["dark", "dark"], "it lit LEDs anyway"
+
+
+def test_what_was_on_before_a_scan_has_time_to_leave_the_picture(monkeypatch):
+    """A camera runs a few frames behind. Art-Net used to take a quarter of a
+    second to go dark, which hid it: at once, another show's LEDs failed it."""
+    from marimapper.detector import Spot
+    from marimapper.workers import camera_loop
+
+    behind = [Spot(0.5, 0.5)] * 3
+    monkeypatch.setattr(
+        camera_loop, "find_led", lambda *_: behind.pop() if behind else None
+    )
+    loop, said = a_loop()
+    del loop.wait_for_darkness  # the real one
+    loop.look = lambda *_: Spot(0.5, 0.5)
+
+    loop.run_scan(loop._camera, None, None, [0, 1], 7, False, Backend())
+
+    assert kinds(said) == ["found", "found", "done"]
 
 
 # ------------------------------------------- what the preview marks, and when
