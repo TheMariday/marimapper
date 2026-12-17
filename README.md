@@ -73,6 +73,7 @@ Please see below for the specifics of each backend:
 - 🟠 [WLED](docs/backends/WLED.md) - Community tested
 - 🟠 [Pixelblaze](docs/backends/PixelBlaze.md) - Community tested
 - 🔴 [ArtNet](docs/backends/ArtNet.md) - Experimental
+- 🔴 [Zenoh](docs/backends/Zenoh.md) - Experimental
 
 If your LED backend isn't supported, you need to write your own, [it's super simple](docs/backends/custom.md)!
 
