@@ -18,7 +18,6 @@ def a_backend(**changes):
         base_universe=0,
         channels_per_fixture="RGB",
         server="255.255.255.255",
-        broadcast=False,
     )
     settings.update(changes)
     backend = artnet.Backend(**settings)
@@ -70,3 +69,11 @@ def test_a_project_saved_with_a_number_of_channels_gets_its_led_type(
     app.state.backend_settings = {"ArtNet": {"channels_per_fixture": saved}}
     app.led_backend.choose("ArtNet")
     assert app.led_backend.ui.values()["channels_per_fixture"] == led_type
+
+
+def test_a_project_saved_with_the_broadcast_box_keeps_its_other_settings(app):
+    """There used to be one, for broadcast addresses that don't end in .255."""
+    others = {"server": "10.0.0.7", "fixture_count": 300, "base_universe": 1}
+    app.state.backend_settings = {"ArtNet": {**others, "broadcast": True}}
+    app.led_backend.choose("ArtNet")
+    assert app.led_backend.ui.values() == {**others, "channels_per_fixture": "RGB"}

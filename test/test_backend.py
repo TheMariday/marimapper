@@ -698,7 +698,6 @@ def test_the_built_in_setting_names_saved_in_projects_stay_put():
     assert named["FadeCandy"] == ["server", "led_count"]
     assert named["ArtNet"] == [
         "server",
-        "broadcast",
         "channels_per_fixture",
         "fixture_count",
         "base_universe",

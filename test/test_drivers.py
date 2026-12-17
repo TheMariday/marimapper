@@ -46,7 +46,6 @@ def artnet(monkeypatch):
             base_universe=0,
             channels_per_fixture="RGB",
             server="255.255.255.255",
-            broadcast=False,
         )
         settings.update(changes)
         built.append(artnet_backend.Backend(**settings))
@@ -65,18 +64,12 @@ def dmx(packet: bytes):
 
 
 def test_the_default_settings_can_send(artnet):
-    """255.255.255.255 with Broadcast unticked refused every packet."""
+    """macOS and Linux refuse 255.255.255.255 unless the socket asks for it."""
     backend = artnet()
 
     backend.light(0)
 
     assert backend.sock.sent
-
-
-def test_a_unicast_address_is_not_made_a_broadcast(artnet):
-    backend = artnet(server="192.168.1.20")
-
-    assert socket.SO_BROADCAST not in backend.sock.options
 
 
 def rounds(sent) -> list:
@@ -160,8 +153,8 @@ def device(monkeypatch):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-        monkeypatch.setattr(artnet_backend.Backend, "UDP_PORT", port)
-        backend = artnet_backend.Backend("127.0.0.1", False, "RGB", 200, 0)
+        monkeypatch.setattr(artnet_backend, "PORT", port)
+        backend = artnet_backend.Backend("127.0.0.1", "RGB", 200, 0)
 
         def received(seconds: float) -> list:
             """The packets of the next `seconds`, to the end of a round."""
