@@ -119,6 +119,27 @@ class Backend:
         # or a playlist moves on to its next pattern in the middle of a scan
         self.pb.pauseSequencer()
         self.pb.setActivePattern(found[0])
+        if self.pb.getActivePattern() != found[0]:
+            raise ConnectionError(
+                f"The Pixelblaze didn't start the '{PATTERN}' pattern. Try connecting again"
+            )
+
+    def ready(self) -> None:
+        """Connected, with the pattern running. A connection that was lost is
+        made again, and the pattern with it: a reboot goes back to another one."""
+        if self.pb.connected:
+            try:
+                self.pb._connection_maint()  # raises if the connection is gone
+                return
+            except Exception:
+                self.drop()
+        self.pb._open()
+        self.start_pattern()
+
+    def drop(self) -> None:
+        """Let go of a broken connection, without the wait for a goodbye."""
+        self.pb.ws.shutdown()
+        self.pb.connected = False
 
     def light(self, led_id: int | None) -> None:
         """The marimapper pattern lights pixel_to_light and nothing else."""
@@ -127,11 +148,12 @@ class Backend:
         else:
             variables = {"pixel_to_light": led_id, "turn_on": True}
         try:
-            # once lost, the client would try for good to reconnect, then send
-            # this however late it was: this tries once
-            self.pb._open()
-            self.pb.setActiveVariables(variables)
+            self.ready()
+            # not the client's setActiveVariables: that can retry for good, then
+            # send this however late it is
+            self.pb.ws.send(json.dumps({"setVars": variables}))
         except Exception as failure:
+            self.drop()
             raise ConnectionError(LOST) from failure
 
     def close(self) -> None:
@@ -140,9 +162,7 @@ class Backend:
     def upload_map(self, positions: dict) -> None:
         """Send the map to the controller, padded to the strip it reports."""
         try:
-            self.pb._open()  # once only, as in light()
-            # again, as it may be a new connection
-            self.pb.setSendPreviewFrames(False)
+            self.ready()
             pixel_count = self.pb.getPixelCount()
         except Exception as failure:
             raise ConnectionError(LOST) from failure
@@ -160,8 +180,6 @@ class Backend:
         whether the Pixelblaze took the map."""
         pixelmap = from_zero(pixelmap)
         data = self.pb.createMapData(pixelmap)
-        self.pb.putFile("/pixelmap.txt", str(pixelmap))
-        self.pb.putFile("/pixelmap.dat", data)
 
         usual, self.pb.default_recv_timeout = self.pb.default_recv_timeout, MAP_SECONDS
         try:
@@ -173,5 +191,8 @@ class Backend:
         if taken is None:
             raise RuntimeError("The Pixelblaze didn't confirm that it got the map.")
 
+        # kept only once it's confirmed, or a reboot would bring in a failed one
+        self.pb.putFile("/pixelmap.txt", str(pixelmap))
+        self.pb.putFile("/pixelmap.dat", data)
         self.pb.wsSendJson({"savePixelMap": True})
         self.pb.wsSendJson({"mapperFit": 0, "save": True})

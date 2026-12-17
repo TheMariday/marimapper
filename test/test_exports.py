@@ -217,11 +217,8 @@ def test_upload_and_download_are_the_same_map():
     sent = []
     driver = Backend.__new__(Backend)  # no controller: nothing to connect to
     # a strip as long as the map, as the file has no strip to pad to
-    driver.pb = SimpleNamespace(
-        _open=lambda: None,
-        setSendPreviewFrames=lambda _on: None,
-        getPixelCount=lambda: 2,
-    )
+    driver.pb = SimpleNamespace(getPixelCount=lambda: 2)
+    driver.ready = lambda: None
     driver.set_map_coordinates = sent.append
     positions = {1: (1.0, 2.0, 3.0)}
 
