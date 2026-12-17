@@ -2905,6 +2905,39 @@ def test_a_saved_setting_of_the_wrong_kind_falls_back_to_the_default():
     assert starting_value(server, {"server": 5}) == "4.3.2.1"
 
 
+def test_a_setting_with_a_range_is_a_slider(app):
+    app.projects.started("rig")
+    app.led_backend.choose("PixLite")
+
+    slider = app.led_backend.ui.handles["brightness"]
+
+    assert (slider.min, slider.max, slider.step) == (1, 255, 1)
+    assert slider.value == 64
+
+
+@pytest.mark.parametrize(
+    "saved, shown", [(64, 64), (1, 1), (0, 255), (256, 255), (True, 255), ("64", 255)]
+)
+def test_a_slider_starts_from_what_was_saved_if_it_can_show_it(saved, shown):
+    """viser refuses to build a slider starting outside its range."""
+    from marimapper.ui.settings import Setting, starting_value
+
+    brightness = Setting("brightness", "Brightness", 255, choices=range(1, 256))
+
+    assert starting_value(brightness, {"brightness": saved}) == shown
+
+
+@pytest.mark.parametrize("choices, first", [(range(1, 256), 1), (("a", "b"), "a")])
+def test_a_default_that_is_not_a_choice_starts_at_the_first(choices, first):
+    """In a custom backend, it used to stop a project that chose it opening."""
+    from marimapper.ui.settings import Setting, starting_value
+
+    setting = Setting("level", "Level", 0, choices=choices)
+
+    assert starting_value(setting, {}) == first
+    assert starting_value(setting, {"level": choices[1]}) == choices[1]
+
+
 def test_connecting_without_a_camera_points_at_the_camera_panel(app):
     said = []
     app.say = lambda message, error=False: said.append(message)
@@ -3167,6 +3200,41 @@ def test_connecting_brings_a_real_driver_up_and_down(app, tmp_path, monkeypatch)
         assert app.pipeline.connected() is False
     finally:
         app.pipeline.close()
+
+
+def test_the_backend_is_locked_from_the_press_of_connect(app, monkeypatch):
+    """Another chosen meanwhile would be shown as the one connected."""
+    from threading import Event
+
+    from marimapper.backends import backend_utils
+
+    answer = Event()
+
+    class Backend:
+        settings = [("server", "Server", "here")]
+
+        def __init__(self, server):
+            answer.wait(10)
+            raise RuntimeError("nobody there")
+
+    spec = backend_utils.BackendSpec("slow", Backend)
+    monkeypatch.setitem(backend_utils.BY_NAME, "slow", spec)
+    app.projects.started("rig")
+    app.led_backend.choose("slow")
+    dropdown = app.sidebar.backend_dropdown
+    (server,) = app.led_backend.ui.handles.values()
+    app.tick()
+    assert not dropdown.disabled and not server.disabled
+
+    try:
+        app.commands.later(app.led_backend.connect)
+        app.tick()
+        assert dropdown.disabled and server.disabled
+    finally:
+        answer.set()
+    app.jobs.wait()
+    app.tick()
+    assert not dropdown.disabled and not server.disabled, "free to try again"
 
 
 def test_a_setting_the_driver_refuses_reaches_the_browser(app):

@@ -5,13 +5,14 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Setting:
-    """One thing to be told. The default decides the widget; choices make it a dropdown."""
+    """One thing to be told. The default decides the widget; choices make it a
+    dropdown, or a slider if they are a range."""
 
     name: str
     label: str
     default: object = ""
     hint: str = ""
-    choices: tuple = ()
+    choices: tuple | range = ()
 
 
 def kind_of(setting: Setting) -> type:
@@ -26,7 +27,13 @@ def starting_value(setting: Setting, saved: dict):
     """What was saved for this setting, if it is still the right kind."""
     value = saved.get(setting.name)
     if setting.choices:
-        return value if value in setting.choices else setting.default
+        # a default that isn't a choice would stop the widget being built
+        default = setting.default
+        if default not in setting.choices:
+            default = setting.choices[0]
+        # True == 1, and so would be found in a range
+        fits = type(value) is type(default) and value in setting.choices
+        return value if fits else default
     kind = kind_of(setting)
     # bool is an int, and a checkbox's True is not a port number
     if isinstance(value, kind) and (kind is bool or not isinstance(value, bool)):
@@ -37,6 +44,15 @@ def starting_value(setting: Setting, saved: dict):
 def widget_for(gui, setting: Setting, saved: dict = None):
     value = starting_value(setting, saved or {})
     kind = kind_of(setting)
+    if setting.choices and isinstance(setting.choices, range):
+        return gui.add_slider(
+            setting.label,
+            min=setting.choices[0],
+            max=setting.choices[-1],
+            step=setting.choices.step,
+            initial_value=value,
+            hint=setting.hint,
+        )
     if setting.choices:
         return gui.add_dropdown(
             setting.label, setting.choices, initial_value=value, hint=setting.hint
