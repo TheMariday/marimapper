@@ -207,6 +207,37 @@ def test_changing_an_led_does_not_wait_for_the_next_round(artnet):
     assert len(rounds(backend.sock.sent)) == 20
 
 
+def test_the_stream_skips_a_turn_when_an_led_has_just_changed(artnet):
+    """Both came to 62 rounds a second in a fast scan: DMX can't do over 44."""
+    backend = artnet()
+
+    def sent_by(what, *args) -> int:
+        backend.sock.sent.clear()
+        what(*args)
+        return len(rounds(backend.sock.sent))
+
+    assert sent_by(backend.light, 0) == 1
+    assert sent_by(backend.take_turn) == 0
+    assert sent_by(backend.take_turn) == 1, "only the one turn"
+    assert sent_by(backend.light, None) == 1, "a change is never skipped"
+
+
+def test_a_change_that_could_not_be_sent_is_sent_by_the_next_turn(artnet):
+    backend = artnet()
+    send = backend.send_packet
+
+    def unplugged(_packet):
+        raise OSError("the network is unreachable")
+
+    backend.send_packet = unplugged
+    with pytest.raises(OSError):
+        backend.light(2)
+
+    backend.send_packet = send
+    backend.take_turn()
+    assert lit(rounds(backend.sock.sent)[-1]) == {0: [6, 7, 8]}
+
+
 def test_a_link_that_goes_down_is_logged_once_and_picked_up_again(device, caplog):
     backend, received = device
     backend.light(1)

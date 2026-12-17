@@ -46,7 +46,7 @@ def fixtures_per_universe(channels_per_fixture: int) -> int:
 
 def universes_needed(fixture_count: int, channels_per_fixture: int) -> int:
     per = fixtures_per_universe(channels_per_fixture)
-    return max(1, -(-fixture_count // per))
+    return -(-fixture_count // per)  # rounded up
 
 
 def find_address(server: str) -> str:
@@ -163,6 +163,7 @@ class Backend:
         self.server_address = address
         self.sequence = 0
         self.lit = None  # the fixture lit, if one is
+        self.changed = False  # light() has sent a round since the last turn
         # one for each universe, dark until light() is told otherwise
         dark = [0] * CHANNELS_PER_UNIVERSE
         self.universes = [
@@ -222,12 +223,19 @@ class Backend:
             self.send_packet(packet)
         self.send_packet(self.get_artsync_packet())
 
+    def take_turn(self) -> None:
+        """A round, unless light() has just sent one: both would be over the
+        44 a second DMX can do, with a scan changing LEDs 30 times a second."""
+        with self.lock:
+            if not self.changed:
+                self.send_round()
+            self.changed = False
+
     def keep_sending(self) -> None:
         failing = False  # so a dead link is logged once
         while not self.closing.wait(ROUND_SECONDS):
             try:
-                with self.lock:
-                    self.send_round()
+                self.take_turn()
             except OSError as failure:
                 # only said here: the next light() raises it, if it's still so
                 if not failing:
@@ -261,6 +269,7 @@ class Backend:
             self.lit = led_id
             # now, rather than when the next round is due
             self.send_round()
+            self.changed = True
 
         if self.stream.ident is None:
             self.stream.start()
