@@ -339,8 +339,9 @@ class CameraLoop(Thread):
         try:
             backend.go_dark()
 
-            # the strip is out, so a lit pixel now is not an LED
-            if find_led(cam, self._threshold, display) is not None:
+            # the strip is out, so a pixel that stays lit is not an LED. Stays:
+            # the picture runs behind, and can still show what was on before
+            if not self.wait_for_darkness(cam, display):
                 logger.error("an LED is visible when none should be")
                 self.emit(ScanFailed())
                 return

@@ -12,6 +12,8 @@ class Setting:
     default: object = ""
     hint: str = ""
     choices: tuple = ()
+    # (what older projects saved, the choice it is now) pairs
+    formerly: tuple = ()
 
 
 def kind_of(setting: Setting) -> type:
@@ -25,6 +27,7 @@ def kind_of(setting: Setting) -> type:
 def starting_value(setting: Setting, saved: dict):
     """What was saved for this setting, if it is still the right kind."""
     value = saved.get(setting.name)
+    value = next((now for old, now in setting.formerly if old == value), value)
     if setting.choices:
         return value if value in setting.choices else setting.default
     kind = kind_of(setting)
@@ -37,12 +40,14 @@ def starting_value(setting: Setting, saved: dict):
 def widget_for(gui, setting: Setting, saved: dict = None):
     value = starting_value(setting, saved or {})
     kind = kind_of(setting)
+    # viser shows an empty box for an empty hint, and nothing only for None
+    hint = setting.hint or None
     if setting.choices:
         return gui.add_dropdown(
-            setting.label, setting.choices, initial_value=value, hint=setting.hint
+            setting.label, setting.choices, initial_value=value, hint=hint
         )
     if kind is bool:
-        return gui.add_checkbox(setting.label, value, hint=setting.hint)
+        return gui.add_checkbox(setting.label, value, hint=hint)
     if kind is int:
-        return gui.add_number(setting.label, value, hint=setting.hint)
-    return gui.add_text(setting.label, value, hint=setting.hint)
+        return gui.add_number(setting.label, value, hint=hint)
+    return gui.add_text(setting.label, value, hint=hint)

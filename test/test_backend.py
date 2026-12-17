@@ -697,11 +697,11 @@ def test_the_built_in_setting_names_saved_in_projects_stay_put():
     assert named["WLED"] == ["server"]
     assert named["FadeCandy"] == ["server", "led_count"]
     assert named["ArtNet"] == [
-        "fixture_count",
-        "base_universe",
-        "channels_per_fixture",
         "server",
         "broadcast",
+        "channels_per_fixture",
+        "fixture_count",
+        "base_universe",
     ]
 
 
@@ -777,3 +777,18 @@ class Backend:
     monkeypatch.setattr(backend_utils, "BY_NAME", backend_utils.BY_NAME)
 
     assert backend_utils.use_custom_backend(file) == "Ceiling rig"
+
+
+@pytest.mark.parametrize("default", ["here", 1, True, "a"])
+def test_a_setting_without_a_hint_has_nothing_to_hover_over(default):
+    """viser draws an empty box for an empty hint: only None is no hint."""
+    from unittest.mock import Mock
+
+    from marimapper.ui.settings import Setting, widget_for
+
+    for hint, shown in (("", None), ("Where it is.", "Where it is.")):
+        choices = ("a", "b") if default == "a" else ()
+        gui = Mock()
+        widget_for(gui, Setting("it", "It", default, hint, choices))
+        (call,) = gui.method_calls
+        assert call.kwargs["hint"] == shown

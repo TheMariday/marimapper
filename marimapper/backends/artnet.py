@@ -9,6 +9,8 @@ logger = logging.getLogger(__name__)
 
 # a universe's DMX channels; a fixture never straddles two
 CHANNELS_PER_UNIVERSE = 512
+# how many of them each LED has
+LED_TYPES = {"RGB": 3, "RGBW": 4}
 # Art-Net's port address is 15 bits: net, sub-net and universe together
 MAX_UNIVERSE = 0x7FFF
 # between rounds of every universe: up to 40 a second, under the 44 DMX can do
@@ -90,11 +92,44 @@ class Backend:
     name = "ArtNet"
 
     settings = [
-        ("fixture_count", "Fixtures", 160),
-        ("base_universe", "Base universe", 0),
-        ("channels_per_fixture", "Channels per fixture", 4),
-        ("server", "Server", "255.255.255.255"),
-        ("broadcast", "Broadcast", False),
+        (
+            "server",
+            "Server",
+            "255.255.255.255",
+            "Your controller's IP address or host name. 255.255.255.255 sends to "
+            "every device on the network.",
+        ),
+        (
+            "broadcast",
+            "Broadcast",
+            False,
+            "Only for a broadcast address that doesn't end in .255. Those that do "
+            "work without it.",
+        ),
+        (
+            # saved in projects, when it was a number: never rename it
+            "channels_per_fixture",
+            "LED type",
+            "RGB",
+            "If one LED lights in the wrong color along with part of the next, "
+            "try the other one.",
+            tuple(LED_TYPES),
+            tuple((channels, led_type) for led_type, channels in LED_TYPES.items()),
+        ),
+        (
+            "fixture_count",
+            "Total fixture count",
+            160,
+            "How many LEDs there are, across every universe. Too many is fine: it's "
+            "for turning them all off first.",
+        ),
+        (
+            "base_universe",
+            "Base universe",
+            0,
+            "The universe the first LED is in. Art-Net counts from 0, so if your "
+            "controller counts from 1, take 1 off.",
+        ),
     ]
 
     # Art-Net implementation constants
@@ -103,21 +138,16 @@ class Backend:
 
     def __init__(
         self,
-        fixture_count: int,
-        base_universe: int,
-        channels_per_fixture: int,
         server: str,
         broadcast: bool,
+        channels_per_fixture: str,
+        fixture_count: int,
+        base_universe: int,
     ):
         # checked before the socket opens: the buffers are sized from these
-        fixtures = _counted("Fixtures", fixture_count, lowest=1)
+        fixtures = _counted("Total fixture count", fixture_count, lowest=1)
         base = _counted("Base universe", base_universe, highest=MAX_UNIVERSE)
-        channels = _counted(
-            "Channels per fixture",
-            channels_per_fixture,
-            CHANNELS_PER_UNIVERSE,
-            lowest=1,
-        )
+        channels = LED_TYPES[channels_per_fixture]
         last = base + universes_needed(fixtures, channels) - 1
         if last > MAX_UNIVERSE:
             raise RuntimeError(

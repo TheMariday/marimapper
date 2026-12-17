@@ -44,7 +44,7 @@ def artnet(monkeypatch):
         settings = dict(
             fixture_count=400,
             base_universe=0,
-            channels_per_fixture=3,
+            channels_per_fixture="RGB",
             server="255.255.255.255",
             broadcast=False,
         )
@@ -161,7 +161,7 @@ def device(monkeypatch):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         monkeypatch.setattr(artnet_backend.Backend, "UDP_PORT", port)
-        backend = artnet_backend.Backend(200, 0, 3, "127.0.0.1", False)
+        backend = artnet_backend.Backend("127.0.0.1", False, "RGB", 200, 0)
 
         def received(seconds: float) -> list:
             """The packets of the next `seconds`, to the end of a round."""
@@ -255,14 +255,22 @@ def test_spaces_around_an_address_are_ignored(artnet):
 
 
 def test_no_fixtures_at_all_is_refused(artnet):
-    with pytest.raises(RuntimeError, match="Fixtures is 0, which is outside 1"):
+    with pytest.raises(
+        RuntimeError, match="Total fixture count is 0, which is outside 1"
+    ):
         artnet(fixture_count=0)
 
 
-@pytest.mark.parametrize("channels", [0, 513])
-def test_channels_per_fixture_must_fit_a_universe(artnet, channels):
-    with pytest.raises(RuntimeError, match="Channels per fixture"):
-        artnet(channels_per_fixture=channels)
+def test_an_rgbw_led_has_four_channels_and_128_fit_a_universe(artnet):
+    backend = artnet(channels_per_fixture="RGBW")
+    for led_id in (1, 127, 128):
+        backend.light(led_id)
+
+    assert [lit(frame) for frame in rounds(backend.sock.sent)] == [
+        {0: [4, 5, 6, 7]},
+        {0: [508, 509, 510, 511]},
+        {1: [0, 1, 2, 3]},
+    ]
 
 
 def test_universes_past_art_nets_last_are_refused(artnet):
