@@ -8,7 +8,8 @@ as a new pattern.
 Once this is done, pick **Pixelblaze** from the **Backend type** dropdown. Its **Server** starts as `4.3.2.1`,
 change it if your Pixelblaze lives somewhere else.
 
-Press **Connect**, then **Configure**, and your chosen LED should blink.
+Press **Connect**, then **Configure**, and your chosen LED should blink. Connecting pauses any playlist or shuffle,
+so it can't change the pattern mid-scan. Press play on your Pixelblaze to start it again when you're done.
 
 Once you've checked your Pixelblaze setup is talking nicely with Marimapper, you can go ahead and start mapping!
 
