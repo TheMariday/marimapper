@@ -156,6 +156,29 @@ def test_a_request_leaves_no_file_behind(monkeypatch, tmp_path, ending):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_a_worker_that_starts_just_as_the_pool_stops_is_stopped(pool, monkeypatch):
+    """It was missed, and its work waited for: up to a whole solve on quitting."""
+    workers = []
+    shutdown = pool.shutdown
+
+    def started_meanwhile(**kwargs):
+        working = ProcessPoolExecutor.submit(pool, time.sleep, ANSWER_SECONDS)
+        while not working.running():
+            time.sleep(0.01)
+        workers.extend(pool._processes.values())
+        shutdown(**kwargs)
+
+    monkeypatch.setattr(pool, "shutdown", started_meanwhile)
+    stop_now(pool)
+    monkeypatch.undo()
+
+    (worker,) = workers
+    worker.join(ANSWER_SECONDS / 4)
+    stopped = not worker.is_alive()
+    worker.terminate()  # or it would be waited for here too
+    assert stopped
+
+
 def test_the_file_is_gone_before_the_work_starts(pool, monkeypatch, tmp_path):
     """So that a crash part way through a solve leaves nothing behind."""
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))

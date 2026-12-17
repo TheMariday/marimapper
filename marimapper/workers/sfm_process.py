@@ -158,9 +158,10 @@ def stop_now(executor: Executor) -> None:
     if terminate is not None:
         terminate()
         return
-    processes = getattr(executor, "_processes", None) or {}
+    # the pool's own dict, even while it's empty: a worker may yet be added to it
+    processes = getattr(executor, "_processes", None)
     executor.shutdown(wait=False, cancel_futures=True)
     # looked up only now: a call still being sent could start the worker up
     # until the shutdown, and one missed here would be waited for on exit
-    for worker in list(processes.values()):
+    for worker in list((processes or {}).values()):
         worker.terminate()
