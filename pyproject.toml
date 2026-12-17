@@ -15,6 +15,7 @@ dependencies = [
     "pyserial",          # required by fcmega
     "pixelblaze-client", # required by pixelblaze, imported only once one connects
     "requests",          # required by wled
+    "eclipse-zenoh",     # required by zenoh
     "cv2-enumerate-cameras>=1.4.0",
 ]
 
