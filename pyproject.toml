@@ -37,7 +37,7 @@ license = {file = "LICENSE"}
 develop = [
     "pytest",
     "pytest-cov",
-    "ruff",
+    "ruff==0.17.6",  # the same as in lint.yml, so CI and a local check agree
     ]
 
 [project.urls]

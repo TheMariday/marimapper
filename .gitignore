@@ -166,3 +166,5 @@ docs/bench/
 test/test_bench_backend.py
 # editor backups
 *~
+# uv writes one on each run: versions that matter are pinned in pyproject.toml
+uv.lock
