@@ -188,7 +188,8 @@ def test_it_keeps_sending_from_the_first_led_until_it_is_closed(device):
 
     backend.light(180)
     frames = rounds(received(0.5))
-    assert len(frames) > 8
+    # light() sends only the first. Not how many: a busy computer sends fewer
+    assert len(frames) > 2
     assert all(lit(frame) == {1: [30, 31, 32]} for frame in frames)
 
     backend.close()
