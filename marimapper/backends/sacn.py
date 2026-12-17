@@ -307,13 +307,16 @@ class Backend:
 
         starting = self.stream.ident is None
         with self.lock:
-            # what controllers were showing isn't known, so at first it's all of them
-            changed = set(self.universes) if starting else set()
+            changed = []
             if self.lit is not None:
-                changed.add(self.set_fixture(self.lit, 0))
+                changed.append(self.set_fixture(self.lit, 0))
             if led_id is not None:
-                changed.add(self.set_fixture(led_id, 255))
+                changed.append(self.set_fixture(led_id, 255))
             self.lit = led_id
+            if starting:  # what controllers were showing isn't known
+                changed += self.universes
+            # each once, still in order: the LED that was lit goes out first
+            changed = dict.fromkeys(changed)
 
             # before sending any: the thread soon retries one that fails
             for universe in changed:

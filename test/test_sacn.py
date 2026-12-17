@@ -179,6 +179,18 @@ def test_only_one_led_is_ever_lit(backend):
         assert sum(showing.values(), []) == wanted
 
 
+def test_an_led_goes_out_before_one_in_another_universe_lights(backend):
+    """Both were lit for up to 23 ms, if only the first's universe had to wait."""
+    one = backend()
+    for led_id in (5, 170, 6, 171):
+        one.light(led_id)
+
+    showing = {}
+    for _, number, packet in data_sent(one):
+        showing[number] = lit(packet)
+        assert len(sum(showing.values(), [])) <= 3
+
+
 def test_a_universe_whose_leds_have_not_changed_is_not_sent_again(backend):
     """6.6.2: only when its data changes."""
     one = backend()
