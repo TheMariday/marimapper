@@ -1,16 +1,26 @@
+import logging
 import socket
-from time import sleep
-import enum
+from threading import Event, Lock, Thread
 
 from marimapper.led import MAX_LED_ID
 
+logger = logging.getLogger(__name__)
+
+PORT = 6454
 # a universe's DMX channels; a fixture never straddles two
 CHANNELS_PER_UNIVERSE = 512
+# how many of them each LED has
+LED_TYPES = {"RGB": 3, "RGBW": 4}
 # Art-Net's port address is 15 bits: net, sub-net and universe together
-MAX_UNIVERSE = 0x7FFF
+FIRST_UNIVERSE, LAST_UNIVERSE = 0, 0x7FFF
+# between rounds of every universe: up to 40 a second, under the 44 DMX can do
+ROUND_SECONDS = 1 / 40
+# where an ArtDMX packet's channels start, and its sequence number is
+CHANNELS_START = 18
+SEQUENCE = 12
 
 
-def _counted(label: str, value, highest: int = MAX_LED_ID, lowest: int = 0) -> int:
+def counted(label: str, value, lowest: int, highest: int) -> int:
     """One of the numbers the buffers are sized from, which has to be one."""
     try:
         count = int(value)
@@ -28,26 +38,37 @@ def _counted(label: str, value, highest: int = MAX_LED_ID, lowest: int = 0) -> i
     return count
 
 
-def fixtures_per_universe(channels_per_fixture: int) -> int:
-    """As controllers lay them out: 170 RGB fixtures to a universe, not 170
-    and two thirds with the next one split across two."""
-    return CHANNELS_PER_UNIVERSE // channels_per_fixture
+def find_address(server: str) -> str:
+    """Its IP address, looked up once: a name would be again for every packet."""
+    server = str(server).strip()
+    if not server:
+        raise RuntimeError("ArtNet backend failed to start as Server is blank")
+    try:
+        return socket.gethostbyname(server)
+    except (OSError, UnicodeError):
+        raise RuntimeError(
+            f"ArtNet backend failed to start as Server is {server}, which is not "
+            "an IP address or the name of anything on this network"
+        ) from None
 
 
-def universes_needed(fixture_count: int, channels_per_fixture: int) -> int:
-    per = fixtures_per_universe(channels_per_fixture)
-    return max(1, -(-fixture_count // per))
+def dmx_packet(universe: int) -> bytearray:
+    """An ArtDMX packet, with every channel at 0. The spec splits the universe
+    into net, sub-net and universe, but together they are just the one number."""
+    return bytearray(
+        b"Art-Net\x00"
+        + b"\x00\x50"  # ArtDMX
+        + b"\x00\x0e"  # version 14
+        + b"\x00"  # sequence number
+        + b"\x00"  # physical port
+        + universe.to_bytes(2, "little")
+        + CHANNELS_PER_UNIVERSE.to_bytes(2)
+        + bytes(CHANNELS_PER_UNIVERSE)
+    )
 
 
-def is_broadcast(address: str) -> bool:
-    """255.255.255.255, or a subnet's broadcast such as 192.168.1.255."""
-    return address.strip().endswith(".255")
-
-
-class OpCode(enum.Enum):
-    # Abridged list of Art-Net OpCodes
-    ArtDMX = 0x5000
-    ArtSync = 0x5200
+# ArtSync: tells devices that wait for one to show every universe they were sent
+SYNC_PACKET = b"Art-Net\x00" + b"\x00\x52" + b"\x00\x0e" + b"\x00\x00"
 
 
 class Backend:
@@ -58,6 +79,9 @@ class Backend:
 
     To switch a fixture on, it'll set all the brightness channels for a fixture to full.
 
+    From the first light() until close(), every universe is sent over and over, changed or not:
+    devices expect a constant stream, and some go dark without one. It also makes up for a lost packet.
+
     https://art-net.org.uk/art-net-specification/
     """
 
@@ -65,130 +89,137 @@ class Backend:
     name = "ArtNet"
 
     settings = [
-        ("fixture_count", "Fixtures", 160),
-        ("base_universe", "Base universe", 0),
-        ("channels_per_fixture", "Channels per fixture", 4),
-        ("server", "Server", "255.255.255.255"),
-        ("broadcast", "Broadcast", False),
+        (
+            "server",
+            "Server",
+            "255.255.255.255",
+            "Your controller's IP address or host name. 255.255.255.255 sends to "
+            "every device on the network.",
+        ),
+        (
+            # saved in projects, when it was a number: never rename it
+            "channels_per_fixture",
+            "LED type",
+            "RGB",
+            "If one LED lights in the wrong color along with part of the next, "
+            "try the other one.",
+            tuple(LED_TYPES),
+            tuple((channels, led_type) for led_type, channels in LED_TYPES.items()),
+        ),
+        (
+            "fixture_count",
+            "Total fixture count",
+            160,
+            "How many LEDs there are, across every universe. Too many is fine: it's "
+            "for turning them all off first.",
+        ),
+        (
+            "base_universe",
+            "Base universe",
+            0,
+            "The universe the first LED is in. Art-Net counts from 0, so if your "
+            "controller counts from 1, take 1 off.",
+        ),
     ]
-
-    # Art-Net implementation constants
-    UDP_PORT = 6454
-    ARTNET_VERSION = 14
 
     def __init__(
         self,
+        server: str,
+        channels_per_fixture: str,
         fixture_count: int,
         base_universe: int,
-        channels_per_fixture: int,
-        server: str,
-        broadcast: bool,
     ):
         # checked before the socket opens: the buffers are sized from these
-        fixtures = _counted("Fixtures", fixture_count)
-        base = _counted("Base universe", base_universe, highest=MAX_UNIVERSE)
-        channels = _counted(
-            "Channels per fixture",
-            channels_per_fixture,
-            CHANNELS_PER_UNIVERSE,
-            lowest=1,
-        )
-        last = base + universes_needed(fixtures, channels) - 1
-        if last > MAX_UNIVERSE:
+        fixtures = counted("Total fixture count", fixture_count, 1, MAX_LED_ID)
+        base = counted("Base universe", base_universe, FIRST_UNIVERSE, LAST_UNIVERSE)
+        channels = LED_TYPES[channels_per_fixture]
+        per_universe = CHANNELS_PER_UNIVERSE // channels
+        needed = -(-fixtures // per_universe)  # rounded up
+        last = base + needed - 1
+        if last > LAST_UNIVERSE:
             raise RuntimeError(
                 f"ArtNet backend failed to start as {fixtures} fixtures from universe "
-                f"{base} run to universe {last}, past Art-Net's last, {MAX_UNIVERSE}"
+                f"{base} run to universe {last}, past Art-Net's last, {LAST_UNIVERSE}"
             )
 
+        address = find_address(server)
+
         self.fixture_count = fixtures
-        self.base_universe = base
-        self.channels_per_fixture = channels
-        self.server_address = server
+        self.channels = channels
+        self.per_universe = per_universe
+        self.address = address
         self.sequence = 0
-        self.last = None  # the last fixture lit
-        self.cleared = False  # whether every universe has been sent dark yet
+        self.lit = None  # the fixture lit, if one is
+        self.changed = False  # light() has sent a round since the last turn
+        # one for each universe, dark until light() is told otherwise
+        self.universes = [dmx_packet(base + each) for each in range(needed)]
+        self.lock = Lock()  # for everything above, and the socket
+        self.closing = Event()
+        # not started until light(): until then another show is left running
+        self.stream = Thread(target=self.keep_sending, daemon=True)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        # a broadcast address can't be sent to without it: the defaults,
-        # 255.255.255.255 with the box unticked, refused every packet
-        if bool(broadcast) or is_broadcast(server):
-            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        # or macOS and Linux refuse to send to a broadcast address, as the default is
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 
     def send_packet(self, packet: bytearray):
-        self.sock.sendto(packet, (self.server_address, self.UDP_PORT))
+        self.sock.sendto(packet, (self.address, PORT))
 
-    def artnet_header(self, opcode: OpCode) -> bytearray:
-        packet = bytearray("Art-Net\0", "utf8")  # Header
-        packet.extend(opcode.value.to_bytes(2, byteorder="little"))
-        packet.extend(self.ARTNET_VERSION.to_bytes(2, byteorder="big"))
-        return packet
+    def send_round(self) -> None:
+        """Every universe, then an ArtSync. Call it holding the lock."""
+        # the same for a whole round, as each universe is put in order on its
+        # own. 1 to 255: 0 says not to
+        self.sequence = self.sequence % 255 + 1
+        for packet in self.universes:
+            packet[SEQUENCE] = self.sequence
+            self.send_packet(packet)
+        self.send_packet(SYNC_PACKET)
 
-    def get_artdmx_packet(
-        self, universe: int, channels: list[int], sequence: int
-    ) -> bytearray:
-        packet = self.artnet_header(OpCode.ArtDMX)
-        packet.append(sequence)  # Sequence
-        packet.append(0)  # Physical
+    def take_turn(self) -> None:
+        """A round, unless light() has just sent one: both would be over the
+        44 a second DMX can do, with a scan changing LEDs 30 times a second."""
+        with self.lock:
+            if not self.changed:
+                self.send_round()
+            self.changed = False
 
-        # The Art-Net spec defines a more complex split of net/subnet/universe, but that only
-        # starts to be a problem with huge setups, so we're merging all that into one universe ID
-        # for the moment.
-        universe += self.base_universe
-        packet.extend(universe.to_bytes(2, byteorder="little"))
-
-        length = len(channels)
-        packet.extend(length.to_bytes(2, byteorder="big"))  # Length of data, MSB first
-        packet.extend(channels)
-        return packet
-
-    def get_artsync_packet(self) -> bytearray:
-        packet = self.artnet_header(OpCode.ArtSync)
-        packet.extend([0, 0])
-        return packet
-
-    def send_universe(self, universe: int, channels: list[int]) -> None:
-        packet = self.get_artdmx_packet(universe, channels, self.sequence)
-        self.send_packet(packet)
-        self.sequence = (self.sequence + 1) % 256
+    def keep_sending(self) -> None:
+        failing = False  # so a dead link is logged once
+        while not self.closing.wait(ROUND_SECONDS):
+            try:
+                self.take_turn()
+            except OSError as failure:
+                # only said here: the next light() raises it, if it's still so
+                if not failing:
+                    logger.warning("could not send Art-Net: %s", failure)
+                failing = True
+            else:
+                failing = False
 
     def close(self) -> None:
+        self.closing.set()
+        if self.stream.is_alive():
+            self.stream.join()
         self.sock.close()
+
+    def set_fixture(self, fixture: int, level: int) -> None:
+        universe, position = divmod(fixture, self.per_universe)
+        first = CHANNELS_START + position * self.channels
+        channels = slice(first, first + self.channels)
+        self.universes[universe][channels] = bytes([level] * self.channels)
 
     def light(self, led_id: int | None) -> None:
         if led_id is not None and not 0 <= led_id < self.fixture_count:
             raise IndexError(f"there is no fixture {led_id}")
 
-        # only the universes either fixture is on: every other one is already
-        # dark, as only one fixture is ever lit. The first time, what the
-        # controller was showing isn't known, so every universe goes dark
-        per_universe = fixtures_per_universe(self.channels_per_fixture)
-        if self.cleared:
-            universes = set()
-        else:
-            needed = universes_needed(self.fixture_count, self.channels_per_fixture)
-            universes = set(range(needed))
-            self.cleared = True
-        # the last one lit, even if it should be out: an "off" asked for
-        # again is one that was lost, so it is sent again
-        if self.last is not None:
-            universes.add(self.last // per_universe)
-        if led_id is not None:
-            universes.add(led_id // per_universe)
-            self.last = led_id
+        with self.lock:
+            if self.lit is not None:
+                self.set_fixture(self.lit, 0)
+            if led_id is not None:
+                self.set_fixture(led_id, 255)
+            self.lit = led_id
+            # now, rather than when the next round is due
+            self.send_round()
+            self.changed = True
 
-        frames = {universe: [0] * CHANNELS_PER_UNIVERSE for universe in universes}
-        if led_id is not None:
-            universe, position = divmod(led_id, per_universe)
-            first = position * self.channels_per_fixture
-            for c in range(self.channels_per_fixture):
-                frames[universe][first + c] = 255
-
-        # Some Art-Net devices expect a constant stream of data and won't immediately update
-        # if they only see a single packet. Ideally we would spawn a separate thread and keep sending
-        # packets at 40Hz, but this works on my hardware, although it slows things down a bit.
-        for _ in range(0, 5):
-            for universe in sorted(frames):
-                self.send_universe(universe, frames[universe])
-            sleep(0.05)
-
-        # Send an ArtSync packet for good measure, although I'm not sure many devices actually use it.
-        self.send_packet(self.get_artsync_packet())
+        if self.stream.ident is None:
+            self.stream.start()

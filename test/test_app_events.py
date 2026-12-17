@@ -3185,7 +3185,7 @@ def test_a_setting_the_driver_refuses_reaches_the_browser(app):
     assert said == [
         (
             "Could not open the LED backend: ArtNet backend failed to start as "
-            f"Fixtures is -1, which is outside 0 to {MAX_LED_ID}",
+            f"Total fixture count is -1, which is outside 1 to {MAX_LED_ID}",
             True,
         )
     ]
