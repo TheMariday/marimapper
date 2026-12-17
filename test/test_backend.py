@@ -1,4 +1,6 @@
 import json
+import select
+import socket
 import struct
 import pytest
 import tempfile
@@ -538,6 +540,8 @@ def test_a_custom_file_that_will_not_load_offers_nothing(tmp_path):
 def fake_pixelblaze(monkeypatch):
     """The real client, up to what it sends: that is written down instead, and
     answered as a controller would."""
+    import requests
+
     from marimapper.backends.pixelblaze import pixelblaze_backend
 
     class Fake(pixelblaze_backend.client_class()):
@@ -545,6 +549,9 @@ def fake_pixelblaze(monkeypatch):
         there = True
         takes_maps = True
         changes_pattern = True
+        slow = 0  # times it still says the old pattern
+        answers = True
+        saves_files = True
         fit = 0
         built = []
 
@@ -572,24 +579,26 @@ def fake_pixelblaze(monkeypatch):
         def getPatternList(self):
             return self.patterns
 
-        def getConfigSettings(self):
-            return {"pixelCount": 6, "ver": "3.40", "mapperFit": self.fit}
-
-        def getConfigSequencer(self):
-            return {"activeProgram": {"activeProgramId": self.active}}
-
         def wsSendJson(self, message, *, expectedResponse=None):
+            if message == {"getConfig": True}:
+                return self.config(expectedResponse) if self.answers else None
             self.sent.append(message)
             if self.changes_pattern:
                 self.active = message.get("activeProgramId", self.active)
 
+        def config(self, key):
+            if key == "pixelCount":
+                return json.dumps(
+                    {"pixelCount": 6, "ver": "3.40", "mapperFit": self.fit}
+                )
+            if self.slow:
+                self.slow -= 1
+                return json.dumps({"activeProgram": {"activeProgramId": "another"}})
+            return json.dumps({"activeProgram": {"activeProgramId": self.active}})
+
         def wsSendBinary(self, kind, blob, *, expectedResponse=None):
             self.sent.append((kind, blob))
             return '{"ack":1}' if self.takes_maps else None
-
-        def putFile(self, name, contents):
-            self.files[name] = contents
-            return True
 
         def map_sent(self) -> list:
             """Each LED's position as the Pixelblaze reads it, 0 to 1."""
@@ -597,6 +606,17 @@ def fake_pixelblaze(monkeypatch):
             found = struct.iter_unpack("<3H", blob[12:])
             return [[value / 65535 for value in at] for at in found]
 
+    def post(url, *, files, timeout):
+        assert url == "http://1.2.3.4/edit"
+        assert timeout, "or a Pixelblaze gone quiet is waited on for good"
+        if not Fake.saves_files:
+            raise requests.ConnectionError("refused")
+        ((name, contents),) = files.values()
+        Fake.built[-1].files[name] = contents
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(pixelblaze_backend, "ANSWER_SECONDS", 0.2)
     monkeypatch.setattr(pixelblaze_backend, "client_class", lambda: Fake)
     return Fake
 
@@ -673,6 +693,65 @@ def test_a_pixelblaze_that_keeps_its_old_pattern_is_said_so(
         a_pixelblaze("1.2.3.4")
 
 
+def test_a_pixelblaze_is_given_a_moment_to_change_pattern(
+    a_pixelblaze, fake_pixelblaze
+):
+    fake_pixelblaze.slow = 2
+
+    a_pixelblaze("1.2.3.4")
+
+
+def test_a_pixelblaze_that_goes_quiet_is_not_waited_on_for_good(
+    a_pixelblaze, fake_pixelblaze
+):
+    """The client's own ways to ask for the settings never give up."""
+    backend = a_pixelblaze("1.2.3.4")
+    fake_pixelblaze.answers = False
+
+    with pytest.raises(ConnectionError, match="Lost"):
+        backend.upload_map({0: (0.0, 0.0, 0.0)})
+    with pytest.raises(ConnectionError, match="didn't start"):
+        a_pixelblaze("1.2.3.4")
+
+
+@pytest.mark.parametrize("fails", ["sending", "reading"])
+def test_the_client_does_not_retry_a_dead_link_for_good(monkeypatch, fails):
+    """It only reconnects after a broken pipe, and Windows says 10053."""
+    import websocket
+
+    from marimapper.backends.pixelblaze.pixelblaze_backend import client_class
+
+    def dead(*_args):
+        raise ConnectionAbortedError(10053, "aborted")
+
+    with socket.socket() as listener, socket.socket() as link:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        link.connect(listener.getsockname())
+        far_end, _ = listener.accept()
+        with far_end:
+            ws = websocket.WebSocket()
+            ws.sock, ws.connected = link, True
+            answers = iter([ws])
+
+            def connect(*_args, **_options):
+                for each in answers:
+                    return each
+                raise ConnectionRefusedError("refused")
+
+            monkeypatch.setattr(websocket, "create_connection", connect)
+            if fails == "sending":
+                ws.send_frame = dead
+            client = client_class()("1.2.3.4")
+            if fails == "reading":
+                ws.recv = dead
+                far_end.send(b"anything")
+                select.select([link], [], [], 5)
+
+            with pytest.raises(ConnectionRefusedError):
+                client.wsSendJson({"getConfig": True})
+
+
 def test_a_pixelblaze_that_is_back_gets_its_pattern_first(a_pixelblaze):
     """After a reboot it's showing another, which would ignore the LED."""
     backend = a_pixelblaze("1.2.3.4")
@@ -684,6 +763,32 @@ def test_a_pixelblaze_that_is_back_gets_its_pattern_first(a_pixelblaze):
     lit = {"setVars": {"pixel_to_light": 3, "turn_on": True}}
     assert backend.pb.sent == [*started, lit]
     assert backend.pb.sent is not started, "a new connection"
+
+
+def test_the_pattern_is_started_if_the_client_reconnected_by_itself(a_pixelblaze):
+    """As it does in the middle of an upload."""
+    backend = a_pixelblaze("1.2.3.4")
+    started = backend.pb.sent
+    backend.pb._close()
+    backend.pb._open()
+
+    backend.light(3)
+
+    lit = {"setVars": {"pixel_to_light": 3, "turn_on": True}}
+    assert backend.pb.sent == [*started, lit]
+
+
+def test_an_led_waits_for_a_pattern_that_did_not_start(a_pixelblaze, fake_pixelblaze):
+    backend = a_pixelblaze("1.2.3.4")
+    backend.pb.lost = True
+    fake_pixelblaze.changes_pattern = False
+
+    with pytest.raises(ConnectionError):
+        backend.upload_map({0: (0.0, 0.0, 0.0)})
+    with pytest.raises(ConnectionError):
+        backend.light(3)
+
+    assert not any("setVars" in message for message in backend.pb.sent)
 
 
 def test_an_led_that_can_not_be_sent_is_tried_once(a_pixelblaze):
@@ -757,23 +862,6 @@ def test_an_uploaded_map_runs_the_length_of_the_strip_and_is_kept(a_pixelblaze):
     ]
 
 
-def test_an_upload_sends_nothing_before_it_asks_how_many_leds(a_pixelblaze):
-    """An answer to anything sent first would be taken for the settings."""
-    backend = a_pixelblaze("1.2.3.4")
-    sent = len(backend.pb.sent)
-    asked = []
-    settings = backend.pb.getConfigSettings
-
-    def ask():
-        asked.append(len(backend.pb.sent))
-        return settings()
-
-    backend.pb.getConfigSettings = ask
-    backend.upload_map({0: (0.0, 0.0, 0.0)})
-
-    assert asked[0] == sent
-
-
 def test_an_uploaded_map_fills_every_axis_wherever_it_is(a_pixelblaze):
     """Negative all the way along, or flat, which goes in the middle."""
     backend = a_pixelblaze("1.2.3.4")
@@ -807,6 +895,16 @@ def test_a_map_the_pixelblaze_never_confirms_is_an_error(a_pixelblaze, fake_pixe
 
     assert {"savePixelMap": True} not in backend.pb.sent
     assert backend.pb.files == {}, "or a reboot would bring it in"
+
+
+def test_a_map_that_can_not_be_saved_is_said_so(a_pixelblaze, fake_pixelblaze):
+    fake_pixelblaze.saves_files = False
+    backend = a_pixelblaze("1.2.3.4")
+
+    with pytest.raises(RuntimeError, match="couldn't save it"):
+        backend.upload_map({0: (0.0, 0.0, 0.0)})
+
+    assert {"savePixelMap": True} not in backend.pb.sent
 
 
 def test_a_custom_backend_can_ask_for_settings(tmp_path, monkeypatch):

@@ -1,7 +1,11 @@
+import errno
 import logging
+import time
 import warnings
 import json
 from ipaddress import IPv4Address
+
+import requests
 
 logger = logging.getLogger(__name__)
 
@@ -10,7 +14,24 @@ MAP_FILE = "pixelblaze_map.json"
 PATTERN = "marimapper"
 # the client allows 4, which leaves too little to start the pattern in as well
 CONNECT_SECONDS = 3.0
+# for the Pixelblaze to answer, or to change pattern
+ANSWER_SECONDS = 2.0
+# a write to its flash can take 10
+FILE_SECONDS = 12.0
 LOST = "Lost the connection to the Pixelblaze"
+
+
+def as_broken_pipe(call):
+    """The client reconnects after a broken pipe, but retries for good after any
+    other error, such as the one Windows gives a dead link. So all are that."""
+
+    def called(*args, **options):
+        try:
+            return call(*args, **options)
+        except OSError as failure:
+            raise BrokenPipeError(errno.EPIPE, str(failure)) from failure
+
+    return called
 
 
 def client_class():
@@ -22,8 +43,20 @@ def client_class():
         warnings.filterwarnings("ignore", category=UserWarning, module="py_mini_racer")
         import pixelblaze
 
-    pixelblaze.Pixelblaze.default_open_timeout = CONNECT_SECONDS
-    return pixelblaze.Pixelblaze
+    class Client(pixelblaze.Pixelblaze):
+        default_open_timeout = CONNECT_SECONDS
+
+        def _open(self):
+            before = self.ws
+            super()._open()
+            if self.ws is not before:
+                # everything it sends goes through this
+                self.ws.send_frame = as_broken_pipe(self.ws.send_frame)
+
+        # called before each send
+        _connection_maint = as_broken_pipe(pixelblaze.Pixelblaze._connection_maint)
+
+    return Client
 
 
 def pixelblaze_axes(position) -> list:
@@ -81,6 +114,7 @@ class Backend:
                 f"Could not reach a Pixelblaze at {server}. Is it on this network?"
             ) from failure
 
+        self.running_on = None  # the connection the pattern was started on
         try:
             self.start_pattern()
         except Exception:
@@ -88,7 +122,6 @@ class Backend:
             raise
 
     def start_pattern(self) -> None:
-        # while these keep coming, the client never gives up on an answer
         self.pb.setSendPreviewFrames(False)
         patterns = self.pb.getPatternList()
         if patterns is None:
@@ -104,22 +137,43 @@ class Backend:
         # or a playlist moves on to its next pattern in the middle of a scan
         self.pb.pauseSequencer()
         self.pb.setActivePattern(found[0])
-        if self.pb.getActivePattern() != found[0]:
+        # it may still say the old one for a moment
+        if not self.config(
+            "activeProgram",
+            lambda it: it["activeProgram"].get("activeProgramId") == found[0],
+        ):
             raise ConnectionError(
                 f"The Pixelblaze didn't start the '{PATTERN}' pattern. Try connecting again"
             )
+        self.running_on = self.pb.ws
+
+    def config(self, key: str, wanted=lambda _config: True) -> dict | None:
+        """The part of the Pixelblaze's settings with this key, once it's as
+        wanted, or None if that takes too long. The client's own ways to ask
+        never give up."""
+        give_up = time.monotonic() + ANSWER_SECONDS
+        while True:
+            answer = self.pb.wsSendJson({"getConfig": True}, expectedResponse=key)
+            if answer is not None:
+                config = json.loads(answer)
+                if wanted(config):
+                    return config
+            if time.monotonic() > give_up:
+                return None
+            time.sleep(0.05)
 
     def ready(self) -> None:
         """Connected, with the pattern running. A connection that was lost is
-        made again, and the pattern with it: a reboot goes back to another one."""
+        made again, and the pattern with it: a reboot goes back to another one.
+        The client may have reconnected by itself, which needs the same."""
         if self.pb.connected:
             try:
                 self.pb._connection_maint()  # raises if the connection is gone
-                return
             except Exception:
                 self.drop()
         self.pb._open()
-        self.start_pattern()
+        if self.pb.ws is not self.running_on:
+            self.start_pattern()
 
     def drop(self) -> None:
         """Let go of a broken connection, without the wait for a goodbye."""
@@ -148,9 +202,15 @@ class Backend:
         """Send the map to the controller, padded to the strip it reports."""
         try:
             self.ready()
-            pixel_count = self.pb.getPixelCount()
+            config = self.config("pixelCount")
+            if config is None:
+                raise ConnectionError("It stopped answering")
         except Exception as failure:
+            self.drop()
             raise ConnectionError(LOST) from failure
+        # or the client asks for it, for good
+        self.pb.latestVersion = config["ver"]
+        pixel_count = config["pixelCount"]
         logger.info(f"Pixelblaze reports {pixel_count} pixels")
         self.set_map_coordinates(coordinates(positions, pixel_count))
 
@@ -167,14 +227,32 @@ class Backend:
         fill = self.pb.mapperFits.Fill
         data = self.pb.createMapData(pixelmap, mapperFit=fill)
 
-        taken = self.pb.wsSendBinary(
-            self.pb.messageTypes.putPixelMap, data, expectedResponse="ack"
-        )
+        try:
+            taken = self.pb.wsSendBinary(
+                self.pb.messageTypes.putPixelMap, data, expectedResponse="ack"
+            )
+        except Exception as failure:
+            self.drop()
+            raise ConnectionError(LOST) from failure
         if taken is None:
             raise RuntimeError("The Pixelblaze didn't confirm that it got the map.")
 
         # kept only once it's confirmed, or a reboot would bring in a failed one
-        self.pb.putFile("/pixelmap.txt", str(pixelmap))
-        self.pb.putFile("/pixelmap.dat", data)
+        try:
+            self.put_file("/pixelmap.txt", str(pixelmap))
+            self.put_file("/pixelmap.dat", data)
+        except requests.RequestException as failure:
+            raise RuntimeError(
+                "The Pixelblaze is using the map, but couldn't save it, "
+                "so it may be gone after a restart."
+            ) from failure
         self.pb.wsSendJson({"savePixelMap": True})
         self.pb.wsSendJson({"mapperFit": int(fill), "save": True})
+
+    def put_file(self, name: str, contents) -> None:
+        """The client's putFile, but that waits for good."""
+        requests.post(
+            self.pb.getUrl("edit"),
+            files={"data": (name, contents)},
+            timeout=FILE_SECONDS,
+        ).raise_for_status()
