@@ -1,13 +1,21 @@
-import socket
-from time import sleep
 import enum
+import logging
+import socket
+from threading import Event, Lock, Thread
 
 from marimapper.led import MAX_LED_ID
+
+logger = logging.getLogger(__name__)
 
 # a universe's DMX channels; a fixture never straddles two
 CHANNELS_PER_UNIVERSE = 512
 # Art-Net's port address is 15 bits: net, sub-net and universe together
 MAX_UNIVERSE = 0x7FFF
+# between rounds of every universe: up to 40 a second, under the 44 DMX can do
+ROUND_SECONDS = 1 / 40
+# where an ArtDMX packet's channels start, and its sequence number is
+CHANNELS_START = 18
+SEQUENCE = 12
 
 
 def _counted(label: str, value, highest: int = MAX_LED_ID, lowest: int = 0) -> int:
@@ -39,9 +47,23 @@ def universes_needed(fixture_count: int, channels_per_fixture: int) -> int:
     return max(1, -(-fixture_count // per))
 
 
+def find_address(server: str) -> str:
+    """Its IP address, looked up once: a name would be again for every packet."""
+    server = str(server).strip()
+    if not server:
+        raise RuntimeError("ArtNet backend failed to start as Server is blank")
+    try:
+        return socket.gethostbyname(server)
+    except (OSError, UnicodeError):
+        raise RuntimeError(
+            f"ArtNet backend failed to start as Server is {server}, which is not "
+            "an IP address or the name of anything on this network"
+        ) from None
+
+
 def is_broadcast(address: str) -> bool:
     """255.255.255.255, or a subnet's broadcast such as 192.168.1.255."""
-    return address.strip().endswith(".255")
+    return address.endswith(".255")
 
 
 class OpCode(enum.Enum):
@@ -57,6 +79,9 @@ class Backend:
     they only have brightness channels. This should work with most common Art-Net LED drivers.
 
     To switch a fixture on, it'll set all the brightness channels for a fixture to full.
+
+    From the first light() until close(), every universe is sent over and over, changed or not:
+    devices expect a constant stream, and some go dark without one. It also makes up for a lost packet.
 
     https://art-net.org.uk/art-net-specification/
     """
@@ -85,7 +110,7 @@ class Backend:
         broadcast: bool,
     ):
         # checked before the socket opens: the buffers are sized from these
-        fixtures = _counted("Fixtures", fixture_count)
+        fixtures = _counted("Fixtures", fixture_count, lowest=1)
         base = _counted("Base universe", base_universe, highest=MAX_UNIVERSE)
         channels = _counted(
             "Channels per fixture",
@@ -100,17 +125,28 @@ class Backend:
                 f"{base} run to universe {last}, past Art-Net's last, {MAX_UNIVERSE}"
             )
 
+        address = find_address(server)
+
         self.fixture_count = fixtures
         self.base_universe = base
         self.channels_per_fixture = channels
-        self.server_address = server
+        self.server_address = address
         self.sequence = 0
-        self.last = None  # the last fixture lit
-        self.cleared = False  # whether every universe has been sent dark yet
+        self.lit = None  # the fixture lit, if one is
+        # one for each universe, dark until light() is told otherwise
+        dark = [0] * CHANNELS_PER_UNIVERSE
+        self.universes = [
+            self.get_artdmx_packet(universe, dark, self.sequence)
+            for universe in range(universes_needed(fixtures, channels))
+        ]
+        self.lock = Lock()  # for everything above, and the socket
+        self.closing = Event()
+        # not started until light(): until then another show is left running
+        self.stream = Thread(target=self.keep_sending, daemon=True)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         # a broadcast address can't be sent to without it: the defaults,
         # 255.255.255.255 with the box unticked, refused every packet
-        if bool(broadcast) or is_broadcast(server):
+        if bool(broadcast) or is_broadcast(address):
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 
     def send_packet(self, packet: bytearray):
@@ -145,50 +181,56 @@ class Backend:
         packet.extend([0, 0])
         return packet
 
-    def send_universe(self, universe: int, channels: list[int]) -> None:
-        packet = self.get_artdmx_packet(universe, channels, self.sequence)
-        self.send_packet(packet)
-        self.sequence = (self.sequence + 1) % 256
+    def send_round(self) -> None:
+        """Every universe, then the ArtSync that tells devices that wait for
+        one to show them. Call it holding the lock."""
+        # the same for a whole round, as each universe is put in order on its
+        # own. 1 to 255: 0 says not to
+        self.sequence = self.sequence % 255 + 1
+        for packet in self.universes:
+            packet[SEQUENCE] = self.sequence
+            self.send_packet(packet)
+        self.send_packet(self.get_artsync_packet())
+
+    def keep_sending(self) -> None:
+        failing = False  # so a dead link is logged once
+        while not self.closing.wait(ROUND_SECONDS):
+            try:
+                with self.lock:
+                    self.send_round()
+            except OSError as failure:
+                # only said here: the next light() raises it, if it's still so
+                if not failing:
+                    logger.warning("could not send Art-Net: %s", failure)
+                failing = True
+            else:
+                failing = False
 
     def close(self) -> None:
+        self.closing.set()
+        if self.stream.is_alive():
+            self.stream.join()
         self.sock.close()
+
+    def set_fixture(self, fixture: int, level: int) -> None:
+        per_universe = fixtures_per_universe(self.channels_per_fixture)
+        universe, position = divmod(fixture, per_universe)
+        first = CHANNELS_START + position * self.channels_per_fixture
+        channels = slice(first, first + self.channels_per_fixture)
+        self.universes[universe][channels] = bytes([level] * self.channels_per_fixture)
 
     def light(self, led_id: int | None) -> None:
         if led_id is not None and not 0 <= led_id < self.fixture_count:
             raise IndexError(f"there is no fixture {led_id}")
 
-        # only the universes either fixture is on: every other one is already
-        # dark, as only one fixture is ever lit. The first time, what the
-        # controller was showing isn't known, so every universe goes dark
-        per_universe = fixtures_per_universe(self.channels_per_fixture)
-        if self.cleared:
-            universes = set()
-        else:
-            needed = universes_needed(self.fixture_count, self.channels_per_fixture)
-            universes = set(range(needed))
-            self.cleared = True
-        # the last one lit, even if it should be out: an "off" asked for
-        # again is one that was lost, so it is sent again
-        if self.last is not None:
-            universes.add(self.last // per_universe)
-        if led_id is not None:
-            universes.add(led_id // per_universe)
-            self.last = led_id
+        with self.lock:
+            if self.lit is not None:
+                self.set_fixture(self.lit, 0)
+            if led_id is not None:
+                self.set_fixture(led_id, 255)
+            self.lit = led_id
+            # now, rather than when the next round is due
+            self.send_round()
 
-        frames = {universe: [0] * CHANNELS_PER_UNIVERSE for universe in universes}
-        if led_id is not None:
-            universe, position = divmod(led_id, per_universe)
-            first = position * self.channels_per_fixture
-            for c in range(self.channels_per_fixture):
-                frames[universe][first + c] = 255
-
-        # Some Art-Net devices expect a constant stream of data and won't immediately update
-        # if they only see a single packet. Ideally we would spawn a separate thread and keep sending
-        # packets at 40Hz, but this works on my hardware, although it slows things down a bit.
-        for _ in range(0, 5):
-            for universe in sorted(frames):
-                self.send_universe(universe, frames[universe])
-            sleep(0.05)
-
-        # Send an ArtSync packet for good measure, although I'm not sure many devices actually use it.
-        self.send_packet(self.get_artsync_packet())
+        if self.stream.ident is None:
+            self.stream.start()

@@ -1,7 +1,9 @@
 """The LED drivers against stand-ins for their hardware."""
 
+import logging
 import socket
 import struct
+import time
 from pathlib import Path
 
 import pytest
@@ -33,8 +35,10 @@ class Socket:
 
 @pytest.fixture
 def artnet(monkeypatch):
+    """Sends into a list, and only when light() does: never by itself."""
     monkeypatch.setattr(socket, "socket", Socket)
-    monkeypatch.setattr(artnet_backend, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(artnet_backend, "ROUND_SECONDS", 3600)
+    built = []
 
     def build(**changes):
         settings = dict(
@@ -45,9 +49,12 @@ def artnet(monkeypatch):
             broadcast=False,
         )
         settings.update(changes)
-        return artnet_backend.Backend(**settings)
+        built.append(artnet_backend.Backend(**settings))
+        return built[-1]
 
-    return build
+    yield build
+    for backend in built:
+        backend.close()
 
 
 def dmx(packet: bytes):
@@ -72,25 +79,184 @@ def test_a_unicast_address_is_not_made_a_broadcast(artnet):
     assert socket.SO_BROADCAST not in backend.sock.options
 
 
+def rounds(sent) -> list:
+    """{universe: channels} of each round, which an ArtSync ends."""
+    found, frame = [], {}
+    for packet, _address in sent:
+        if packet[8:10] == b"\x00\x52":
+            found.append(frame)
+            frame = {}
+        else:
+            universe, channels = dmx(packet)
+            frame[universe] = channels
+    assert not frame, "every round is ended"
+    return found
+
+
+def lit(frame: dict) -> dict:
+    """{universe: channels that aren't 0}."""
+    return {
+        universe: [channel for channel, level in enumerate(channels) if level]
+        for universe, channels in frame.items()
+        if any(channels)
+    }
+
+
 def test_rgb_fixtures_are_170_to_a_universe_and_never_split(artnet):
     backend = artnet(base_universe=2)
 
-    backend.light(170)
-    first = {dmx(packet)[0] for packet, _ in backend.sock.sent[:-1]}
-    assert first == {2, 3, 4}, "every universe goes dark the first time"
-    backend.sock.sent.clear()
-    backend.light(170)
+    for led_id in (169, 170, 399):
+        backend.light(led_id)
 
-    dmx_packets = [dmx(packet) for packet, _ in backend.sock.sent[:-1]]
-    assert {universe for universe, _ in dmx_packets} == {3}, "then only its universe"
-    _, channels = dmx_packets[0]
-    assert list(channels[:3]) == [255, 255, 255]
-    assert not any(channels[3:])
+    assert [lit(frame) for frame in rounds(backend.sock.sent)] == [
+        {2: [507, 508, 509]},
+        {3: [0, 1, 2]},
+        {4: [177, 178, 179]},
+    ]
+
+
+def test_every_universe_is_in_every_round(artnet):
+    """A PixLite waits for any that are missing, which shows as jitter."""
+    backend = artnet()
+
+    for led_id in (0, 399, None):
+        backend.light(led_id)
+
+    assert [set(frame) for frame in rounds(backend.sock.sent)] == [{0, 1, 2}] * 3
+
+
+def test_only_one_fixture_is_ever_lit(artnet):
+    backend = artnet()
+
+    for led_id in (5, 6, None, None, 300, 300):
+        backend.light(led_id)
+
+    assert [lit(frame) for frame in rounds(backend.sock.sent)] == [
+        {0: [15, 16, 17]},
+        {0: [18, 19, 20]},
+        {},
+        {},
+        {1: [390, 391, 392]},
+        {1: [390, 391, 392]},
+    ]
+
+
+def test_rounds_are_numbered_1_to_255_whatever_their_size(artnet):
+    """0 says there is no order. One number for each packet would go up by
+    256 in a round of that many universes: no different from the last."""
+    backend = artnet()
+
+    for _ in range(257):
+        backend.light(0)
+
+    numbers = [p[12] for p, _ in backend.sock.sent if p[8:10] == b"\x00\x50"]
+    assert numbers[::3] == [*range(1, 256), 1, 2]
+    assert numbers[::3] == numbers[1::3] == numbers[2::3]
+
+
+@pytest.fixture
+def device(monkeypatch):
+    """One that really listens, on this computer, and a backend sending to it."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        monkeypatch.setattr(artnet_backend.Backend, "UDP_PORT", port)
+        backend = artnet_backend.Backend(200, 0, 3, "127.0.0.1", False)
+
+        def received(seconds: float) -> list:
+            """The packets of the next `seconds`, to the end of a round."""
+            until = time.monotonic() + seconds
+            packets = []
+            while (left := until - time.monotonic()) > 0:
+                sock.settimeout(left)
+                try:
+                    packets.append(sock.recvfrom(2048))
+                except TimeoutError:
+                    break
+            while packets and packets[-1][0][8:10] != b"\x00\x52":
+                packets.pop()
+            return packets
+
+        yield backend, received
+        backend.close()
+
+
+def test_it_keeps_sending_from_the_first_led_until_it_is_closed(device):
+    """Devices go dark, or back to another show, without a constant stream."""
+    backend, received = device
+    assert received(0.2) == [], "another show is left running until then"
+
+    backend.light(180)
+    frames = rounds(received(0.5))
+    assert len(frames) > 8
+    assert all(lit(frame) == {1: [30, 31, 32]} for frame in frames)
+
+    backend.close()
+    received(0.1)  # whatever was on its way
+    assert received(0.2) == []
+
+
+def test_changing_an_led_does_not_wait_for_the_next_round(artnet):
+    """It took a quarter of a second, twice for each LED of a scan."""
+    backend = artnet()
+
+    start = time.monotonic()
+    for led_id in range(20):
+        backend.light(led_id)
+    assert time.monotonic() - start < 1
+    assert len(rounds(backend.sock.sent)) == 20
+
+
+def test_a_link_that_goes_down_is_logged_once_and_picked_up_again(device, caplog):
+    backend, received = device
+    backend.light(1)
+    send = backend.send_packet
+
+    def unplugged(_packet):
+        raise OSError("the network is unreachable")
+
+    backend.send_packet = unplugged
+    with caplog.at_level(logging.WARNING):
+        time.sleep(0.3)
+    assert caplog.text.count("could not send Art-Net") == 1
+    with pytest.raises(OSError, match="unreachable"):
+        backend.light(2)  # whoever asks for an LED is told
+
+    backend.send_packet = send
+    assert lit(rounds(received(0.3))[-1]) == {0: [6, 7, 8]}
+
+
+def test_closing_without_ever_lighting_is_fine(artnet):
+    artnet().close()
 
 
 def test_a_fixture_past_the_last_is_not_lit(artnet):
     with pytest.raises(IndexError):
         artnet(fixture_count=10).light(10)
+
+
+@pytest.mark.parametrize("server", ["", "  "])
+def test_a_blank_address_is_refused(artnet, server):
+    with pytest.raises(RuntimeError, match="Server is blank"):
+        artnet(server=server)
+
+
+@pytest.mark.parametrize("server", ["bananas.invalid", "10.0.0.5.6", "a..b"])
+def test_an_address_there_is_no_such_thing_as_is_refused(artnet, server):
+    """On Connect, rather than by the first LED."""
+    with pytest.raises(RuntimeError, match="Server is .*, which is not"):
+        artnet(server=server)
+
+
+def test_spaces_around_an_address_are_ignored(artnet):
+    backend = artnet(server=" 192.168.1.255 ")
+    backend.light(0)
+    assert backend.sock.sent[0][1] == ("192.168.1.255", 6454)
+
+
+def test_no_fixtures_at_all_is_refused(artnet):
+    with pytest.raises(RuntimeError, match="Fixtures is 0, which is outside 1"):
+        artnet(fixture_count=0)
 
 
 @pytest.mark.parametrize("channels", [0, 513])
