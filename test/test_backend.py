@@ -545,6 +545,7 @@ def fake_pixelblaze(monkeypatch):
         there = True
         takes_maps = True
         changes_pattern = True
+        fit = 0
         built = []
 
         def _open(self):
@@ -572,7 +573,7 @@ def fake_pixelblaze(monkeypatch):
             return self.patterns
 
         def getConfigSettings(self):
-            return {"pixelCount": 6, "ver": "3.40"}
+            return {"pixelCount": 6, "ver": "3.40", "mapperFit": self.fit}
 
         def getConfigSequencer(self):
             return {"activeProgram": {"activeProgramId": self.active}}
@@ -629,15 +630,23 @@ def test_a_pixelblaze_that_is_not_there_is_said_so(a_pixelblaze, fake_pixelblaze
         a_pixelblaze("1.2.3.4")
 
 
-def test_looking_for_a_pixelblaze_is_not_left_to_the_system():
-    """It would take 20 seconds or more to give up."""
+def test_looking_for_a_pixelblaze_gives_up_in_time(monkeypatch):
+    """An LED has 5 seconds, reconnecting included."""
     import websocket
 
-    from marimapper.backends.pixelblaze import client_class
+    from marimapper.backends.pixelblaze import Backend
 
-    client_class()
+    waits = []
 
-    assert websocket.getdefaulttimeout() == 3
+    def connect(*_args, timeout=None, **_options):
+        waits.append(timeout)
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(websocket, "create_connection", connect)
+
+    with pytest.raises(ConnectionError, match="1.2.3.4"):
+        Backend("1.2.3.4")
+    assert waits == [3]
 
 
 @pytest.mark.parametrize(
@@ -766,15 +775,27 @@ def test_an_upload_sends_nothing_before_it_asks_how_many_leds(a_pixelblaze):
 
 
 def test_an_uploaded_map_fills_every_axis_wherever_it_is(a_pixelblaze):
-    """The client takes 0 as the highest of an axis that's all negative, and
-    divides by 0 for one that's flat."""
+    """Negative all the way along, or flat, which goes in the middle."""
     backend = a_pixelblaze("1.2.3.4")
 
     backend.upload_map({n: (n - 9.0, 5.0, 0.0) for n in range(6)})
 
     across, _, up = zip(*backend.pb.map_sent(), strict=True)
     assert across == pytest.approx([0, 0.2, 0.4, 0.6, 0.8, 1], abs=0.001)
-    assert set(up) == {0}
+    assert up == pytest.approx([0.5] * 6, abs=0.001)
+
+
+def test_an_uploaded_map_is_scaled_to_the_fit_it_is_saved_with(
+    a_pixelblaze, fake_pixelblaze
+):
+    """The client would scale it to the one the Pixelblaze had before."""
+    fake_pixelblaze.fit = 1  # contain
+    backend = a_pixelblaze("1.2.3.4")
+
+    backend.upload_map({0: (0.0, 0.0, 0.0), 1: (1.0, 2.0, 4.0)})
+
+    assert backend.pb.map_sent()[:2] == [[0, 1, 0], [1, 0, 1]], "filled"
+    assert backend.pb.sent[-1] == {"mapperFit": 0, "save": True}
 
 
 def test_a_map_the_pixelblaze_never_confirms_is_an_error(a_pixelblaze, fake_pixelblaze):

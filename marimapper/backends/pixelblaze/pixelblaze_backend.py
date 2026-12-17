@@ -8,10 +8,8 @@ logger = logging.getLogger(__name__)
 MAP_FILE = "pixelblaze_map.json"
 # the pattern in marimapper.epe, as the Pixelblaze lists it
 PATTERN = "marimapper"
-# the client never gives up by itself: the system does, after 20 seconds or more
+# the client allows 4, which leaves too little to start the pattern in as well
 CONNECT_SECONDS = 3.0
-# for the Pixelblaze to say it has the map, which the client allows 1 for
-MAP_SECONDS = 5.0
 LOST = "Lost the connection to the Pixelblaze"
 
 
@@ -24,10 +22,7 @@ def client_class():
         warnings.filterwarnings("ignore", category=UserWarning, module="py_mini_racer")
         import pixelblaze
 
-    import websocket
-
-    # only the pixelblaze client uses it, and has no way to be told
-    websocket.setdefaulttimeout(CONNECT_SECONDS)
+    pixelblaze.Pixelblaze.default_open_timeout = CONNECT_SECONDS
     return pixelblaze.Pixelblaze
 
 
@@ -39,16 +34,6 @@ def pixelblaze_axes(position) -> list:
 def middle(points: list) -> list:
     """Halfway between the lowest and highest of these on each axis."""
     return [(min(axis) + max(axis)) / 2 for axis in zip(*points, strict=True)]
-
-
-def from_zero(pixelmap: list) -> list:
-    """The same map, moved so the lowest of each axis is 0. The client scales
-    it wrongly if an axis is negative all the way along, and can't if it's flat."""
-    lowest = [min(axis) for axis in zip(*pixelmap, strict=True)]
-    return [
-        [value - low for value, low in zip(point, lowest, strict=True)]
-        for point in pixelmap
-    ]
 
 
 def coordinates(positions: dict, led_count: int = 0) -> list:
@@ -178,16 +163,13 @@ class Backend:
     def set_map_coordinates(self, pixelmap: list) -> None:
         """What the client's setMapCoordinates does, but that doesn't say
         whether the Pixelblaze took the map."""
-        pixelmap = from_zero(pixelmap)
-        data = self.pb.createMapData(pixelmap)
+        # the map is sent already scaled, so this has to match the fit saved below
+        fill = self.pb.mapperFits.Fill
+        data = self.pb.createMapData(pixelmap, mapperFit=fill)
 
-        usual, self.pb.default_recv_timeout = self.pb.default_recv_timeout, MAP_SECONDS
-        try:
-            taken = self.pb.wsSendBinary(
-                self.pb.messageTypes.putPixelMap, data, expectedResponse="ack"
-            )
-        finally:
-            self.pb.default_recv_timeout = usual
+        taken = self.pb.wsSendBinary(
+            self.pb.messageTypes.putPixelMap, data, expectedResponse="ack"
+        )
         if taken is None:
             raise RuntimeError("The Pixelblaze didn't confirm that it got the map.")
 
@@ -195,4 +177,4 @@ class Backend:
         self.pb.putFile("/pixelmap.txt", str(pixelmap))
         self.pb.putFile("/pixelmap.dat", data)
         self.pb.wsSendJson({"savePixelMap": True})
-        self.pb.wsSendJson({"mapperFit": 0, "save": True})
+        self.pb.wsSendJson({"mapperFit": int(fill), "save": True})
