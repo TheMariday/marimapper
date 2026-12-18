@@ -11,6 +11,7 @@ again only when what colmap is given changes. colmap is seeded, so the solve
 kept is the one it would make again.
 """
 
+import functools
 import multiprocessing
 import pickle
 import signal
@@ -36,10 +37,6 @@ from marimapper.sfm import sfm
 
 logger = get_logger()
 
-# (what colmap was given, the rescaled map it made): this process's last solve.
-# One worker, one request at a time, so nothing else touches it
-_last_solve: tuple = (None, None)
-
 
 @dataclass
 class ReconstructRequest:
@@ -58,7 +55,7 @@ def reconstruct(
     gap_shape: str = STRAIGHT,
 ) -> LedMap:
     """Turn a set of 2D detections into a 3D map: a pure function of its inputs."""
-    led_map = solved(leds_2d, camera_model, camera_fov)
+    led_map = solved(tuple(leds_2d), camera_model, camera_fov)
     led_map = fill_gaps(
         led_map,
         min_distance=1 - interpolation_max_error,
@@ -69,24 +66,12 @@ def reconstruct(
     return add_orientations(recenter(led_map))
 
 
-def solved(leds_2d: list[LED2D], camera_model: str, camera_fov: int) -> LedMap:
+@functools.lru_cache(maxsize=1)
+def solved(leds_2d: tuple[LED2D, ...], camera_model: str, camera_fov: int) -> LedMap:
     """colmap's map, rescaled: the last one again if these are the inputs it
     was made from. Nothing after this changes a map in place, so it is safe
-    to hand out twice."""
-    global _last_solve
-    inputs = (tuple(leds_2d), camera_model, camera_fov)
-    if _last_solve[0] == inputs:
-        logger.debug("same scans and camera as last time: reusing that solve")
-        return _last_solve[1]
-
-    led_map = rescale(sfm(leds_2d, camera_model=camera_model, camera_fov=camera_fov))
-    _last_solve = (inputs, led_map)
-    return led_map
-
-
-def forget_last_solve() -> None:
-    global _last_solve
-    _last_solve = (None, None)
+    to hand out twice, and a solve that raises isn't kept."""
+    return rescale(sfm(list(leds_2d), camera_model=camera_model, camera_fov=camera_fov))
 
 
 def solve(

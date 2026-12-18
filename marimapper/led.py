@@ -315,6 +315,8 @@ def fill_gaps(
     the whole map: one install can mix strips of different densities (a
     tractor had LEDs four times closer on one run than the rest), and against
     the whole map's spacing the gaps on the minority strip never fit."""
+    if shape not in GAP_SHAPES:
+        raise ValueError(f"no gap shape {shape!r}: {', '.join(GAP_SHAPES)}")
     if len(led_map) < 2:
         return led_map
 
@@ -330,9 +332,6 @@ def fill_gaps(
     fits = (ratio > min_distance) & (ratio < max_distance)
     if not fits.any():
         return led_map
-
-    if shape not in GAP_SHAPES:
-        raise ValueError(f"no gap shape {shape!r}: {', '.join(GAP_SHAPES)}")
 
     ids, positions, errors, seen = [], [], [], []
     for row, spacing in zip(candidates[fits], expected[fits], strict=True):
@@ -393,9 +392,9 @@ def into_gap(led_map: LedMap, row: int, outwards: int, spacing: float):
             break
         run.append(further)
 
-    p = led_map.positions[run]
     if len(run) == 1:
         return None
+    p = led_map.positions[run]
     return _unit(p[0] - p[1] if len(run) == 2 else 3 * p[0] - 4 * p[1] + p[2])
 
 
@@ -411,7 +410,8 @@ def curve_between(start, end, from_start, from_end, fractions) -> np.ndarray:
     controls = (start, start + from_start * reach, end + from_end * reach, end)
 
     s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
-    run = _run_along(_bezier(controls, s))
+    steps = np.linalg.norm(np.diff(_bezier(controls, s), axis=0), axis=1)
+    run = np.concatenate([[0.0], np.cumsum(steps)])  # how far along each sample is
     return _bezier(controls, np.interp(fractions * run[-1], run, s))
 
 
@@ -423,12 +423,6 @@ def arc_reach(chord: float, arriving, leaving) -> float:
     if turn < 1e-6:
         return chord / 3
     return chord * (4 / 3) * np.tan(turn / 4) / (2 * np.sin(turn / 2))
-
-
-def _run_along(points: np.ndarray) -> np.ndarray:
-    """How far along points each one is, from the first."""
-    steps = np.linalg.norm(np.diff(points, axis=0), axis=1)
-    return np.concatenate([[0.0], np.cumsum(steps)])
 
 
 def _bezier(controls, s: np.ndarray) -> np.ndarray:
@@ -463,45 +457,38 @@ def strip_directions(led_map: LedMap) -> np.ndarray:
 
 
 def facing(normal, along=None) -> np.ndarray:
-    """An orientation, its columns along, across and out of the LED, facing
-    this way and lying along this, squared to it. Zero with no normal.
+    """An orientation, its columns along, across and out of the LED: lying
+    along this unit vector, and facing this way as far as being square to it
+    allows. Zero with no normal.
 
-    With no strip to lie along, it lies along the map's x, or its z for an
-    LED facing within END_ON_DEG of x: an LED facing straight down then lies
-    flat."""
-    normal = np.asarray(normal, dtype=float)
-    length = np.linalg.norm(normal)
-    if length < 1e-9:
+    Facing within END_ON_DEG of along, or with nothing to lie along, it faces
+    this way and lies along the map's x, or its z for an LED facing within
+    END_ON_DEG of x: an LED facing straight down then lies flat."""
+    normal = _unit(np.asarray(normal, dtype=float))
+    if not normal.any():
         return np.zeros((3, 3))
-    normal = normal / length
+    # nearer each other than this, what is left of one off the other is jitter
+    off_end = np.sin(np.radians(END_ON_DEG))
 
-    for lies in (along, (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)):
-        if lies is None:
-            continue
-        lies = np.asarray(lies, dtype=float)
+    if along is not None and np.any(along):
+        square = normal - np.dot(normal, along) * along
+        if np.linalg.norm(square) > off_end:
+            square = _unit(square)
+            return np.column_stack([along, np.cross(square, along), square])
+    for lies in (np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])):
         lies = lies - np.dot(lies, normal) * normal
-        # nearer the normal than this, what is left of it is only jitter
-        if np.linalg.norm(lies) > np.sin(np.radians(END_ON_DEG)):
-            lies = lies / np.linalg.norm(lies)
+        if np.linalg.norm(lies) > off_end:
+            lies = _unit(lies)
             return np.column_stack([lies, np.cross(normal, lies), normal])
     raise AssertionError("x and z can't both run along one normal")
 
 
 def filled_runs(led_map: LedMap):
-    """(before, after): the rows either side of each run of gap-filled LEDs,
-    where both are on the strip it fills."""
-    filled = led_map.kinds == INTERPOLATED
-    row = 0
-    while row < len(led_map):
-        if not filled[row]:
-            row += 1
-            continue
-        before = row - 1
-        while row < len(led_map) and filled[row]:
-            row += 1
-        if before >= 0 and row < len(led_map):
-            if led_map.ids[row] - led_map.ids[before] == row - before:
-                yield before, row
+    """(before, after): the rows either side of each run of gap-filled LEDs.
+    fill_gaps only fills between two placed LEDs, so both are there."""
+    filled = np.concatenate([[0], led_map.kinds == INTERPOLATED, [0]]).astype(int)
+    edges = np.flatnonzero(np.diff(filled))  # each run's first row, then its end
+    return zip(edges[::2] - 1, edges[1::2], strict=True)
 
 
 def turned_across_gaps(led_map: LedMap, orientations: np.ndarray) -> np.ndarray:
@@ -538,11 +525,5 @@ def add_orientations(led_map: LedMap) -> LedMap:
         if not cameras:
             continue
         towards = np.mean(cameras, axis=0) - led_map.positions[row]
-        square = towards - np.dot(towards, along[row]) * along[row]
-        aside = np.linalg.norm(square) / max(np.linalg.norm(towards), 1e-9)
-        if aside > np.sin(np.radians(END_ON_DEG)):
-            orientations[row] = facing(square, along[row])
-        else:
-            # facing along its strip, so there is no lying along it as well
-            orientations[row] = facing(towards)
+        orientations[row] = facing(towards, along[row])
     return led_map.changed(orientations=turned_across_gaps(led_map, orientations))

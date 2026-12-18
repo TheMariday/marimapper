@@ -284,7 +284,7 @@ def counted_sfm(monkeypatch):
     from marimapper.led import LedMap, View
     from marimapper.workers import sfm_process
 
-    sfm_process.forget_last_solve()
+    sfm_process.solved.cache_clear()
     calls = []
 
     def fake_sfm(leds_2d, camera_model, camera_fov):
@@ -298,7 +298,7 @@ def counted_sfm(monkeypatch):
 
     monkeypatch.setattr(sfm_process, "sfm", fake_sfm)
     yield calls
-    sfm_process.forget_last_solve()
+    sfm_process.solved.cache_clear()
 
 
 def some_leds_2d(view_id=0):
@@ -339,12 +339,12 @@ def test_changing_what_colmap_is_given_solves_again(counted_sfm, changed):
 def test_a_kept_solve_gives_what_a_fresh_one_would(counted_sfm):
     """Nothing after the solve changes it in place: one fill can't leak into
     the next."""
-    from marimapper.workers.sfm_process import forget_last_solve, reconstruct
+    from marimapper.workers.sfm_process import reconstruct, solved
 
     first = reconstruct(some_leds_2d(), interpolation_max_fill=0)
     reconstruct(some_leds_2d(), interpolation_max_fill=5, gap_shape="curved")
     again = reconstruct(some_leds_2d(), interpolation_max_fill=0)
-    forget_last_solve()
+    solved.cache_clear()
     fresh = reconstruct(some_leds_2d(), interpolation_max_fill=0)
 
     for other in (again, fresh):

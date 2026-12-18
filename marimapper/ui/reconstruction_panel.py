@@ -56,15 +56,6 @@ def model_from(label: str) -> str:
     return MODEL_FOR_LEVEL.get(label, label)
 
 
-def shape_label(shape: str) -> str:
-    """A gap shape as the dropdown offers it: straight -> Straight."""
-    return shape.capitalize()
-
-
-def shape_from(label: str) -> str:
-    return label.lower()
-
-
 def parse_delay(text: str):
     """Seconds typed into the delay box, or None while it isn't a number."""
     try:
@@ -109,7 +100,7 @@ class ReconstructionPanel:
                 initial_value=model_label(state.camera_model),
                 hint="How much lens distortion to correct for. Start with None; "
                 "go up to Low if straight runs of LEDs come out curved or "
-                "LEDs keep being merged. Each step needs more LEDs, and too "
+                "LEDs keep conflicting. Each step needs more LEDs, and too "
                 "few makes the map worse or leaves cameras unplaced. (colmap's "
                 "SIMPLE_PINHOLE, "
                 "SIMPLE_RADIAL, OPENCV and FULL_OPENCV.)",
@@ -148,8 +139,8 @@ class ReconstructionPanel:
             )
             self.gap_shape_dropdown = gui.add_dropdown(
                 "Gap fill shape",
-                tuple(shape_label(shape) for shape in GAP_SHAPES),
-                initial_value=shape_label(state.gap_shape),
+                tuple(shape.capitalize() for shape in GAP_SHAPES),
+                initial_value=state.gap_shape.capitalize(),
                 hint="How the LEDs filled into a gap run between its ends. "
                 "Straight: along the line between them. Curved: along a curve "
                 "that follows the strip either side, much closer on bends, "
@@ -221,7 +212,7 @@ class ReconstructionPanel:
         bind(self.gap_filling_checkbox, state, "gap_filling")
         bind(self.spacing_error_number, state, "interpolation_max_error")
         bind(self.camera_model_dropdown, state, "camera_model", model_from)
-        bind(self.gap_shape_dropdown, state, "gap_shape", shape_from)
+        bind(self.gap_shape_dropdown, state, "gap_shape", str.lower)
 
     def render(self, state: MMState, leds_3d, capture=None):
         self.reconstruction_status.content = (
@@ -240,7 +231,7 @@ class ReconstructionPanel:
             f"{colored_number(state.reconstructed_count, RECONSTRUCTED_TEXT)} "
             f"LEDs reconstructed from **{len(state.active_scans())}** scans\n\n"
             f"{colored_number(state.gap_filled_count, GAP_FILLED_TEXT)} gap filled, "
-            f"{colored_number(state.merged_count, MERGED_TEXT)} merged"
+            f"{colored_number(state.merged_count, MERGED_TEXT)} conflicting"
         )
         self.status_strip.render(state, leds_3d, capture)
         self.gap_list.render(state, leds_3d)
@@ -248,7 +239,7 @@ class ReconstructionPanel:
         set_value(self.gap_fill_number, state.led_fill)
         set_value(self.spacing_error_number, state.interpolation_max_error)
         set_value(self.camera_model_dropdown, model_label(state.camera_model))
-        set_value(self.gap_shape_dropdown, shape_label(state.gap_shape))
+        set_value(self.gap_shape_dropdown, state.gap_shape.capitalize())
         set_value(self.gap_filling_checkbox, state.gap_filling)
         for option in self.gap_options():
             option.visible = state.gap_filling

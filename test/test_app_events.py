@@ -3491,7 +3491,7 @@ def test_the_statistics_count_gap_filled_and_merged_leds(app):
     assert f"{colored_number(3, RECONSTRUCTED_TEXT)} LEDs reconstructed" in said
     assert "from **2** scans" in said
     assert f"{colored_number(1, GAP_FILLED_TEXT)} gap filled" in said
-    assert f"{colored_number(1, MERGED_TEXT)} merged" in said
+    assert f"{colored_number(1, MERGED_TEXT)} conflicting" in said
 
 
 def test_no_map_counts_nothing_filled_or_merged(app):
