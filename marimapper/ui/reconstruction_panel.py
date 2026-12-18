@@ -44,7 +44,7 @@ VIEW_TOGGLES = {
         "Cameras",
         "Every scan's camera, with the LEDs it saw and its name.",
     ),
-    "show_camera_names": ("Camera names", "Each camera's scan name."),
+    "show_camera_names": ("Scan names", "Each camera's scan name, from the Scans tab."),
     "show_floor_grid": ("Floor grid", "The floor grid and the origin's axes."),
 }
 
@@ -199,12 +199,12 @@ class ReconstructionPanel:
             )
             toggle("show_camera_names")
             self.label_scale_slider = gui.add_slider(
-                "Camera label size",
+                "Scan name size",
                 min=LABEL_SCALES[0],
                 max=LABEL_SCALES[1],
                 step=0.25,
                 initial_value=state.label_scale,
-                hint="How big each camera's name is drawn.",
+                hint="How big each camera's scan name is drawn.",
             )
             toggle("show_floor_grid")
 

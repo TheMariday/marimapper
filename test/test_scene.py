@@ -654,16 +654,23 @@ def test_led_scale_sizes_each_led_and_redraws_the_map():
     assert np.isclose(radius_drawn(scene), LED_RADIUS * 2)
 
 
-def test_normal_scale_lengthens_each_normal():
+def test_normal_scale_lengthens_each_normal_and_redraws_the_map():
     from marimapper.scene import NORMAL_LENGTH, SceneRenderer, Shown
 
     scene = Scene()
+    renderer = SceneRenderer(scene)
     leds = LedMap.of({0: (0.0, 0.0, 0.0)}, normals={0: (0.0, 0.0, 1.0)})
 
-    SceneRenderer(scene).render(leds, shown=Shown(normal_scale=2.0))
+    def length_drawn() -> float:
+        start, end = scene.made["/map/0/normals"]["points"][0]
+        return float(np.linalg.norm(end - start))
 
-    start, end = scene.made["/map/0/normals"]["points"][0]
-    assert np.isclose(np.linalg.norm(end - start), NORMAL_LENGTH * 2)
+    renderer.render(leds)
+    assert np.isclose(length_drawn(), NORMAL_LENGTH)
+
+    renderer.render(leds, shown=Shown(normal_scale=2.0))
+
+    assert np.isclose(length_drawn(), NORMAL_LENGTH * 2)
 
 
 @pytest.mark.parametrize("asked, held", [(0.0, 0.25), (10.0, 4.0), (1.5, 1.5)])

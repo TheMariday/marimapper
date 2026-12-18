@@ -401,7 +401,13 @@ class SceneRenderer:
             # a reconstruction is a new list each time: which list says if it changed
             self._put(
                 f"{root}/map",
-                (Same(leds), shown.strips, shown.normals, shown.led_scale),
+                (
+                    Same(leds),
+                    shown.strips,
+                    shown.normals,
+                    shown.led_scale,
+                    shown.normal_scale,
+                ),
                 lambda: self.draw_map(leds, root, shown),
             )
             wanted.update(self._map_nodes)
