@@ -323,7 +323,8 @@ def fill_gaps(
     """Place the LEDs missing between two placed ones, evenly along the line
     between them, or along a curve with a CURVED shape, where the gap is at
     most max_missing long and its ends are about as far apart as that many
-    LEDs should be.
+    LEDs should be. Along the strip, that is: a curved gap fits if any length
+    from the line between its ends to the arc through its turn does.
 
     How far apart LEDs should be is judged from the neighbours nearby, not
     the whole map: one install can mix strips of different densities (a
@@ -342,24 +343,44 @@ def fill_gaps(
         return led_map
 
     expected = local_spacing(led_map, led_map.ids[candidates])
-    ratio = per_led[candidates] / expected
-    fits = (ratio > min_distance) & (ratio < max_distance)
+    p = led_map.positions
+    shortest = longest = per_led[candidates] / expected
+    if shape == CURVED:
+        # which way the strip runs into each gap, from its start and its end
+        ways = [
+            (
+                into_gap(led_map, row, -1, spacing),
+                into_gap(led_map, row + 1, 1, spacing),
+            )
+            for row, spacing in zip(candidates, expected, strict=True)
+        ]
+        # round a turn the strip across a gap is longer than the line between
+        # its ends: as long as the arc through the turn, or nearer the line
+        # where the wire ran long round a panel's corner. A gap round a
+        # hairpin fits by its arc, one round a wide corner by its line, and a
+        # straight strip's, whose arc is its line, by neither if its ends are
+        # only too close
+        arcs = np.array(
+            [
+                arc_length(p[row], p[row + 1], *way)
+                for row, way in zip(candidates, ways, strict=True)
+            ]
+        )
+        longest = np.maximum(shortest, arcs / (gaps[candidates] + 1) / expected)
+    fits = (longest > min_distance) & (shortest < max_distance)
     if not fits.any():
         return led_map
 
     ids, positions, errors, seen = [], [], [], []
-    for row, spacing in zip(candidates[fits], expected[fits], strict=True):
+    for i in np.flatnonzero(fits):
+        row, spacing = candidates[i], expected[i]
         missing = int(gaps[row])
         fractions = np.arange(1, missing + 1) / (missing + 1)
         ids.extend(led_map.ids[row] + np.arange(1, missing + 1))
-        start, end = led_map.positions[row], led_map.positions[row + 1]
+        start, end = p[row], p[row + 1]
         if shape == CURVED:
-            from_start = into_gap(led_map, row, -1, spacing)
-            from_end = into_gap(led_map, row + 1, 1, spacing)
             length = spacing * (missing + 1)  # what the strip across the gap is
-            positions.extend(
-                curve_between(start, end, from_start, from_end, fractions, length)
-            )
+            positions.extend(curve_between(start, end, *ways[i], fractions, length))
         else:
             positions.extend(start + fractions[:, None] * (end - start))
         errors.extend(
@@ -422,6 +443,39 @@ def into_gap(led_map: LedMap, row: int, outwards: int, spacing: float):
     return _unit(p[0] - p[1] if len(run) == 2 else 3 * p[0] - 4 * p[1] + p[2])
 
 
+def _handled(start, end, from_start, from_end) -> tuple:
+    """Which way a curve leaves start and runs into end: along the chord for a
+    side with no strip to go by."""
+    chord = end - start
+    from_start = _unit(chord) if from_start is None else from_start
+    from_end = _unit(-chord) if from_end is None else from_end
+    return from_start, from_end
+
+
+def _curve(start, end, from_start, from_end, reach) -> tuple:
+    """A cubic Bezier from start to end with handles this long, and how far
+    along it each of its CURVE_SAMPLES is."""
+    controls = (start, start + from_start * reach, end + from_end * reach, end)
+    points = _bezier(controls, np.linspace(0.0, 1.0, CURVE_SAMPLES))
+    steps = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    return controls, np.concatenate([[0.0], np.cumsum(steps)])
+
+
+def _arc(start, end, from_start, from_end) -> tuple:
+    """The curve following a circular arc through the turn, as _curve gives
+    it, and its handles' length."""
+    reach = arc_reach(np.linalg.norm(end - start), from_start, -from_end)
+    return (*_curve(start, end, from_start, from_end, reach), reach)
+
+
+def arc_length(start, end, from_start, from_end) -> float:
+    """How long the circular arc through the turn from start to end is: the
+    strip across a gap, as far as the way it runs in from either end says.
+    The line between them where it runs straight or there's none to go by."""
+    _, run, _ = _arc(start, end, *_handled(start, end, from_start, from_end))
+    return float(run[-1])
+
+
 def curve_between(start, end, from_start, from_end, fractions, length) -> np.ndarray:
     """LEDs these fractions of the way along a cubic Bezier from start to end,
     which runs into the gap from either end the way the strip does, or along
@@ -429,32 +483,38 @@ def curve_between(start, end, from_start, from_end, fractions, length) -> np.nda
     follow a circular arc through the turn, or longer where that arc is
     shorter than the strip it fills: length. Its LEDs would bunch up
     otherwise, closer than the strip's. Not where the strip runs straight
-    through the gap, as nothing says which way it would bow."""
-    chord = end - start
-    from_start = _unit(chord) if from_start is None else from_start
-    from_end = _unit(-chord) if from_end is None else from_end
-    s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
-
-    def measured(reach):
-        """The curve with handles this long, and how far along it each sample is."""
-        controls = (start, start + from_start * reach, end + from_end * reach, end)
-        steps = np.linalg.norm(np.diff(_bezier(controls, s), axis=0), axis=1)
-        return controls, np.concatenate([[0.0], np.cumsum(steps)])
-
-    reach = arc_reach(np.linalg.norm(chord), from_start, -from_end)
-    controls, run = measured(reach)
-    across = _unit(chord)
-    straight = min(np.dot(from_start, across), -np.dot(from_end, across))
-    if run[-1] < length and straight < np.cos(np.radians(STRAIGHT_ENOUGH_DEG)):
-        # handles as long as the strip bend any curve far enough
-        low, high = reach, max(length, reach)
+    through the gap, as nothing says which way it would bow, and never so far
+    that the curve folds back on itself."""
+    from_start, from_end = _handled(start, end, from_start, from_end)
+    controls, run, reach = _arc(start, end, from_start, from_end)
+    chord = np.linalg.norm(end - start)
+    across = _unit(end - start)
+    # how far each handle points across the gap at the other end
+    toward = np.dot(from_start, across), -np.dot(from_end, across)
+    if run[-1] < length and min(toward) < np.cos(np.radians(STRAIGHT_ENOUGH_DEG)):
+        # handles as long as the strip bend any curve far enough, but handles
+        # pointing at each other must stop short of folding it back
+        longest = max(length, reach)
+        if min(toward) > 0:
+            longest = min(longest, folds_beyond(chord, *toward))
+        low, high = reach, max(longest, reach)
         for _ in range(CURVE_SEARCH_STEPS):
             middle = (low + high) / 2
-            low, high = (
-                (middle, high) if measured(middle)[1][-1] < length else (low, middle)
-            )
-        controls, run = measured(high)
+            short = _curve(start, end, from_start, from_end, middle)[1][-1] < length
+            low, high = (middle, high) if short else (low, middle)
+        controls, run = _curve(start, end, from_start, from_end, high)
+    s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
     return _bezier(controls, np.interp(fractions * run[-1], run, s))
+
+
+def folds_beyond(chord: float, start_toward: float, end_toward: float) -> float:
+    """The longest handles a cubic Bezier can have, pointing these shares of
+    their length at each other along its chord, before it runs backwards
+    along that chord: folds back on itself. Its speed along the chord is a
+    quadratic in its control points that stays at or above zero while
+    chord - (a + c) * reach >= -sqrt(a * c) * reach."""
+    a, c = start_toward, end_toward
+    return chord / (a + c - np.sqrt(a * c))
 
 
 def arc_reach(chord: float, arriving, leaving) -> float:

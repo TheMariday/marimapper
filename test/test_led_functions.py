@@ -468,6 +468,24 @@ def test_a_curved_fill_round_a_hairpin_spaces_its_leds_as_the_strip_does():
     assert (run[1:-1, 0] > 0).all(), "the loop bows out past the ends"
 
 
+def test_a_gap_round_a_hairpin_is_filled_curved_at_the_default_spacing_error():
+    """A strip turning round a half circle: its ends are 0.64 of the strip
+    apart per LED, far short of the spacing straight, but the arc through the
+    turn is the strip's length."""
+    seen = LedMap.of(a_hairpin(apart=12 / np.pi))  # half round: 6 long
+
+    assert not filled_positions(fill_gaps(seen))
+    assert len(filled_positions(fill_gaps(seen, shape=CURVED))) == 5
+
+
+def test_a_straight_strip_s_ends_too_close_are_refused_either_way():
+    """Its arc through the turn is the line between its ends: no fairer."""
+    seen = {i: (float(i), 0.0, 0.0) for i in range(5)}
+    seen.update({i: (i - 2.0, 0.0, 0.0) for i in range(8, 13)})  # 3 missing, 2 apart
+
+    assert not filled_positions(fill_gaps(LedMap.of(seen), shape=CURVED))
+
+
 def test_a_straight_strip_with_its_ends_too_close_is_not_folded_back():
     """A straight strip has nothing to say which way it would bow: its LEDs
     stay on the line between its ends, bunched or not."""
@@ -480,6 +498,24 @@ def test_a_straight_strip_with_its_ends_too_close_is_not_folded_back():
     assert len(filled) == 3
     assert np.allclose(filled[:, 1:], 0)
     assert ((filled[:, 0] > 4) & (filled[:, 0] < 6)).all()
+
+
+@pytest.mark.parametrize("bow", [-1, 1], ids=["S", "C"])
+def test_a_nearly_straight_strip_s_fill_never_folds_back(bow):
+    """Jitter turned its ends 12 degrees, past what counts as straight, and
+    stretching the curve to the strip's length folded it into a loop with
+    all three LEDs bunched in the middle of the gap."""
+    from marimapper.led import curve_between
+
+    turn = np.radians(12)
+    start, end = np.zeros(3), np.array([2.0, 0.0, 0.0])
+    from_start = np.array([np.cos(turn), np.sin(turn), 0.0])
+    from_end = np.array([-np.cos(turn), bow * np.sin(turn), 0.0])
+
+    filled = curve_between(start, end, from_start, from_end, np.arange(1, 4) / 4, 4.0)
+
+    along = np.concatenate([[0.0], filled[:, 0], [2.0]])
+    assert (np.diff(along) > 0.4).all(), along
 
 
 def test_a_curved_fill_of_a_straight_strip_is_straight():
