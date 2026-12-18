@@ -9,7 +9,6 @@ from marimapper.scene import (
     LABEL_SCALES,
     LED_SIZES,
     NORMAL_SCALES,
-    STRIP_SIZES,
     within,
 )
 from marimapper.ui.custom_ui_elements import bind, set_value
@@ -181,15 +180,6 @@ class ReconstructionPanel:
                 hint="How wide each LED is drawn, as a share of how far "
                 "apart the LEDs around it are: 1 is from one to the next.",
             )
-            self.strip_size_slider = gui.add_slider(
-                "Strip size",
-                min=STRIP_SIZES[0],
-                max=STRIP_SIZES[1],
-                step=0.05,
-                initial_value=state.strip_size,
-                hint="How wide each strip is drawn, as a share of how far "
-                "apart its LEDs are.",
-            )
             self.normal_scale_slider = gui.add_slider(
                 "Normal size",
                 min=NORMAL_SCALES[0],
@@ -225,12 +215,6 @@ class ReconstructionPanel:
             state,
             "led_size",
             lambda value: within(value, LED_SIZES),
-        )
-        bind(
-            self.strip_size_slider,
-            state,
-            "strip_size",
-            lambda value: within(value, STRIP_SIZES),
         )
         bind(
             self.normal_scale_slider,
@@ -292,8 +276,6 @@ class ReconstructionPanel:
         # no cameras, no names to show on them
         self.view_checkboxes["show_camera_names"].disabled = not state.show_cameras
         set_value(self.led_size_slider, state.led_size)
-        set_value(self.strip_size_slider, state.strip_size)
-        self.strip_size_slider.disabled = not state.show_strips
         set_value(self.normal_scale_slider, state.normal_scale)
         self.normal_scale_slider.disabled = not state.show_normals
         set_value(self.camera_scale_slider, state.camera_scale)

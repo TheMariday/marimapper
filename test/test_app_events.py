@@ -2187,24 +2187,8 @@ def test_led_size_is_in_the_view_folder_and_reaches_the_scene(app):
     assert app.scene_feed.shown().led_size == 0.6
 
 
-def test_strip_size_reaches_the_scene_and_greys_out_with_strips_off(app):
-    from types import SimpleNamespace
-
-    slider = app.sidebar.reconstruction.strip_size_slider
-    assert slider.value == 0.1
-    slider.value = 0.4
-    for callback in slider._impl.update_cb:
-        callback(SimpleNamespace(client=object(), target=slider))
-
-    assert app.state.strip_size == 0.4
-    assert app.scene_feed.shown().strip_size == 0.4
-
-    app.state.show_strips = False
-    app.render()
-    assert slider.disabled, "no strips to size"
-    app.state.show_strips = True
-    app.render()
-    assert not slider.disabled
+def test_strip_size_is_not_offered(app):
+    assert not hasattr(app.sidebar.reconstruction, "strip_size_slider")
 
 
 def test_normals_reach_the_scene_and_their_size_greys_out_with_them_off(app):
@@ -2233,7 +2217,6 @@ def test_the_view_folder_shows_what_is_drawn_then_how_big(app):
         toggles["show_camera_names"],
         toggles["show_floor_grid"],
         panel.led_size_slider,
-        panel.strip_size_slider,
         panel.normal_scale_slider,
         panel.camera_scale_slider,
         panel.label_scale_slider,

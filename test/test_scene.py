@@ -688,6 +688,20 @@ def test_each_led_is_as_big_as_the_spacing_nearby_says():
     assert np.allclose(radii[10:], LED_SIZE / 2 / 4), "a quarter on the denser"
 
 
+def test_an_led_with_few_neighbours_nearby_is_sized_by_the_map_s_spacing():
+    """Judged by its one pair, an LED whose next is on the strip after, 12
+    away, was drawn 12 times too big."""
+    from marimapper.scene import LED_SIZE, SceneRenderer
+
+    run = {i: (float(i), 0.0, 0.0) for i in range(20)}
+    jump = {100: (0.0, 5.0, 0.0), 101: (12.0, 5.0, 0.0)}
+    led_map = add_orientations_facing(LedMap.of({**run, **jump}), (0.0, 0.0, 1.0))
+    scene = Scene()
+    SceneRenderer(scene).render(led_map)
+
+    assert np.allclose(radii_drawn(scene), LED_SIZE / 2)
+
+
 def test_each_strip_is_as_wide_as_the_spacing_nearby_says():
     from marimapper.scene import STRIP_SIZE, TUBE_SIDES, SceneRenderer
 
@@ -949,29 +963,14 @@ def test_a_map_s_strips_come_with_it_from_the_solver(monkeypatch):
     assert arrived.strip_pairs.tolist() == worked_out.tolist()
 
 
-def test_strip_size_is_the_strip_s_width_in_scene_units():
+def test_a_strip_is_as_wide_whatever_the_led_size():
     from marimapper.scene import STRIP_SIZE, SceneRenderer, Shown
-    from marimapper.ui.state import MMState
 
     scene = Scene()
-    renderer = SceneRenderer(scene)
+    SceneRenderer(scene).render(a_strip(), shown=Shown(led_size=0.6))
 
-    def width() -> float:
-        return float(np.ptp(np.asarray(scene.made["/map/0/strips"]["vertices"])[:, 1]))
-
-    renderer.render(a_strip(), shown=Shown(led_size=0.6))
-    assert np.isclose(width(), STRIP_SIZE), "LED size leaves it be"
-    assert STRIP_SIZE == MMState().strip_size == 0.1
-
-    renderer.render(a_strip(), shown=Shown(strip_size=0.4))
-    assert np.isclose(width(), 0.4)
-
-
-@pytest.mark.parametrize("asked, held", [(0.0, 0.05), (10.0, 1.0), (0.5, 0.5)])
-def test_strip_size_is_held_to_its_range(asked, held):
-    from marimapper.scene import Shown
-
-    assert Shown(strip_size=asked).strip_size == held
+    width = np.ptp(np.asarray(scene.made["/map/0/strips"]["vertices"])[:, 1])
+    assert np.isclose(width, STRIP_SIZE) and STRIP_SIZE == 0.05
 
 
 def test_a_tube_faces_its_leds_on_average_and_does_not_twist_with_each():
@@ -1023,7 +1022,7 @@ def test_led_size_is_each_sphere_s_width_and_redraws_the_map():
     assert np.isclose(radius_drawn(scene) * 2, 0.8)
 
 
-@pytest.mark.parametrize("asked, held", [(0.0, 0.05), (10.0, 1.2), (0.5, 0.5)])
+@pytest.mark.parametrize("asked, held", [(0.0, 0.1), (10.0, 1.2), (0.5, 0.5)])
 def test_led_size_is_held_to_its_range(asked, held):
     from marimapper.scene import Shown
 

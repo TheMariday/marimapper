@@ -17,19 +17,19 @@ import viser
 import viser.transforms
 
 from marimapper import palette, tone
-from marimapper.led import LedMap, local_spacing
+from marimapper.led import LedMap
 from marimapper.utils import Same
 
 LED_COLOR_GREY = (204, 204, 204)
 # each LED is a low-poly sphere turned as the LED lies: the half it faces out
 # of its colour, the half behind it dimmed to BACK_SHADE, so an LED turned
 # away from the view shows dark. Small enough that neighbours never touch by
-# default. Sizes are shares of the LED spacing
-# nearby, local_spacing's: one install can mix strips of different densities,
+# default. Sizes are shares of the LED spacing nearby, the map's
+# spacing_nearby: one install can mix strips of different densities,
 # and an LED sized to the map's spacing covered its neighbours on the denser.
 # Rescaling makes the map's spacing 1, so on an even map they are scene units
 LED_SIZE = 0.3  # across each LED's sphere
-LED_SIZES = (0.05, 1.2)
+LED_SIZES = (0.1, 1.2)
 # rings from pole to pole, even so one lies on the equator the halves meet at
 SPHERE_RINGS = 8
 SPHERE_SIDES = 16
@@ -39,14 +39,14 @@ NORMAL_SCALES = (0.25, 4.0)
 NORMAL_COLOR = (255, 255, 255)
 # what an LED or strip turned away from the view shows, of its colour
 BACK_SHADE = 0.35
-# a strip is a tube from each LED's centre to the next's, a third as wide as
-# an LED: the half facing the way its LEDs do grey, the other half dimmed the
-# same, as an LED's sphere is. Which way is its LEDs' facing on average over
-# this many either side: each LED faces the cameras that saw it, which differ
-# from one to the next, and followed LED by LED the strip twisted
-STRIP_SIZE = 0.1  # across each strip's tube
+# a strip is a tube from each LED's centre to the next's, a sixth as wide as
+# a default LED, whatever the LED size: the half facing the way its LEDs do
+# grey, the other half dimmed the same, as an LED's sphere is. Which way is
+# its LEDs' facing on average over this many either side: each LED faces the
+# cameras that saw it, which differ from one to the next, and followed LED by
+# LED the strip twisted
+STRIP_SIZE = 0.05  # across each strip's tube, in spacings nearby
 TUBE_SIDES = 8  # even, so the halves meet along two of its edges
-STRIP_SIZES = (0.05, 1.0)
 STRIP_SMOOTHING = 3
 # viser's meshes are lit, unlike its points and lines. Ambient light alone
 # shades every face alike, so they show one colour flat, which tone.shown_as
@@ -152,7 +152,6 @@ class Shown:
     camera_scale: float = 1.0  # of each camera and its dots, not its name
     label_scale: float = 1.0  # of each camera's name, on screen
     led_size: float = LED_SIZE  # across each LED, in spacings nearby
-    strip_size: float = STRIP_SIZE  # across each strip, in spacings nearby
     normal_scale: float = 1.0  # of each LED's normal line
 
     def __post_init__(self):
@@ -162,7 +161,6 @@ class Shown:
         )
         object.__setattr__(self, "label_scale", within(self.label_scale, LABEL_SCALES))
         object.__setattr__(self, "led_size", within(self.led_size, LED_SIZES))
-        object.__setattr__(self, "strip_size", within(self.strip_size, STRIP_SIZES))
         object.__setattr__(
             self, "normal_scale", within(self.normal_scale, NORMAL_SCALES)
         )
@@ -557,7 +555,6 @@ class SceneRenderer:
                     shown.strips,
                     shown.normals,
                     shown.led_size,
-                    shown.strip_size,
                     shown.normal_scale,
                 ),
                 lambda: self.draw_map(leds, root, shown),
@@ -670,7 +667,7 @@ class SceneRenderer:
         """The LEDs, and their normals and strips if shown. A part left out
         is not in _map_nodes, so render takes it down."""
         positions = leds.positions
-        segments, spacing = strip_segments(leds), local_spacing(leds, leds.ids)
+        segments, spacing = strip_segments(leds), leds.spacing_nearby
         sizes = shown.led_size * spacing
         rotations = led_rotations(leds)
         colors = leds.colors()
@@ -704,7 +701,7 @@ class SceneRenderer:
             self._map_nodes.add(f"{root}/normals")
 
         if shown.strips and len(segments):
-            halves = tube(leds, segments, shown.strip_size * spacing)
+            halves = tube(leds, segments, STRIP_SIZE * spacing)
             for half, (vertices, faces), shade in zip(
                 ("strips", "strip-backs"),
                 halves,

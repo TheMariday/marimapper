@@ -165,7 +165,6 @@ class Project:
     label_scale: float = 1.0  # of each camera's name
     # shares of the LED spacing nearby: scene.LED_SIZE's
     led_size: float = 0.3  # across each LED's sphere
-    strip_size: float = 0.1  # across each strip
     normal_scale: float = 1.0  # of each LED's normal line
     scans: list[Scan] = field(default_factory=list)
 
