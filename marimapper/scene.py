@@ -112,6 +112,7 @@ class UnplacedView:
 CAMERA_SCALES = (0.1, 3.0)
 LABEL_SCALES = (0.25, 3.0)
 LED_SCALES = (0.25, 4.0)
+NORMAL_SCALES = (0.25, 4.0)
 
 
 def within(value: float, limits: tuple) -> float:
@@ -133,6 +134,7 @@ class Shown:
     camera_scale: float = 1.0  # of each camera and its dots, not its name
     label_scale: float = 1.0  # of each camera's name, on screen
     led_scale: float = 1.0  # of each LED in the map
+    normal_scale: float = 1.0  # of each LED's normal line
 
     def __post_init__(self):
         """A box typed into passes through 0 on its way to 0.1: held in range."""
@@ -141,6 +143,9 @@ class Shown:
         )
         object.__setattr__(self, "label_scale", within(self.label_scale, LABEL_SCALES))
         object.__setattr__(self, "led_scale", within(self.led_scale, LED_SCALES))
+        object.__setattr__(
+            self, "normal_scale", within(self.normal_scale, NORMAL_SCALES)
+        )
 
 
 def camera_color(view: UnplacedView, placed: bool = False) -> tuple:
@@ -522,7 +527,7 @@ class SceneRenderer:
         self._map_nodes = {f"{root}/leds"}
 
         if shown.normals:
-            normals = leds.normals * NORMAL_LENGTH
+            normals = leds.normals * NORMAL_LENGTH * shown.normal_scale
             self._scene.add_line_segments(
                 f"{root}/normals",
                 points=np.stack([positions, positions + normals], axis=1),

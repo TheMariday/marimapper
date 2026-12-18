@@ -2188,6 +2188,58 @@ def test_led_scale_is_in_the_view_folder_and_reaches_the_scene(app):
     assert app.scene_feed.shown().led_scale == 2.5
 
 
+def test_normal_size_reaches_the_scene_and_greys_out_with_normals_off(app):
+    from types import SimpleNamespace
+
+    panel = app.sidebar.reconstruction
+    slider = panel.normal_scale_slider
+    slider.value = 2.5
+    for callback in slider._impl.update_cb:
+        callback(SimpleNamespace(client=object(), target=slider))
+
+    assert app.state.normal_scale == 2.5
+    assert app.scene_feed.shown().normal_scale == 2.5
+
+    app.state.show_normals = False
+    app.render()
+    assert slider.disabled, "no normals to size"
+    app.state.show_normals = True
+    app.render()
+    assert not slider.disabled
+
+
+def test_the_view_folder_keeps_each_size_beside_what_it_sizes(app):
+    panel = app.sidebar.reconstruction
+    toggles = panel.view_checkboxes
+    shown_order = [
+        panel.led_scale_slider,
+        toggles["show_strips"],
+        toggles["show_normals"],
+        panel.normal_scale_slider,
+        toggles["show_cameras"],
+        panel.camera_scale_slider,
+        toggles["show_camera_names"],
+        panel.label_scale_slider,
+        toggles["show_floor_grid"],
+    ]
+
+    orders = [handle.order for handle in shown_order]
+    assert orders == sorted(orders)
+
+
+def test_post_processing_offers_fill_gaps_then_its_shape(app):
+    panel = app.sidebar.reconstruction
+    shown_order = [
+        panel.gap_filling_checkbox,
+        panel.gap_shape_dropdown,
+        panel.gap_fill_number,
+        panel.spacing_error_number,
+    ]
+
+    orders = [handle.order for handle in shown_order]
+    assert orders == sorted(orders)
+
+
 def test_cameras_off_greys_out_what_only_cameras_have(app):
     panel = app.sidebar.reconstruction
     app.state.show_cameras = False

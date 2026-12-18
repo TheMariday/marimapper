@@ -161,6 +161,7 @@ class Project:
     camera_scale: float = 1.0  # of each camera, its dots with it
     label_scale: float = 1.0  # of each camera's name
     led_scale: float = 1.0  # of each LED in the map
+    normal_scale: float = 1.0  # of each LED's normal line
     scans: list[Scan] = field(default_factory=list)
 
     def active_scans(self) -> list:

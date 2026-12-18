@@ -339,6 +339,7 @@ class Scene:
 
     def add_line_segments(self, name, **k):
         self.paths.append(name)
+        self.made[name] = k
 
     def add_label(self, name, text, **k):
         self.paths.append(name)
@@ -651,6 +652,25 @@ def test_led_scale_sizes_each_led_and_redraws_the_map():
     renderer.render(leds, shown=Shown(led_scale=2.0))
 
     assert np.isclose(radius_drawn(scene), LED_RADIUS * 2)
+
+
+def test_normal_scale_lengthens_each_normal():
+    from marimapper.scene import NORMAL_LENGTH, SceneRenderer, Shown
+
+    scene = Scene()
+    leds = LedMap.of({0: (0.0, 0.0, 0.0)}, normals={0: (0.0, 0.0, 1.0)})
+
+    SceneRenderer(scene).render(leds, shown=Shown(normal_scale=2.0))
+
+    start, end = scene.made["/map/0/normals"]["points"][0]
+    assert np.isclose(np.linalg.norm(end - start), NORMAL_LENGTH * 2)
+
+
+@pytest.mark.parametrize("asked, held", [(0.0, 0.25), (10.0, 4.0), (1.5, 1.5)])
+def test_normal_scale_is_held_to_its_range(asked, held):
+    from marimapper.scene import Shown
+
+    assert Shown(normal_scale=asked).normal_scale == held
 
 
 @pytest.mark.parametrize("asked, held", [(0.0, 0.25), (10.0, 4.0), (1.5, 1.5)])
