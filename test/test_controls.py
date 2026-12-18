@@ -671,9 +671,9 @@ def test_the_scans_have_a_tab_of_their_own(wired, sidebar):
     dozen of them pushed everything else off the bottom."""
     controls, _state, _commands = wired
 
-    # Capture, Scans, Reconstruction, File. viser does not hand back a tab's
+    # Capture, Scans, Reconstruction, Fixtures, File. viser does not hand back a tab's
     # label, so the count is as close as this gets to naming them.
-    assert len(sidebar.tabs._tab_handles) == 4
+    assert len(sidebar.tabs._tab_handles) == 5
     assert sidebar.scans_tab is not None
 
 

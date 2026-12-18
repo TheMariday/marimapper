@@ -1,4 +1,5 @@
-"""The map as an MVR scene: one fixture per LED, for lighting desks and visualisers.
+"""The map as an MVR scene: a fixture per LED given one, for lighting desks and
+visualisers.
 
 MVR (DIN SPEC 15801) is a zip holding GeneralSceneDescription.xml and the GDTF
 file of every fixture type it places. Its scene is right-handed and z-up, in
@@ -10,164 +11,25 @@ import io
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
-from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
 
+from marimapper.gdtf import UNIVERSE_SIZE
 from marimapper.led import LedMap, facing
-
-# a plain RGB pixel, used unless --gdtf names another
-DEFAULT_GDTF = (
-    Path(__file__).parent / "gdtf" / "Advatek@8-bit_RGB_SMD_5050_Pixel@Pre-Release.gdtf"
-)
-
-# Length, Width, Height of a fixture whose GDTF gives its body no size, in
-# metres: the bundled pixel's SMD 5050 chip
-DEFAULT_BODY = (0.005, 0.005, 0.0012)
 
 # the map has no size of its own: call each unit this many millimetres
 MM_PER_UNIT = 25.0
 
-UNIVERSE_SIZE = 512
 # MVR counts universes from 1: LED 0 is patched at universe 1, address 1
 FIRST_UNIVERSE = 1
+# an LED with no fixture is still wired in: RGB, kept for it
+UNASSIGNED_CHANNELS = 3
 
 MVR_VERSION = (1, 6)
 SCENE_FILE = "GeneralSceneDescription.xml"
 
 # uuids made from the project and LED, so exporting again gives the same fixtures
 UUID_NAMESPACE = uuid.UUID("6f1b0a52-6b8e-4d0f-9a43-5c2a1d7e9b10")
-
-
-class BadGdtf(ValueError):
-    """A file that can't be used as the pixel's fixture type."""
-
-
-@dataclass(frozen=True)
-class FixtureType:
-    """A GDTF file and the one DMX mode of it that every pixel is patched in."""
-
-    path: Path
-    mode: str
-    footprint: int  # channels each pixel takes
-    # the box its top geometry's model fills, in metres, along its x, y and z
-    body: tuple = DEFAULT_BODY
-
-    @property
-    def filename(self) -> str:
-        return self.path.name
-
-    @property
-    def per_universe(self) -> int:
-        """Pixels are never split across two universes."""
-        return UNIVERSE_SIZE // self.footprint
-
-
-def read_gdtf(path, mode: str = None) -> FixtureType:
-    """The fixture type in a GDTF file, in the mode named or else its first.
-
-    Raises BadGdtf saying what's wrong, so it can be refused at startup."""
-    path = Path(path)
-    try:
-        with zipfile.ZipFile(path) as archive:
-            description = ET.fromstring(archive.read("description.xml"))
-    except (OSError, zipfile.BadZipFile) as why:
-        raise BadGdtf(f"{path} is not a GDTF file: {why}") from why
-    except KeyError:
-        raise BadGdtf(f"{path} is not a GDTF file: it has no description.xml") from None
-    except ET.ParseError as why:
-        raise BadGdtf(f"{path} has a description.xml that won't read: {why}") from why
-
-    modes = description.findall("./FixtureType/DMXModes/DMXMode")
-    names = [m.get("Name", "") for m in modes]
-    if not modes:
-        raise BadGdtf(f"{path} has no DMX modes")
-
-    if mode is None:
-        chosen = modes[0]
-    elif mode in names:
-        chosen = modes[names.index(mode)]
-    else:
-        raise BadGdtf(
-            f"{path} has no DMX mode called {mode!r}. "
-            f"It has: {', '.join(repr(n) for n in names)}"
-        )
-
-    return FixtureType(
-        path,
-        chosen.get("Name", ""),
-        footprint_of(chosen, path),
-        body_of(description, chosen.get("Geometry")),
-    )
-
-
-def body_of(description: ET.Element, geometry: str) -> tuple:
-    """Length, Width and Height of the model the mode's top geometry draws.
-    Only drawn, never exported: a GDTF without one still does."""
-    fixture = description.find("./FixtureType")
-    top = next(
-        (g for g in fixture.findall("./Geometries/*") if g.get("Name") == geometry),
-        None,
-    )
-    model = next(
-        (
-            m
-            for m in fixture.findall("./Models/Model")
-            if top is not None and m.get("Name") == top.get("Model")
-        ),
-        None,
-    )
-    try:
-        size = tuple(float(model.get(axis)) for axis in ("Length", "Width", "Height"))
-    except (AttributeError, TypeError, ValueError):
-        return DEFAULT_BODY
-    return size if all(axis > 0 for axis in size) else DEFAULT_BODY
-
-
-def footprint_of(mode: ET.Element, path: Path) -> int:
-    """How many channels the mode takes: its highest offset. A 16-bit channel
-    has two, "1,2"; a virtual one has none."""
-    offsets = []
-    for channel in mode.findall("./DMXChannels/DMXChannel"):
-        dmx_break = channel.get("DMXBreak", "1")
-        if dmx_break not in ("1", "Overwrite"):
-            raise BadGdtf(
-                f"{path} mode {mode.get('Name')!r} spans more than one DMX break; "
-                "each pixel is patched at one address"
-            )
-        text = channel.get("Offset", "None")
-        if text and text != "None":
-            try:
-                offsets.extend(int(offset) for offset in text.split(","))
-            except ValueError:
-                raise BadGdtf(f"{path} has a channel at offset {text!r}") from None
-
-    footprint = max(offsets, default=0)
-    if not 0 < footprint <= UNIVERSE_SIZE:
-        raise BadGdtf(
-            f"{path} mode {mode.get('Name')!r} takes {footprint} channels; "
-            f"a pixel needs between 1 and {UNIVERSE_SIZE}"
-        )
-    return footprint
-
-
-_chosen: FixtureType | None = None
-
-
-def use_fixture_type(fixture_type: FixtureType | None) -> None:
-    """Patch every pixel as this from now on, in place of the default; None
-    goes back to the default."""
-    global _chosen
-    _chosen = fixture_type
-
-
-def fixture_type() -> FixtureType:
-    """The one chosen, or the bundled pixel. Read when first asked for."""
-    global _chosen
-    if _chosen is None:
-        _chosen = read_gdtf(DEFAULT_GDTF)
-    return _chosen
 
 
 # ------------------------------------------------------------- where it goes
@@ -212,12 +74,28 @@ def matrix_text(rotation: np.ndarray, offset) -> str:
     )
 
 
-def dmx_address(led_id: int, fixture: FixtureType) -> int:
-    """The absolute address MVR wants, (universe - 1) * 512 + address, for an
-    LED patched by id: a gap in the map keeps its channels."""
-    universe = FIRST_UNIVERSE + led_id // fixture.per_universe
-    address = (led_id % fixture.per_universe) * fixture.footprint + 1
-    return (universe - 1) * UNIVERSE_SIZE + address
+def addresses(ids, fixtures: dict) -> dict:
+    """led id -> the absolute address MVR wants, (universe - 1) * 512 + address.
+
+    Packed in id order from LED 0, as the strip is wired, each whole in one
+    universe. An LED with no fixture keeps UNASSIGNED_CHANNELS, and one the
+    map is missing as many as the LED before it, so neither moves the rest.
+
+    ids: the LEDs in the map. fixtures: led id -> its FixtureType.
+    """
+    mapped = {int(led_id) for led_id in ids}
+    found, universe, used = {}, FIRST_UNIVERSE, 0
+    channels = UNASSIGNED_CHANNELS
+    for led_id in range(max(mapped, default=-1) + 1):
+        if led_id in fixtures:
+            channels = fixtures[led_id].footprint
+        elif led_id in mapped:
+            channels = UNASSIGNED_CHANNELS
+        if used + channels > UNIVERSE_SIZE:
+            universe, used = universe + 1, 0
+        found[led_id] = (universe - 1) * UNIVERSE_SIZE + used + 1
+        used += channels
+    return found
 
 
 def stable_uuid(*parts) -> str:
@@ -234,7 +112,8 @@ def provider_version() -> str:
         return "unknown"
 
 
-def scene_xml(led_map: LedMap, project: str, fixture: FixtureType) -> bytes:
+def scene_xml(led_map: LedMap, project: str, fixtures: dict) -> bytes:
+    """A fixture for each LED in both the map and fixtures."""
     root = ET.Element(
         "GeneralSceneDescription",
         verMajor=str(MVR_VERSION[0]),
@@ -250,23 +129,27 @@ def scene_xml(led_map: LedMap, project: str, fixture: FixtureType) -> bytes:
     children = ET.SubElement(layer, "ChildList")
 
     positions, rotations = placements(led_map)
+    patched = addresses(led_map.ids, fixtures)
 
     for led_id, position, rotation in zip(
         led_map.ids, positions, rotations, strict=True
     ):
         led_id = int(led_id)
+        fixture = fixtures.get(led_id)
+        if fixture is None:
+            continue
         placed = ET.SubElement(
             children,
             "Fixture",
             uuid=stable_uuid(project, led_id),
-            name=f"Pixel {led_id}",
+            name=f"LED {led_id}",
         )
         ET.SubElement(placed, "Matrix").text = matrix_text(rotation, position)
         ET.SubElement(placed, "GDTFSpec").text = fixture.filename
         ET.SubElement(placed, "GDTFMode").text = fixture.mode
-        addresses = ET.SubElement(placed, "Addresses")
-        ET.SubElement(addresses, "Address", attrib={"break": "0"}).text = str(
-            dmx_address(led_id, fixture)
+        its_addresses = ET.SubElement(placed, "Addresses")
+        ET.SubElement(its_addresses, "Address", attrib={"break": "0"}).text = str(
+            patched[led_id]
         )
         ET.SubElement(placed, "FixtureID").text = str(led_id)
         ET.SubElement(placed, "FixtureIDNumeric").text = str(led_id)
@@ -276,11 +159,19 @@ def scene_xml(led_map: LedMap, project: str, fixture: FixtureType) -> bytes:
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
-def mvr_file(led_map: LedMap, project: str, fixture: FixtureType = None) -> bytes:
-    """The zip: the scene, and beside it the GDTF file its fixtures name."""
-    fixture = fixture or fixture_type()
+def mvr_file(led_map: LedMap, project: str, fixtures: dict) -> bytes:
+    """The zip: the scene, and beside it each GDTF file its fixtures name.
+
+    fixtures: led id -> its FixtureType. An LED not in it is left out."""
+    mapped = {int(led_id) for led_id in led_map.ids}
+    files = {
+        fixture.filename: fixture.path
+        for led_id, fixture in fixtures.items()
+        if led_id in mapped
+    }
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(SCENE_FILE, scene_xml(led_map, project, fixture))
-        archive.write(fixture.path, fixture.filename)
+        archive.writestr(SCENE_FILE, scene_xml(led_map, project, fixtures))
+        for filename, path in sorted(files.items()):
+            archive.write(path, filename)
     return buffer.getvalue()

@@ -11,7 +11,6 @@ import cv2
 import numpy as np
 import viser
 
-from marimapper import mvr
 from marimapper.backends import backend_utils
 from marimapper.scene import START_LOOK_AT, START_POSITION, SceneRenderer
 from marimapper.ui import exports
@@ -44,8 +43,12 @@ from marimapper.events import (
 )
 from marimapper.ui.camera_panel import CameraPanel
 from marimapper.ui.configure import Configure
+from marimapper.ui import fixture_library
+from marimapper.ui.fixture_panel import FixturePanel
+from marimapper.ui.fixtures import Fixtures
 from marimapper.ui.scan_list import ScanList
 from marimapper.ui.scanning import Scanning
+from marimapper.ui.selection import Eye, Selection
 from marimapper.ui.sidebar import MarimapperSidebar
 from marimapper.ui.state import MMState
 from marimapper.ui.ui_style import Color, populate_theme
@@ -102,7 +105,20 @@ class MarimapperUI:
                 transform.Transform(handle.position, handle.wxyz),
             )
         )
+        self.selection = Selection(self)
+        self.scene.on_led_click(
+            lambda led_id: self.commands.later(self.selection.toggle, led_id)
+        )
+        self.scene.on_box(self.box_dragged)
         self.mapping = Mapping(self)
+        self.fixtures = Fixtures(self)
+        self.fixture_panel = FixturePanel(
+            self.server.gui,
+            self.sidebar.fixtures_tab,
+            self.commands,
+            self.state,
+            self,
+        )
         self.scanning = Scanning(self)
         self.scene_feed = SceneFeed(self, self.scene)
 
@@ -127,6 +143,16 @@ class MarimapperUI:
         )
 
         logging.info("Marimapper UI initialised")
+
+    def box_dragged(self, event) -> None:
+        """On viser's thread: where the browser looks from is read now, before
+        anybody turns the view."""
+        self.commands.later(
+            self.selection.add_box,
+            event.screen_min,
+            event.screen_max,
+            Eye.of(event.client.camera),
+        )
 
     def url(self) -> str:
         """By address: Windows resolves localhost to ::1, which viser does not serve."""
@@ -162,6 +188,7 @@ class MarimapperUI:
         self.safely("watching the cameras", self.cameras.watch, self.camera_watcher)
         self.safely("waiting on the camera", self.cameras.check_opening, time.time())
 
+        self.safely("looking for fixtures", self.fixtures.tick)
         self.safely("reconstructing live", self.mapping.reconstruct_live)
         self.safely("drawing the scene", self.scene_feed.draw)
 
@@ -242,6 +269,7 @@ class MarimapperUI:
             self.mapping.left_out(),
             self.mapping.view_errors(),
         )
+        self.fixture_panel.render(self.state, self.mapping.leds_3d.ids)
         self.camera_panel.render(self.state)
         self.configure.render(self.state)
 
@@ -307,6 +335,7 @@ class MarimapperUI:
                 kind,
                 self.state,
                 self.mapping.map_as_shown(),
+                self.fixtures.library,
             )
         except (exports.NothingToExport, exports.NoSuchExport) as why:
             raise PipelineError(str(why)) from why
@@ -317,6 +346,8 @@ class MarimapperUI:
             download.content,
             save_immediately=True,
         )
+        if download.note:
+            self.say(download.note)
 
 
 def existing_file(text: str) -> Path:
@@ -363,19 +394,6 @@ def parse_args(argv=None):
         "offered in the backend dropdown under that file's own name.",
     )
     parser.add_argument(
-        "--gdtf",
-        metavar="FILE",
-        type=existing_file,
-        help="A GDTF file to place each LED as in Download MVR, in place of the "
-        "bundled RGB pixel. LEDs are patched by id, as many whole pixels to a "
-        "universe as fit.",
-    )
-    parser.add_argument(
-        "--gdtf-mode",
-        metavar="NAME",
-        help="Which of the GDTF's DMX modes to patch each LED in. Defaults to its first.",
-    )
-    parser.add_argument(
         "-V",
         "--version",
         action="version",
@@ -387,18 +405,7 @@ def parse_args(argv=None):
         action="store_true",
         help="Log everything, for working out what went wrong.",
     )
-    args = parser.parse_args(argv)
-
-    # read now, so a GDTF that won't do stops it before the server starts
-    args.fixture_type = None
-    if args.gdtf or args.gdtf_mode:
-        try:
-            args.fixture_type = mvr.read_gdtf(
-                args.gdtf or mvr.DEFAULT_GDTF, args.gdtf_mode
-            )
-        except mvr.BadGdtf as why:
-            parser.error(str(why))
-    return args
+    return parser.parse_args(argv)
 
 
 def installed_version() -> str:
@@ -417,18 +424,12 @@ def main(argv=None):
     if args.projects:
         project.use_directory(args.projects)
     logging.info("Projects are kept in %s", project.projects_directory())
+    fixture_library.make_directory()
+    logging.info("GDTF files go in %s", fixture_library.fixtures_directory())
 
     if args.custom_backend:
         named = backend_utils.use_custom_backend(args.custom_backend)
         logging.info("Using the custom LED driver in %s", named)
-
-    if args.fixture_type:
-        mvr.use_fixture_type(args.fixture_type)
-        logging.info(
-            "MVR exports place each LED as %s, mode %r",
-            args.fixture_type.filename,
-            args.fixture_type.mode,
-        )
 
     marimapper_ui = MarimapperUI(import_from=args.import_from)
     marimapper_ui.open_in_browser()

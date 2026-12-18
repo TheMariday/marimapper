@@ -40,10 +40,10 @@ MODEL_FOR_LEVEL = {level: model for model, level in DISTORTION_LEVELS.items()}
 VIEW_TOGGLES = {
     "show_strips": ("Strips", "Lines joining each LED to the next along the strip."),
     "show_normals": ("Normals", "Which way each LED faces."),
-    "show_mvr": (
-        "MVR fixtures",
-        "Each LED as Download MVR places it: its fixture's body, true to size "
-        "at 25mm a unit, and the way its beam points.",
+    "show_fixtures": (
+        "Fixtures",
+        "Each LED given a GDTF under Fixtures as its 3D model, true to size "
+        "at 25mm a unit. Off, every LED is a sphere.",
     ),
     "show_cameras": (
         "Cameras",

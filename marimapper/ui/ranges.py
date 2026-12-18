@@ -5,6 +5,7 @@
 100-300,400-404,6    any mixture; duplicates and overlaps are harmless
 """
 
+from functools import lru_cache
 from typing import Iterable
 
 from marimapper.led import MAX_LED_ID
@@ -103,6 +104,12 @@ def selection(text: str) -> list:
     if problem(text):
         return []
     return parse(text)
+
+
+@lru_cache(maxsize=64)
+def parse_cached(text: str) -> tuple:
+    """selection(), kept: for text read on every redraw."""
+    return tuple(selection(text))
 
 
 def bounds(text: str):

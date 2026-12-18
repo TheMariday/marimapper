@@ -145,6 +145,7 @@ class Projects:
         # the filename names the project, not the copy inside it
         state.name = name
         state.projects_opened += 1  # back to the Capture tab
+        state.selected_leds = ""  # another project's LEDs
 
         # the last project's scans share view ids with this one's
         app.scanning.abandon()

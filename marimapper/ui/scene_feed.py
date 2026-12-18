@@ -61,6 +61,8 @@ class SceneFeed:
             self.scan_views(),
             disabled=self.disabled_views(),
             shown=self.shown(),
+            models=self._app.fixtures.models(),
+            selected=self._app.selection.led_ids(),
         )
 
     def shown(self) -> Shown:
@@ -71,7 +73,7 @@ class SceneFeed:
             camera_names=state.show_camera_names,
             strips=state.show_strips,
             normals=state.show_normals,
-            mvr=state.show_mvr,
+            fixtures=state.show_fixtures,
             floor_grid=state.show_floor_grid,
             camera_scale=state.camera_scale,
             label_scale=state.label_scale,

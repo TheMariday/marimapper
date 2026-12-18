@@ -9,7 +9,7 @@ from marimapper import mvr
 from marimapper.backends import backend_utils
 from marimapper.file_tools import leds_2d_csv, leds_3d_csv
 from marimapper.led import LedMap
-from marimapper.ui import scans
+from marimapper.ui import patching, scans
 from marimapper.ui.state import MMState, Scan
 
 # the buttons, saying what comes out
@@ -38,6 +38,7 @@ class NoSuchExport(ValueError):
 class Download:
     filename: str
     content: bytes
+    note: str = ""  # something to say about it, once it is sent
 
 
 def scan_filename(scan: Scan) -> str:
@@ -79,9 +80,42 @@ def map_3d(leds_3d: LedMap) -> Download:
     return Download(MAP_3D, leds_3d_csv(a_map(leds_3d)).encode())
 
 
-def map_mvr(leds_3d: LedMap, project: str) -> Download:
-    """One fixture per LED, of the GDTF chosen with --gdtf or the bundled pixel."""
-    return Download(MVR_FILE, mvr.mvr_file(a_map(leds_3d), project))
+def map_mvr(leds_3d: LedMap, state: MMState, library) -> Download:
+    """A fixture for each LED given one under Fixtures; the rest are left out.
+
+    library: where their GDTF files are. One that isn't there stops it: a file
+    with those LEDs quietly missing would be found out at the desk."""
+    total = len(a_map(leds_3d))
+    if not state.patches:
+        raise NothingToExport(
+            "Nothing exported: no LEDs have a fixture. Choose a GDTF for some "
+            "under Fixtures."
+        )
+    mapped = {int(led_id) for led_id in leds_3d.ids}
+    # an LED out of the map still takes its fixture's channels, so one whose
+    # GDTF is missing would move every address after it. Only those after
+    # the last LED in the map move nothing
+    last = max(mapped)
+    wanted = [patch for patch in state.patches if patch.led_ids()[0] <= last]
+    lost = patching.missing(wanted, library)
+    if lost:
+        raise NothingToExport(
+            f"Nothing exported. {patching.why_missing(lost, library)}"
+        )
+
+    fixtures = patching.resolved(state.patches, library)
+    placed = len(mapped.intersection(fixtures))
+    if not placed:
+        raise NothingToExport(
+            "Nothing exported: none of the LEDs with a fixture are in the map."
+        )
+
+    note = f"Exported all {total} LEDs."
+    if placed < total:
+        left_out = total - placed
+        have = "has" if left_out == 1 else "have"
+        note = f"Exported {placed} of {total} LEDs. {left_out} {have} no fixture."
+    return Download(MVR_FILE, mvr.mvr_file(leds_3d, state.name, fixtures), note)
 
 
 def map_positions(leds_3d: LedMap) -> dict:
@@ -97,14 +131,15 @@ def driver_download(spec, leds_3d: LedMap) -> Download:
     return Download(filename, content)
 
 
-def build(kind: str, state: MMState, leds_3d: LedMap) -> Download:
-    """The file a button names. Raises NothingToExport or NoSuchExport."""
+def build(kind: str, state: MMState, leds_3d: LedMap, library=None) -> Download:
+    """The file a button names. Raises NothingToExport or NoSuchExport.
+    library: the GDTF files there are, which only an MVR wants."""
     if kind == SCANS_2D:
         return scans_2d(state)
     if kind == MAP_3D_KIND:
         return map_3d(leds_3d)
     if kind == MVR_KIND:
-        return map_mvr(leds_3d, state.name)
+        return map_mvr(leds_3d, state, library)
 
     spec = backend_utils.by_download_label(kind)
     if spec is None:

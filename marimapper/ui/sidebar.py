@@ -36,6 +36,10 @@ OPEN_CAPTURE_TAB = (
 )
 
 
+# five tabs don't fit the panel in one row as viser spaces them, inline
+TAB_SPACING = "<style>[role=tablist] [role=tab] { padding: 0 5px !important; }</style>"
+
+
 def open_capture_tab(opened: int) -> str:
     """What the hidden HTML holds after the nth project: nothing before the first."""
     return OPEN_CAPTURE_TAB.format(n=opened) if opened else ""
@@ -111,9 +115,9 @@ def download_kind(state: MMState) -> str:
 class MarimapperSidebar:
     """The tabs, and the one place that writes the state out to them.
 
-    The Camera folder and the Scans tab are filled in by CameraPanel and
-    ScanList; Scan control and the Reconstruction tab are their own panels,
-    drawn from render() here.
+    The Camera folder, the Scans tab and the Fixtures tab are filled in by
+    CameraPanel, ScanList and FixturePanel; Scan control and the Reconstruction
+    tab are their own panels, drawn from render() here.
     """
 
     def __init__(self, gui: viser.GuiApi, state: MMState):
@@ -123,6 +127,7 @@ class MarimapperSidebar:
         self.project_name_text = gui.add_markdown(project_title(""))
         # outside the tabs: an inactive tab's contents aren't in the page
         self.capture_tab_opener = gui.add_html("")
+        gui.add_html(TAB_SPACING)
 
         self.tabs = gui.add_tab_group()
 
@@ -163,6 +168,9 @@ class MarimapperSidebar:
         with self.tabs.add_tab("Reconstruction", icon=viser.Icon.CIRCUIT_CHANGEOVER):
             self.reconstruction = ReconstructionPanel(gui, state)
 
+        # filled in by FixturePanel
+        self.fixtures_tab = self.tabs.add_tab("Fixtures", icon=viser.Icon.BULB)
+
         with self.tabs.add_tab("File", icon=viser.Icon.FOLDER):
             with gui.add_folder("Project"):
                 # the welcome screen's dialog: new, open, rename and delete
@@ -184,8 +192,8 @@ class MarimapperSidebar:
                 self.export_mvr_button = gui.add_button(
                     exports.MVR_KIND,
                     icon=viser.Icon.DOWNLOAD,
-                    hint="Downloads the reconstruction as an MVR scene, one "
-                    "fixture per LED, facing along its normal.",
+                    hint="Downloads the reconstruction as an MVR scene for "
+                    "lighting desks: each LED given a GDTF under Fixtures.",
                 )
             # what the backend chosen under Capture does with a map; its
             # buttons are named after it

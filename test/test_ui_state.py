@@ -4,6 +4,7 @@ from dataclasses import fields, is_dataclass, replace
 import pytest
 
 from marimapper.led import CURVED
+from marimapper.ui.patching import Patch
 from marimapper.ui.state import Detection, MMState, Project, Scan
 from marimapper.ui.transform import Transform
 
@@ -19,7 +20,7 @@ def test_runtime_fields_are_not_saved():
     assert not {f.name for f in fields(Session)} & set(saved)
 
 
-def changed(value):
+def changed(value, name=""):
     """Something of the same kind that is not the default."""
     if value is None:  # the webcam's index, until one is chosen
         return 2
@@ -32,6 +33,8 @@ def changed(value):
     if isinstance(value, dict):
         return {**value, "a driver": {"address": "10.0.0.1"}}
     if isinstance(value, list):
+        if name == "patches":
+            return [*value, Patch("rgbw.gdtf", "4 channel", "0-9,12")]
         return [*value, Scan(view_id=2, label="front", scan_range="0-9")]
     if isinstance(value, Transform):
         return Transform((1.0, 2.0, 3.0), (0.0, 1.0, 0.0, 0.0))
@@ -47,7 +50,7 @@ def test_every_project_setting_survives_a_save_and_load():
     a setting added later is covered without being named here."""
     state = MMState()
     for f in fields(Project):
-        setattr(state, f.name, changed(getattr(state, f.name)))
+        setattr(state, f.name, changed(getattr(state, f.name), f.name))
     state.gap_shape = CURVED  # one of a few: anything else loads as straight
 
     loaded = MMState()

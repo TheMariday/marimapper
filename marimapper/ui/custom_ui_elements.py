@@ -24,6 +24,20 @@ def bind(handle, state, field_name: str, read=lambda value: value):
         setattr(state, field_name, read(handle.value))
 
 
+# what markdown or HTML would make something of, as entities. me@par.gdtf,
+# www.par.com and https://par are made links even as entities: those marks
+# go in a piece of their own, which no link is found across
+MARKUP = str.maketrans(
+    {mark: f"&#{ord(mark)};" for mark in "&<>*_`[]\\~|"}
+    | {mark: f"<span>{mark}</span>" for mark in "@.:"}
+)
+
+
+def literal(text: str) -> str:
+    """Text for a markdown widget to show as it is, whatever is in it."""
+    return text.translate(MARKUP)
+
+
 def set_prop(handle, name: str, value) -> None:
     """Set a widget property, ignoring a widget a closed modal has removed."""
     try:
@@ -112,6 +126,16 @@ def stretched(strip: np.ndarray) -> np.ndarray:
     return cv2.resize(
         strip, (STRIP_WIDTH, STRIP_HEIGHT), interpolation=cv2.INTER_NEAREST
     )
+
+
+def marked(led_ids, span, color) -> np.ndarray:
+    """A strip over span with these LEDs marked, at the size it is shown. Each
+    one shows, however many LEDs share a column: stretched() would lose them."""
+    first, last = span
+    columns = (np.fromiter(led_ids, dtype=np.int64) - first) * STRIP_WIDTH
+    strip = np.full((STRIP_HEIGHT, STRIP_WIDTH, 3), Color.SKIPPED, dtype=np.uint8)
+    strip[:, columns // (last - first + 1)] = color
+    return strip
 
 
 class CustomProgress:

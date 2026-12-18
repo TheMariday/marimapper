@@ -127,11 +127,20 @@ even upload it straight to your backend if it supports that!
 
 The 3D CSV's columns are `index,x,y,z,xn,yn,zn,error`, and the zip holds one `index,u,v` CSV per enabled scan.
 
-**Download MVR** gives an [MVR](https://gdtf-share.com/) scene for lighting desks and visualisers:
-one RGB pixel fixture per LED, facing along its normal, with each map unit taken as 25mm.
-LEDs are patched by id from universe 1 address 1, as many whole pixels to a universe as fit.
-To place each LED as a different fixture, start marimapper with `--gdtf my_fixture.gdtf`,
-and `--gdtf-mode "Mode name"` if it shouldn't use the GDTF's first mode.
+### Lighting desks and visualisers (MVR)
+
+You can export your map as an [MVR](https://gdtf-share.com/) scene, with a GDTF fixture for each LED. Choose them in the **Fixtures** tab:
+
+1. Put your `.gdtf` files in the `fixtures` folder next to your projects folder (hover over **GDTF** to see where it is).
+They appear in the dropdown, next to a plain RGB pixel that's always there.
+2. Select some LEDs: hold Shift and click one to add it or take it out, hold Shift and drag a box to add everything in it
+(including LEDs hidden behind others), or type a range like `0-49,100`.
+3. Choose the GDTF, and its DMX mode if it has more than one, and press **Apply**. The LEDs are drawn as that fixture's 3D model.
+4. Press **Download MVR** in the **File** tab. LEDs with no fixture are drawn as circles and left out of the file, and you're told how many.
+
+Each fixture faces along its LED's normal, with each map unit taken as 25mm.
+They're patched in LED order from universe 1 address 1, never splitting a fixture over two universes.
+An LED with no fixture keeps 3 channels free, and one missing from the map keeps as many as the LED before it, so neither shifts the rest.
 
 Keep in mind that the **File** tab will only show you export options for whatever backend you've selected in the **Capture** tab.
 

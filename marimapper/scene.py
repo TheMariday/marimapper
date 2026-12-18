@@ -18,6 +18,7 @@ import viser
 import viser.transforms
 
 from marimapper import mvr, palette
+from marimapper.gdtf import Shape
 from marimapper.led import LedMap
 from marimapper.utils import Same
 
@@ -28,8 +29,20 @@ NORMAL_LENGTH = 0.2
 # neighbours never touch, even at the LED scale slider's top
 LED_RADIUS = 0.15
 LED_SPHERE = trimesh.creation.icosphere(subdivisions=1, radius=1.0)
-# how far each MVR fixture's beam line reaches: past a sphere, short of the next LED
-BEAM_LENGTH = 0.4
+MM_PER_METRE = 1000.0
+# the light is the same from every side, so a 3D model would show as a flat
+# outline: each face is darkened by how far it turns from this, in its
+# fixture's axes, to one of SHADES
+LIT_FROM = np.array((0.36, -0.48, -0.8))
+SHADES = (1.0, 0.82, 0.64, 0.46)
+# round each LED picked out: this many times as wide as its sphere, or a
+# fixture's own shape grown by this share of its longest side, or by this much
+# of a map unit if that's more: a pixel's chip is too small for a share to show
+HALO = 1.6
+SWELL = 0.03
+LEAST_SWELL = 0.06
+# held while clicking or dragging to pick LEDs out: without it both move the view
+SELECT_KEY = "shift"
 # viser's meshes are lit, unlike its points and lines. Ambient light alone
 # shades every face alike, so the spheres show their palette colour flat;
 # this bright is nearest the colour. No default lights and no environment
@@ -132,7 +145,7 @@ class Shown:
     camera_names: bool = True
     strips: bool = True
     normals: bool = True
-    mvr: bool = False  # each LED as its MVR fixture, in place of its sphere
+    fixtures: bool = True  # an LED with a fixture as that, not as a sphere
     floor_grid: bool = True  # and the origin's axes
     camera_scale: float = 1.0  # of each camera and its dots, not its name
     label_scale: float = 1.0  # of each camera's name, on screen
@@ -244,6 +257,59 @@ def strip_segments(led_map: LedMap) -> np.ndarray:
     return np.column_stack((rows, rows + 1)).astype(int)
 
 
+@dataclass(frozen=True, eq=False)
+class Model:
+    """What some LEDs are drawn as, in place of a sphere."""
+
+    shape: Shape
+    led_ids: frozenset
+
+
+def rows_of(leds: LedMap, led_ids) -> np.ndarray:
+    """The map's rows for these LEDs, those it has."""
+    return np.flatnonzero(np.isin(leds.ids, np.fromiter(led_ids, dtype=np.int64)))
+
+
+def shaded(shape: Shape) -> list:
+    """(brightness, vertices, faces) for the faces of each shade: instances
+    take one colour each, so each shade is a mesh of its own."""
+    corners = shape.vertices[shape.faces]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    # 1 facing it, 0 facing away; a face of no size is neither
+    facing_it = np.full(len(normals), 0.5)
+    sized = lengths > 0
+    facing_it[sized] = (normals[sized] @ LIT_FROM / lengths[sized] + 1) / 2
+    which = np.minimum((1 - facing_it) * len(SHADES), len(SHADES) - 1).astype(int)
+
+    parts = []
+    for index, brightness in enumerate(SHADES):
+        faces = shape.faces[which == index]
+        if len(faces):
+            used, renumbered = np.unique(faces, return_inverse=True)
+            parts.append((brightness, shape.vertices[used], renumbered.reshape(-1, 3)))
+    return parts
+
+
+def swollen(shape: Shape) -> np.ndarray:
+    """Its vertices in map units, each moved out of the surface enough to see."""
+    # one normal a corner, not one a face: corners that met still do
+    _, which = np.unique(shape.vertices.round(6), axis=0, return_inverse=True)
+    which = which.reshape(-1)
+    corners = shape.vertices[shape.faces]
+    # as long as twice the face's area, so the big faces count for most.
+    # trimesh's own vertex_normals wants scipy, and takes seconds without it
+    facing = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normals = np.zeros((which.max() + 1, 3))
+    for corner in range(3):
+        np.add.at(normals, which[shape.faces[:, corner]], facing)
+    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
+    normals = np.divide(normals, lengths, out=normals, where=lengths > 0)
+    vertices = shape.vertices * MM_PER_METRE / mvr.MM_PER_UNIT
+    reach = max(np.ptp(vertices, axis=0).max() * SWELL, LEAST_SWELL)
+    return vertices + normals[which] * reach
+
+
 class SceneRenderer:
     def __init__(self, scene: viser.SceneApi, camera_fov: int = 60):
         self._scene = scene
@@ -254,11 +320,13 @@ class SceneRenderer:
         # path -> the frame a camera hangs in, moved rather than made again
         self._frames: dict = {}
         self._map_nodes: set = set()  # what draw_map last put up
+        self._halos: set = set()  # and what draw_selected did
         self._gizmos: dict = {}
         self._handle_shown: dict = {}  # map index -> whether its handle shows
         self._camera_scale = 1.0  # what each camera and its dots are scaled by
         self._label_scale = 1.0
         self._names_shown = True  # whether cameras carry their scan's name
+        self._led_clicked = None
 
         scene.set_up_direction("+y")
         scene.configure_default_lights(False)
@@ -324,6 +392,15 @@ class SceneRenderer:
     def on_transform(self, callback, index: int = 0):
         self.gizmo(index).on_update(lambda event: callback(event.target))
 
+    def on_led_click(self, callback) -> None:
+        """callback(led id) on a Shift+click, for maps drawn from now on. On
+        viser's thread, so it should only queue something."""
+        self._led_clicked = callback
+
+    def on_box(self, callback) -> None:
+        """callback(event) when a box is dragged with Shift held."""
+        self._scene.on_rect_select(modifier=SELECT_KEY)(callback)
+
     def clear(self):
         """Forget the map, and the way anyone had turned it."""
         self.render(LedMap.empty())
@@ -349,8 +426,13 @@ class SceneRenderer:
         map_index: int = 0,
         disabled=(),
         shown: Shown = Shown(),
+        models=(),
+        selected=(),
     ):
         """Draw the map and every scan's camera, as far as `shown` says.
+
+        `models`: what to draw some LEDs as, not spheres. `selected`: the ids
+        of the LEDs picked out.
 
         `seen` is what each enabled scan saw, by view id: a placed camera
         missing from it is a scan turned off since the map was built, which
@@ -406,15 +488,37 @@ class SceneRenderer:
                 f"{root}/map",
                 (
                     Same(leds),
+                    Same(models),
                     shown.strips,
                     shown.normals,
-                    shown.mvr,
+                    shown.fixtures,
                     shown.led_scale,
                     shown.normal_scale,
                 ),
-                lambda: self.draw_map(leds, root, shown),
+                lambda: self.draw_map(leds, root, shown, models),
             )
             wanted.update(self._map_nodes)
+
+            rows = rows_of(leds, selected)
+            if len(rows):
+
+                def draw_selected():
+                    self._halos = self.draw_selected(leds, rows, root, models, shown)
+
+                self._put(
+                    f"{root}/selected",
+                    (
+                        Same(leds),
+                        Same(models),
+                        rows.tobytes(),
+                        shown.fixtures,
+                        shown.led_scale,
+                    ),
+                    draw_selected,
+                )
+                wanted |= self._halos
+            else:  # so the same ones picked again are drawn again
+                self._drawn.pop(f"{root}/selected", None)
 
         # a camera's dots and name before the camera, and it before its frame
         for path in sorted(self._paths - wanted, key=len, reverse=True):
@@ -423,6 +527,7 @@ class SceneRenderer:
             self._frames.pop(path, None)
         if not len(leds):
             self._drawn.pop(f"{root}/map", None)
+            self._drawn.pop(f"{root}/selected", None)
 
         self._paths = wanted
 
@@ -518,57 +623,119 @@ class SceneRenderer:
 
         return paths
 
-    def draw_fixtures(self, leds: LedMap, root: str) -> set:
-        """Each LED as Download MVR places it: its fixture's body, true to size
-        at the export's mm a unit and turned as the file turns it, coloured as
-        its sphere would be, and a line the way its beam points."""
-        turned = mvr.fixture_orientations(leds)
-        body = trimesh.creation.box(
-            extents=np.array(mvr.fixture_type().body) * 1000 / mvr.MM_PER_UNIT
-        )
-        positions = leds.positions
+    def draw_model(self, leds: LedMap, rows, model: Model, path: str) -> set:
+        """These rows' LEDs as their fixture: true to size at the export's mm
+        a unit and turned as the file turns them, in the colour their spheres
+        would be. Returns the paths."""
+        turned = mvr.fixture_orientations(leds)[rows]
+        colors = leds.colors()[rows]
+        paths = set()
+        for index, (brightness, vertices, faces) in enumerate(shaded(model.shape)):
+            shade = f"{path}-{index}"
+            handle = self._scene.add_batched_meshes_simple(
+                shade,
+                vertices=vertices * MM_PER_METRE / mvr.MM_PER_UNIT,
+                faces=faces,
+                batched_wxyzs=viser.transforms.SO3.from_matrix(turned).wxyz,
+                batched_positions=leds.positions[rows],
+                batched_colors=np.round(colors * brightness).astype(np.uint8),
+                lod="off",
+                cast_shadow=False,
+                receive_shadow=False,
+            )
+            self.clickable(handle, leds.ids[rows])
+            paths.add(shade)
+        return paths
 
-        self._scene.add_batched_meshes_simple(
-            f"{root}/fixtures",
-            vertices=body.vertices,
-            faces=body.faces,
-            batched_wxyzs=viser.transforms.SO3.from_matrix(turned).wxyz,
-            batched_positions=positions,
-            batched_colors=leds.colors(),
-            lod="off",
-            flat_shading=True,
-            cast_shadow=False,
-            receive_shadow=False,
-        )
-        # a GDTF beam shines down its fixture's -z
-        beams = -turned[:, :, 2] * BEAM_LENGTH
-        self._scene.add_line_segments(
-            f"{root}/beams",
-            points=np.stack([positions, positions + beams], axis=1),
-            colors=palette.MVR_BEAM,
-        )
-        return {f"{root}/fixtures", f"{root}/beams"}
+    def clickable(self, handle, led_ids) -> None:
+        """Shift+click on one of these, drawn one per LED, says which LED."""
+        if self._led_clicked is None:
+            return
+        ids, clicked = led_ids.copy(), self._led_clicked
 
-    def draw_map(self, leds: LedMap, root: str, shown: Shown = Shown()) -> None:
-        """The LEDs, and their normals and strips if shown. A part left out
-        is not in _map_nodes, so render takes it down."""
-        positions = leds.positions
+        @handle.on_click(modifier=SELECT_KEY)
+        def _(event):
+            if event.instance_index is not None:
+                clicked(int(ids[event.instance_index]))
 
-        if shown.mvr:
-            self._map_nodes = self.draw_fixtures(leds, root)
-        else:
+    def draw_selected(self, leds: LedMap, rows, root: str, models, shown) -> set:
+        """A halo round each of these rows' LEDs: a wider sphere round a sphere,
+        and a fixture a little swollen round itself. Returns the paths."""
+        halos = []
+        spheres = np.ones(len(leds), dtype=bool)
+        for model in models if shown.fixtures else ():
+            its_rows = rows_of(leds, model.led_ids)
+            spheres[its_rows] = False
+            halos.append(
+                (
+                    np.intersect1d(rows, its_rows),
+                    swollen(model.shape),
+                    model.shape.faces,
+                )
+            )
+        halos.append(
+            (
+                rows[spheres[rows]],
+                LED_SPHERE.vertices * (LED_RADIUS * shown.led_scale * HALO),
+                LED_SPHERE.faces,
+            )
+        )
+
+        turned = viser.transforms.SO3.from_matrix(mvr.fixture_orientations(leds)).wxyz
+        paths = set()
+        for index, (its_rows, vertices, faces) in enumerate(halos):
+            if not len(its_rows):
+                continue
+            path = f"{root}/selected-{index}"
             self._scene.add_batched_meshes_simple(
+                path,
+                vertices=vertices,
+                faces=faces,
+                batched_wxyzs=turned[its_rows],
+                batched_positions=leds.positions[its_rows],
+                batched_colors=palette.SELECTED,
+                # only its far side, so the LED shows inside it. Solid: the floor
+                # and its logo would hide a see-through one that is below them
+                side="back",
+                lod="off",
+                cast_shadow=False,
+                receive_shadow=False,
+            )
+            paths.add(path)
+        return paths
+
+    def draw_map(
+        self, leds: LedMap, root: str, shown: Shown = Shown(), models=()
+    ) -> None:
+        """The LEDs, each as its fixture or else a sphere, and their normals
+        and strips if shown. A part left out is not in _map_nodes, so render
+        takes it down."""
+        positions = leds.positions
+        self._map_nodes = set()
+
+        spheres = np.ones(len(leds), dtype=bool)
+        for index, model in enumerate(models if shown.fixtures else ()):
+            rows = rows_of(leds, model.led_ids)
+            if len(rows):
+                self._map_nodes |= self.draw_model(
+                    leds, rows, model, f"{root}/fixture-{index}"
+                )
+                spheres[rows] = False
+
+        if spheres.any():
+            handle = self._scene.add_batched_meshes_simple(
                 f"{root}/leds",
                 vertices=LED_SPHERE.vertices * (LED_RADIUS * shown.led_scale),
                 faces=LED_SPHERE.faces,
-                batched_wxyzs=np.tile((1.0, 0.0, 0.0, 0.0), (len(positions), 1)),
-                batched_positions=positions,
-                batched_colors=leds.colors(),
+                batched_wxyzs=np.tile((1.0, 0.0, 0.0, 0.0), (int(spheres.sum()), 1)),
+                batched_positions=positions[spheres],
+                batched_colors=leds.colors()[spheres],
                 lod="off",  # each is a handful of faces: nothing to simplify
                 cast_shadow=False,
                 receive_shadow=False,
             )
-            self._map_nodes = {f"{root}/leds"}
+            self.clickable(handle, leds.ids[spheres])
+            self._map_nodes.add(f"{root}/leds")
 
         if shown.normals:
             normals = leds.normals * NORMAL_LENGTH * shown.normal_scale

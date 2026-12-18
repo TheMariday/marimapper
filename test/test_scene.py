@@ -325,12 +325,23 @@ class Frame:
         super().__setattr__(key, value)
 
 
+class Clickable:
+    """A mesh's handle: who wants to hear of which clicks."""
+
+    def __init__(self):
+        self.clicks = []
+
+    def on_click(self, modifier=None):
+        return lambda callback: self.clicks.append((modifier, callback))
+
+
 class Scene:
     """Enough viser to see what a render asks for."""
 
     def __init__(self):
         self.paths = []
         self.made = {}  # path -> what it was given
+        self.handles = {}  # path -> what can be clicked
         self.gizmos = []
         self.removed = []
 
@@ -380,6 +391,8 @@ class Scene:
     def add_batched_meshes_simple(self, name, **k):
         self.paths.append(name)
         self.made[name] = k
+        self.handles[name] = Clickable()
+        return self.handles[name]
 
     def add_line_segments(self, name, **k):
         self.paths.append(name)
@@ -479,7 +492,7 @@ class Counting(Scene):
 
     def add_batched_meshes_simple(self, name, **k):
         self.sent.append(name)
-        super().add_batched_meshes_simple(name, **k)
+        return super().add_batched_meshes_simple(name, **k)
 
 
 def test_drawing_the_same_scene_twice_sends_nothing_the_second_time():
@@ -607,80 +620,257 @@ def test_strips_and_normals_off_leave_the_leds():
     assert sorted(scene.removed) == ["/map/0/normals", "/map/0/strips"]
 
 
-def test_mvr_fixtures_take_the_place_of_the_spheres():
-    """A 5mm chip would sit hidden inside an LED's sphere."""
+# ------------------------------------------------ LEDs drawn as fixtures
+
+
+def a_model(*led_ids, size=(0.1, 0.05, 0.025)):
+    """A box this big, in metres, for these LEDs."""
+    import trimesh
+
+    from marimapper.gdtf import Shape
+    from marimapper.scene import Model
+
+    box = trimesh.creation.box(extents=size)
+    return Model(Shape(np.array(box.vertices), np.array(box.faces)), frozenset(led_ids))
+
+
+def drawn_as_fixtures(leds, *models, **more):
+    """The scene, and the nodes of each model's shades."""
+    from marimapper.scene import SceneRenderer
+
+    scene = Scene()
+    SceneRenderer(scene).render(leds, models=models, **more)
+    return scene, {p: k for p, k in scene.made.items() if "/fixture-" in p}
+
+
+def test_only_the_leds_with_a_fixture_are_drawn_as_one():
+    leds = at((0, (0, 0, 0)), (1, (1, 0, 0)), (2, (2, 0, 0)))
+
+    scene, fixtures = drawn_as_fixtures(leds, a_model(1))
+
+    assert scene.made["/map/0/leds"]["batched_positions"].tolist() == [
+        [0, 0, 0],
+        [2, 0, 0],
+    ]
+    assert fixtures
+    for shade in fixtures.values():
+        assert shade["batched_positions"].tolist() == [[1, 0, 0]]
+
+
+def test_with_every_led_a_fixture_there_are_no_spheres():
+    scene, _ = drawn_as_fixtures(at((0, (0, 0, 0))), a_model(0))
+
+    assert "/map/0/leds" not in scene.made
+
+
+def test_a_fixture_whose_leds_are_not_in_the_map_draws_nothing():
+    scene, fixtures = drawn_as_fixtures(at((0, (0, 0, 0))), a_model(7))
+
+    assert not fixtures
+    assert "/map/0/leds" in scene.made
+
+
+def test_fixtures_off_draws_every_led_as_a_sphere():
     from marimapper.scene import Shown
 
-    scene = rendered(Shown(mvr=True))
+    leds = at((0, (0, 0, 0)), (1, (1, 0, 0)))
+    scene, fixtures = drawn_as_fixtures(leds, a_model(1), shown=Shown(fixtures=False))
 
-    assert "/map/0/leds" in scene.removed
-    assert {"/map/0/fixtures", "/map/0/beams"} <= set(scene.made)
+    assert not fixtures
+    assert len(scene.made["/map/0/leds"]["batched_positions"]) == 2
 
 
-def test_mvr_fixtures_off_brings_the_spheres_back():
-    from marimapper.scene import SceneRenderer, Shown
+def test_a_fixture_taken_away_brings_its_sphere_back():
+    from marimapper.scene import SceneRenderer
 
     scene = Scene()
     renderer = SceneRenderer(scene)
-    for shown in (Shown(mvr=True), Shown()):
-        renderer.render(two_leds_seen_by_scan_3(), shown=shown)
+    leds = at((0, (0, 0, 0)))
+    renderer.render(leds, models=(a_model(0),))
+    fixtures = {path for path in scene.made if "/fixture-" in path}
 
-    assert {"/map/0/fixtures", "/map/0/beams"} <= set(scene.removed)
-    assert scene.paths[-1 - scene.paths[::-1].index("/map/0/leds")] == "/map/0/leds"
-    assert scene.paths.count("/map/0/leds") == 1
+    renderer.render(leds, models=())
+
+    assert fixtures and fixtures <= set(scene.removed)
+    assert "/map/0/leds" in scene.made
 
 
 @pytest.mark.parametrize("normal", [(0, 0, 1), (0, 1, 0), (1, 0, 0), (0.2, -0.6, 0.7)])
 def test_each_fixture_is_turned_so_its_beam_follows_the_normal(normal):
-    """The view turns each body as the file does: its -z along the LED's normal,
-    on the scene's own axes."""
+    """Turned as the file turns it: its -z along the LED's normal, on the
+    scene's own axes."""
     import viser.transforms
 
-    from marimapper.scene import BEAM_LENGTH, SceneRenderer, Shown
-
-    scene = Scene()
     leds = LedMap.of({0: (1.0, 2.0, 3.0)}, normals={0: normal})
-    SceneRenderer(scene).render(leds, shown=Shown(mvr=True))
+    _, fixtures = drawn_as_fixtures(leds, a_model(0))
 
-    wxyz = scene.made["/map/0/fixtures"]["batched_wxyzs"][0]
-    rotation = viser.transforms.SO3(np.asarray(wxyz)).as_matrix()
     facing = np.array(normal, dtype=float) / np.linalg.norm(normal)
-    assert -rotation[:, 2] == pytest.approx(facing, abs=1e-6)
-
-    start, end = scene.made["/map/0/beams"]["points"][0]
-    assert start == pytest.approx([1.0, 2.0, 3.0])
-    assert end - start == pytest.approx(facing * BEAM_LENGTH, abs=1e-6)
+    for shade in fixtures.values():
+        rotation = viser.transforms.SO3(shade["batched_wxyzs"][0]).as_matrix()
+        assert -rotation[:, 2] == pytest.approx(facing, abs=1e-6)
 
 
 def test_each_fixture_lies_as_its_led_does():
     """Its x runs the way the LED lies, on the scene's own axes."""
     import viser.transforms
 
-    from marimapper.scene import SceneRenderer, Shown
-
     from marimapper.led import facing
 
-    scene = Scene()
-    leds = LedMap.of({0: (0.0, 0.0, 0.0), 1: (0.0, 1.0, 0.0)}).changed(
+    leds = at((0, (0, 0, 0)), (1, (0, 1, 0))).changed(
         orientations=np.array([facing((0, 0, 1), (0, 1, 0))] * 2)
     )
-    SceneRenderer(scene).render(leds, shown=Shown(mvr=True))
+    _, fixtures = drawn_as_fixtures(leds, a_model(0, 1))
 
-    for wxyz in scene.made["/map/0/fixtures"]["batched_wxyzs"]:
-        rotation = viser.transforms.SO3(np.asarray(wxyz)).as_matrix()
-        assert rotation[:, 0] == pytest.approx([0.0, 1.0, 0.0], abs=1e-6)
+    for shade in fixtures.values():
+        for wxyz in shade["batched_wxyzs"]:
+            rotation = viser.transforms.SO3(wxyz).as_matrix()
+            assert rotation[:, 0] == pytest.approx([0.0, 1.0, 0.0], abs=1e-6)
 
 
-def test_each_fixture_is_its_gdtf_body_true_to_size():
-    """The bundled 5mm x 5mm x 1.2mm chip, at 25mm a unit."""
-    from marimapper.scene import SceneRenderer, Shown
+def test_a_fixture_is_drawn_true_to_size():
+    """100 x 50 x 25mm, at the export's 25mm a unit."""
+    _, fixtures = drawn_as_fixtures(at((0, (0, 0, 0))), a_model(0))
+
+    vertices = np.concatenate([shade["vertices"] for shade in fixtures.values()])
+    assert np.ptp(vertices, axis=0) == pytest.approx([4.0, 2.0, 1.0])
+
+
+def test_a_fixture_is_in_its_led_s_colour_shaded_so_its_shape_shows():
+    """The light is flat: one colour all over would be an outline."""
+    _, fixtures = drawn_as_fixtures(at((0, (0, 0, 0))), a_model(0))
+
+    colors = np.array([shade["batched_colors"][0] for shade in fixtures.values()])
+    assert len(np.unique(colors, axis=0)) >= 3
+    green = np.array(at((0, (0, 0, 0))).colors()[0], dtype=float)
+    for color in colors:
+        assert color / color.max() == pytest.approx(green / green.max(), abs=0.03)
+
+
+def test_every_face_is_in_one_shade():
+    from marimapper.scene import shaded
+
+    shape = a_model(0).shape
+    parts = shaded(shape)
+
+    assert sum(len(faces) for _, _, faces in parts) == len(shape.faces)
+    for _, vertices, faces in parts:
+        assert faces.max() < len(vertices)
+
+
+# ----------------------------------------------------- picking LEDs out
+
+
+def clicked(scene, path, instance):
+    """Shift+click this one of a node's instances."""
+    from types import SimpleNamespace
+
+    (modifier, callback) = scene.handles[path].clicks[0]
+    assert modifier == "shift", "a plain click is for turning the view"
+    callback(SimpleNamespace(instance_index=instance))
+
+
+def test_a_click_names_the_led_whatever_it_is_drawn_as():
+    from marimapper.scene import SceneRenderer
+
+    scene, said = Scene(), []
+    renderer = SceneRenderer(scene)
+    renderer.on_led_click(said.append)
+    leds = at((3, (0, 0, 0)), (5, (1, 0, 0)), (9, (2, 0, 0)))
+    renderer.render(leds, models=(a_model(5),))
+
+    clicked(scene, "/map/0/leds", 1)
+    clicked(scene, next(path for path in scene.made if "/fixture-" in path), 0)
+
+    assert said == [9, 5]
+
+
+def halos(scene) -> dict:
+    return {p: k for p, k in scene.made.items() if "/selected-" in p}
+
+
+def test_each_led_picked_out_gets_a_halo_and_only_those_in_the_map():
+    from marimapper.scene import SceneRenderer
 
     scene = Scene()
-    leds = LedMap.of({0: (0.0, 0.0, 0.0)}, normals={0: (0, -1, 0)})
-    SceneRenderer(scene).render(leds, shown=Shown(mvr=True))
+    leds = at((0, (0, 0, 0)), (1, (1, 0, 0)), (2, (2, 0, 0)))
+    SceneRenderer(scene).render(leds, selected=(1, 40))
 
-    vertices = scene.made["/map/0/fixtures"]["vertices"]
-    assert np.ptp(vertices, axis=0) == pytest.approx([0.2, 0.2, 0.048])
+    (halo,) = halos(scene).values()
+    assert halo["batched_positions"].tolist() == [[1, 0, 0]]
+
+
+def test_a_halo_is_solid_and_open_towards_whoever_looks():
+    """See-through, it went missing behind the floor, which is too."""
+    scene, _ = drawn_as_fixtures(
+        at((0, (0, 0, 0)), (1, (1, 0, 0))), a_model(0), selected=(0, 1)
+    )
+
+    assert len(halos(scene)) == 2
+    for halo in halos(scene).values():
+        assert halo.get("opacity") is None
+        assert halo["side"] == "back"
+
+
+def test_a_fixture_s_halo_is_its_own_shape_a_little_bigger():
+    """A ball round a par can hid everything behind it."""
+    scene, _ = drawn_as_fixtures(at((0, (0, 0, 0))), a_model(0), selected=(0,))
+
+    (halo,) = halos(scene).values()
+    size = np.ptp(halo["vertices"], axis=0)
+    assert np.all(size > [4.0, 2.0, 1.0])
+    assert np.all(size < np.array([4.0, 2.0, 1.0]) + 0.3)
+
+
+def test_a_halo_is_made_without_scipy_complaining(caplog):
+    """trimesh's own normals log a traceback and go slow without it."""
+    from marimapper.scene import swollen
+
+    shape = a_model(0).shape
+    moved = swollen(shape) - shape.vertices * 40  # 25mm a unit
+
+    assert not caplog.records
+    # every corner outwards, and as far
+    assert (np.sign(moved) == np.sign(shape.vertices)).all()
+    assert np.linalg.norm(moved, axis=1) == pytest.approx(4.0 * 0.03)
+
+
+def test_a_tiny_fixture_s_halo_still_shows():
+    """A 5mm chip grown by a share of itself was no halo anybody could see."""
+    chip = a_model(0, size=(0.005, 0.005, 0.0012))
+    scene, _ = drawn_as_fixtures(at((0, (0, 0, 0))), chip, selected=(0,))
+
+    (halo,) = halos(scene).values()
+    assert np.ptp(halo["vertices"], axis=0).max() > 0.2 * 1.25
+
+
+def test_picking_leds_out_does_not_send_the_map_again():
+    from marimapper.scene import SceneRenderer
+
+    scene = Counting()
+    renderer = SceneRenderer(scene)
+    leds = at((0, (0, 0, 0)), (1, (1, 0, 0)))
+    renderer.render(leds)
+    scene.sent.clear()
+
+    renderer.render(leds, selected=(1,))
+
+    assert scene.sent == list(halos(scene))
+
+
+def test_halos_go_when_nothing_is_picked_and_come_back():
+    from marimapper.scene import SceneRenderer
+
+    scene = Counting()
+    renderer = SceneRenderer(scene)
+    leds = at((0, (0, 0, 0)))
+    renderer.render(leds, selected=(0,))
+    renderer.render(leds, selected=())
+    assert set(halos(scene)) <= set(scene.removed)
+    scene.sent.clear()
+
+    renderer.render(leds, selected=(0,))
+
+    assert scene.sent == list(halos(scene))
 
 
 def test_floor_grid_off_hides_the_grid_the_origin_and_the_logo():

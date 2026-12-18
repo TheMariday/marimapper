@@ -7,6 +7,7 @@ from marimapper.led import GAP_SHAPES, STRAIGHT, Detection
 from marimapper.ui import movement
 
 from marimapper.ui import ranges
+from marimapper.ui.patching import Patch
 from marimapper.ui.transform import Transform
 
 
@@ -157,13 +158,15 @@ class Project:
     show_camera_names: bool = True
     show_strips: bool = True
     show_normals: bool = False
-    show_mvr: bool = False  # each LED as the MVR export places it
+    show_fixtures: bool = True  # an LED with a fixture as its 3D model
     show_floor_grid: bool = True  # and the origin's axes
     camera_scale: float = 1.0  # of each camera, its dots with it
     label_scale: float = 1.0  # of each camera's name
     led_scale: float = 1.0  # of each LED in the map
     normal_scale: float = 1.0  # of each LED's normal line
     scans: list[Scan] = field(default_factory=list)
+    # which LEDs are which fixture. A new list each time, never changed in place
+    patches: list[Patch] = field(default_factory=list)
 
     def active_scans(self) -> list:
         return [scan for scan in self.scans if scan.enabled]
@@ -197,6 +200,8 @@ class Session:
     # of those: filled in between neighbours, and placed twice and merged
     gap_filled_count: int = 0
     merged_count: int = 0
+    # the LEDs picked out, as the range box shows them: see selection
+    selected_leds: str = ""
     # counts projects created, opened or imported: each one shows Capture
     projects_opened: int = 0
 
@@ -306,6 +311,7 @@ class MMState(Project, Session):
     def to_json(self) -> dict:
         data = {f.name: getattr(self, f.name) for f in fields(Project)}
         data["scans"] = [_scan_to_json(scan) for scan in self.scans]
+        data["patches"] = [asdict(patch) for patch in self.patches]
         data["camera"] = asdict(self.camera)
         data["map_transform"] = asdict(self.map_transform)
         return data
@@ -323,6 +329,10 @@ class MMState(Project, Session):
             changes["gap_shape"] = STRAIGHT
         if "scans" in changes:
             changes["scans"] = [_scan_from_json(scan) for scan in changes["scans"]]
+        if "patches" in changes:
+            changes["patches"] = [
+                Patch(**_known(Patch, patch)) for patch in changes["patches"]
+            ]
         if "camera" in changes:
             changes["camera"] = CameraConfig(**_known(CameraConfig, changes["camera"]))
         if "map_transform" in changes:
