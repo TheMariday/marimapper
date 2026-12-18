@@ -2207,11 +2207,20 @@ def test_strip_size_reaches_the_scene_and_greys_out_with_strips_off(app):
     assert not slider.disabled
 
 
-def test_normals_are_no_longer_offered(app):
-    """Each LED's disk shows which way it faces, its back dark."""
+def test_normals_reach_the_scene_and_their_size_greys_out_with_them_off(app):
+    app.render()
     panel = app.sidebar.reconstruction
-    assert "show_normals" not in panel.view_checkboxes
-    assert not hasattr(panel, "normal_scale_slider")
+    assert panel.view_checkboxes["show_normals"].value is False
+    assert panel.normal_scale_slider.disabled
+
+    app.state.show_normals = True
+    app.state.normal_scale = 2.0
+    app.render()
+
+    assert not panel.normal_scale_slider.disabled
+    assert panel.normal_scale_slider.value == 2.0
+    shown = app.scene_feed.shown()
+    assert shown.normals and shown.normal_scale == 2.0
 
 
 def test_the_view_folder_shows_what_is_drawn_then_how_big(app):
@@ -2219,11 +2228,13 @@ def test_the_view_folder_shows_what_is_drawn_then_how_big(app):
     toggles = panel.view_checkboxes
     shown_order = [
         toggles["show_strips"],
+        toggles["show_normals"],
         toggles["show_cameras"],
         toggles["show_camera_names"],
         toggles["show_floor_grid"],
         panel.led_size_slider,
         panel.strip_size_slider,
+        panel.normal_scale_slider,
         panel.camera_scale_slider,
         panel.label_scale_slider,
     ]

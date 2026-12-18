@@ -8,6 +8,7 @@ from marimapper.scene import (
     CAMERA_SCALES,
     LABEL_SCALES,
     LED_SIZES,
+    NORMAL_SCALES,
     STRIP_SIZES,
     within,
 )
@@ -42,6 +43,7 @@ VIEW_TOGGLES = {
         "Strips",
         "The tape joining each LED to the next, its back dark where it faces away.",
     ),
+    "show_normals": ("Normals", "A line the way each LED faces."),
     "show_cameras": (
         "Cameras",
         "Every scan's camera, with the LEDs it saw and its name.",
@@ -176,9 +178,8 @@ class ReconstructionPanel:
                 max=LED_SIZES[1],
                 step=0.05,
                 initial_value=state.led_size,
-                hint="How wide each LED's disk is drawn, in LED spacings: 1 "
-                "is as far as one LED is from the next. Each lies as the LED "
-                "does, its back dark.",
+                hint="How wide each LED is drawn, as a share of how far "
+                "apart the LEDs around it are: 1 is from one to the next.",
             )
             self.strip_size_slider = gui.add_slider(
                 "Strip size",
@@ -186,7 +187,17 @@ class ReconstructionPanel:
                 max=STRIP_SIZES[1],
                 step=0.05,
                 initial_value=state.strip_size,
-                hint="How wide each strip is drawn, in LED spacings.",
+                hint="How wide each strip is drawn, as a share of how far "
+                "apart its LEDs are.",
+            )
+            self.normal_scale_slider = gui.add_slider(
+                "Normal size",
+                min=NORMAL_SCALES[0],
+                max=NORMAL_SCALES[1],
+                step=0.25,
+                initial_value=state.normal_scale,
+                hint="How long the line showing which way each LED faces is "
+                "drawn, as a share of how far apart the LEDs around it are.",
             )
             self.camera_scale_slider = gui.add_slider(
                 "Camera size",
@@ -220,6 +231,12 @@ class ReconstructionPanel:
             state,
             "strip_size",
             lambda value: within(value, STRIP_SIZES),
+        )
+        bind(
+            self.normal_scale_slider,
+            state,
+            "normal_scale",
+            lambda value: within(value, NORMAL_SCALES),
         )
         bind(
             self.camera_scale_slider,
@@ -277,6 +294,8 @@ class ReconstructionPanel:
         set_value(self.led_size_slider, state.led_size)
         set_value(self.strip_size_slider, state.strip_size)
         self.strip_size_slider.disabled = not state.show_strips
+        set_value(self.normal_scale_slider, state.normal_scale)
+        self.normal_scale_slider.disabled = not state.show_normals
         set_value(self.camera_scale_slider, state.camera_scale)
         set_value(self.label_scale_slider, state.label_scale)
         self.camera_scale_slider.disabled = not state.show_cameras

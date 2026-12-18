@@ -75,6 +75,8 @@ class SceneFeed:
             label_scale=state.label_scale,
             led_size=state.led_size,
             strip_size=state.strip_size,
+            normals=state.show_normals,
+            normal_scale=state.normal_scale,
         )
 
     def seen(self) -> Seen:

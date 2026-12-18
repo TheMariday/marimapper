@@ -159,12 +159,14 @@ class Project:
     show_cameras: bool = True  # every camera, with its dots and name
     show_camera_names: bool = True
     show_strips: bool = True
+    show_normals: bool = False
     show_floor_grid: bool = True  # and the origin's axes
     camera_scale: float = 1.0  # of each camera, its dots with it
     label_scale: float = 1.0  # of each camera's name
-    # in scene units, where neighbouring LEDs sit 1 apart: scene.LED_SIZE's
-    led_size: float = 0.3  # across each LED's disk
+    # shares of the LED spacing nearby: scene.LED_SIZE's
+    led_size: float = 0.3  # across each LED's sphere
     strip_size: float = 0.1  # across each strip
+    normal_scale: float = 1.0  # of each LED's normal line
     scans: list[Scan] = field(default_factory=list)
 
     def active_scans(self) -> list:
@@ -322,7 +324,7 @@ class MMState(Project, Session):
         another shape for them."""
         if "led_scale" in data and "led_size" not in data:
             # saved as a multiple of a sphere 0.3 across, before sizes were
-            # in scene units: the same size drawn
+            # in spacings: the same size drawn
             data = {**data, "led_size": OLD_LED_WIDTH * data["led_scale"]}
         changes = _known(Project, {**MMState().to_json(), **data})
         if changes["gap_shape"] not in GAP_SHAPES:
