@@ -35,7 +35,7 @@ CURVED = "curved"
 GAP_SHAPES = (STRAIGHT, CURVED)
 # points along a curve, for measuring it and spacing its LEDs along it
 CURVE_SAMPLES = 200
-# halvings in the search for the handles that stretch a curve to its length
+# halvings in the search for the handles that fit a curve to its length
 CURVE_SEARCH_STEPS = 24
 # a gap whose strip runs within this of its chord either side is a straight
 # strip's: its ends only look too close from where they were placed, and
@@ -322,9 +322,9 @@ def fill_gaps(
 ) -> LedMap:
     """Place the LEDs missing between two placed ones, evenly along the line
     between them, or along a curve with a CURVED shape, where the gap is at
-    most max_missing long and its ends are about as far apart as that many
-    LEDs should be. Along the strip, that is: a curved gap fits if any length
-    from the line between its ends to the arc through its turn does.
+    most max_missing long and every LED placed, with the two either side,
+    comes out about as far from the next as the strip's LEDs are: neither
+    closer than min_distance nor further than max_distance of that apart.
 
     How far apart LEDs should be is judged from the neighbours nearby, not
     the whole map: one install can mix strips of different densities (a
@@ -337,57 +337,42 @@ def fill_gaps(
 
     gaps = np.diff(led_map.ids) - 1
     lengths = np.linalg.norm(np.diff(led_map.positions, axis=0), axis=1)
-    per_led = lengths / (gaps + 1)
     candidates = np.flatnonzero((gaps >= 1) & (gaps <= max_missing))
     if not len(candidates):
         return led_map
-
     expected = local_spacing(led_map, led_map.ids[candidates])
-    p = led_map.positions
-    shortest = longest = per_led[candidates] / expected
-    if shape == CURVED:
-        # which way the strip runs into each gap, from its start and its end
-        ways = [
-            (
-                into_gap(led_map, row, -1, spacing),
-                into_gap(led_map, row + 1, 1, spacing),
-            )
-            for row, spacing in zip(candidates, expected, strict=True)
-        ]
-        # round a turn the strip across a gap is longer than the line between
-        # its ends: as long as the arc through the turn, or nearer the line
-        # where the wire ran long round a panel's corner. A gap round a
-        # hairpin fits by its arc, one round a wide corner by its line, and a
-        # straight strip's, whose arc is its line, by neither if its ends are
-        # only too close
-        arcs = np.array(
-            [
-                arc_length(p[row], p[row + 1], *way)
-                for row, way in zip(candidates, ways, strict=True)
-            ]
-        )
-        longest = np.maximum(shortest, arcs / (gaps[candidates] + 1) / expected)
-    fits = (longest > min_distance) & (shortest < max_distance)
-    if not fits.any():
-        return led_map
+    # no line between the ends is shorter than the one straight across, so
+    # at least one step is too far apart where that one's share already is
+    near = lengths[candidates] / (gaps[candidates] + 1) < max_distance * expected
+    candidates, expected = candidates[near], expected[near]
 
+    p = led_map.positions
     ids, positions, errors, seen = [], [], [], []
-    for i in np.flatnonzero(fits):
-        row, spacing = candidates[i], expected[i]
+    for row, spacing in zip(candidates, expected, strict=True):
         missing = int(gaps[row])
         fractions = np.arange(1, missing + 1) / (missing + 1)
-        ids.extend(led_map.ids[row] + np.arange(1, missing + 1))
         start, end = p[row], p[row + 1]
         if shape == CURVED:
+            from_start = into_gap(led_map, row, -1, spacing)
+            from_end = into_gap(led_map, row + 1, 1, spacing)
             length = spacing * (missing + 1)  # what the strip across the gap is
-            positions.extend(curve_between(start, end, *ways[i], fractions, length))
+            filled = curve_between(start, end, from_start, from_end, fractions, length)
         else:
-            positions.extend(start + fractions[:, None] * (end - start))
+            filled = start + fractions[:, None] * (end - start)
+        steps = np.linalg.norm(np.diff(np.vstack([start, filled, end]), axis=0), axis=1)
+        if not (
+            (steps > min_distance * spacing) & (steps < max_distance * spacing)
+        ).all():
+            continue
+        ids.extend(led_map.ids[row] + np.arange(1, missing + 1))
+        positions.extend(filled)
         errors.extend(
             led_map.errors[row] * (1 - fractions) + led_map.errors[row + 1] * fractions
         )
         both = led_map.seen_from[row] + led_map.seen_from[row + 1]
         seen.extend([both] * missing)
+    if not ids:
+        return led_map
 
     logger.debug(f"filled {len(ids)} LEDs")
     order = np.argsort(np.concatenate([led_map.ids, ids]), kind="stable")
@@ -461,50 +446,49 @@ def _curve(start, end, from_start, from_end, reach) -> tuple:
     return controls, np.concatenate([[0.0], np.cumsum(steps)])
 
 
-def _arc(start, end, from_start, from_end) -> tuple:
-    """The curve following a circular arc through the turn, as _curve gives
-    it, and its handles' length."""
-    reach = arc_reach(np.linalg.norm(end - start), from_start, -from_end)
-    return (*_curve(start, end, from_start, from_end, reach), reach)
-
-
-def arc_length(start, end, from_start, from_end) -> float:
-    """How long the circular arc through the turn from start to end is: the
-    strip across a gap, as far as the way it runs in from either end says.
-    The line between them where it runs straight or there's none to go by."""
-    _, run, _ = _arc(start, end, *_handled(start, end, from_start, from_end))
-    return float(run[-1])
-
-
 def curve_between(start, end, from_start, from_end, fractions, length) -> np.ndarray:
     """LEDs these fractions of the way along a cubic Bezier from start to end,
     which runs into the gap from either end the way the strip does, or along
-    the chord where there is no strip to go by. Its handles are as long as
-    follow a circular arc through the turn, or longer where that arc is
-    shorter than the strip it fills: length. Its LEDs would bunch up
-    otherwise, closer than the strip's. Not where the strip runs straight
-    through the gap, as nothing says which way it would bow, and never so far
-    that the curve folds back on itself."""
+    the chord where there is no strip to go by. Its handles follow a circular
+    arc through the turn, made longer or shorter until the steps from start
+    to each LED to end add up to the strip it fills: length. Its LEDs would
+    bunch up or spread out otherwise. Shorter only as far as the chord: where
+    even that is longer than the strip, the wire ran long between them,
+    round a panel's corner, and the arc is kept. Longer not where the strip
+    runs straight through the gap, as nothing says which way it would bow,
+    and never so far that the curve folds back on itself."""
     from_start, from_end = _handled(start, end, from_start, from_end)
-    controls, run, reach = _arc(start, end, from_start, from_end)
+    s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
+
+    def placed(reach) -> tuple:
+        """The LEDs evenly along the curve with handles this long, and how
+        far it is from start to each of them to end."""
+        controls, run = _curve(start, end, from_start, from_end, reach)
+        leds = _bezier(controls, np.interp(fractions * run[-1], run, s))
+        steps = np.linalg.norm(np.diff(np.vstack([start, leds, end]), axis=0), axis=1)
+        return leds, steps.sum()
+
     chord = np.linalg.norm(end - start)
+    reach = arc_reach(chord, from_start, -from_end)
+    leds, through = placed(reach)
     across = _unit(end - start)
     # how far each handle points across the gap at the other end
     toward = np.dot(from_start, across), -np.dot(from_end, across)
-    if run[-1] < length and min(toward) < np.cos(np.radians(STRAIGHT_ENOUGH_DEG)):
+    if through > length > chord:
+        low, high = 0.0, reach  # no handles at all: the chord
+    elif through < length and min(toward) < np.cos(np.radians(STRAIGHT_ENOUGH_DEG)):
         # handles as long as the strip bend any curve far enough, but handles
         # pointing at each other must stop short of folding it back
         longest = max(length, reach)
         if min(toward) > 0:
             longest = min(longest, folds_beyond(chord, *toward))
         low, high = reach, max(longest, reach)
-        for _ in range(CURVE_SEARCH_STEPS):
-            middle = (low + high) / 2
-            short = _curve(start, end, from_start, from_end, middle)[1][-1] < length
-            low, high = (middle, high) if short else (low, middle)
-        controls, run = _curve(start, end, from_start, from_end, high)
-    s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
-    return _bezier(controls, np.interp(fractions * run[-1], run, s))
+    else:
+        return leds
+    for _ in range(CURVE_SEARCH_STEPS):
+        middle = (low + high) / 2
+        low, high = (middle, high) if placed(middle)[1] < length else (low, middle)
+    return placed(high)[0]
 
 
 def folds_beyond(chord: float, start_toward: float, end_toward: float) -> float:

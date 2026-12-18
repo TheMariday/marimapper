@@ -458,8 +458,9 @@ def a_hairpin(missing=5, apart=1.5):
 
 def test_a_curved_fill_round_a_hairpin_spaces_its_leds_as_the_strip_does():
     """A circular arc through the turn is half the strip's length: its five
-    LEDs came out bunched, a third of the strip's spacing apart."""
-    led_map = fill_gaps(LedMap.of(a_hairpin()), min_distance=0.1, shape=CURVED)
+    LEDs came out bunched, a third of the strip's spacing apart, and too
+    close to be filled at all."""
+    led_map = fill_gaps(LedMap.of(a_hairpin()), shape=CURVED)
 
     run = led_map.positions[5:12]
     steps = np.linalg.norm(np.diff(run, axis=0), axis=1)
@@ -478,8 +479,35 @@ def test_a_gap_round_a_hairpin_is_filled_curved_at_the_default_spacing_error():
     assert len(filled_positions(fill_gaps(seen, shape=CURVED))) == 5
 
 
+def test_a_curve_longer_than_the_strip_is_shortened_to_it():
+    """Round a wide hairpin the arc through the turn is 3.5 long where the
+    strip across its two missing LEDs is 3: they came out 1.15 apart."""
+    led_map = fill_gaps(LedMap.of(a_hairpin(missing=2, apart=2.2)), shape=CURVED)
+
+    run = led_map.positions[5:9]
+    steps = np.linalg.norm(np.diff(run, axis=0), axis=1)
+    assert len(filled_positions(led_map)) == 2
+    assert (abs(steps - 1) < 0.05).all(), steps
+    assert (run[1:-1, 0] > 0.3).all(), "still bowed round the turn"
+
+
+def test_a_curve_that_cannot_stretch_to_the_strip_is_refused():
+    """Either end turned 12 degrees off a gap whose ends are half as far
+    apart as the strip: stretched any further its curve would fold back on
+    itself, and its LEDs, half the spacing apart, are too close."""
+    turn = np.radians(12)
+    along = np.array([np.cos(turn), np.sin(turn), 0.0])
+    away = np.array([np.cos(turn), -np.sin(turn), 0.0])
+    seen = {i: tuple(-(4 - i) * along) for i in range(5)}  # ends at the origin
+    seen.update({i: tuple([2.0, 0, 0] + (i - 8) * away) for i in range(8, 13)})
+
+    assert not filled_positions(fill_gaps(LedMap.of(seen), shape=CURVED))
+    assert filled_positions(fill_gaps(LedMap.of(seen), min_distance=0.1, shape=CURVED))
+
+
 def test_a_straight_strip_s_ends_too_close_are_refused_either_way():
-    """Its arc through the turn is the line between its ends: no fairer."""
+    """No curve is drawn round a straight strip, so its LEDs stay bunched on
+    the line between its ends, too close to fill."""
     seen = {i: (float(i), 0.0, 0.0) for i in range(5)}
     seen.update({i: (i - 2.0, 0.0, 0.0) for i in range(8, 13)})  # 3 missing, 2 apart
 
