@@ -447,6 +447,41 @@ def test_a_strip_running_nearly_straight_through_a_gap_hardly_bends():
         assert 0 < curved[led_id][1] - straight[led_id][1] < 0.1
 
 
+def a_hairpin(missing=5, apart=1.5):
+    """A strip out along y=0 and back along y=apart, 1 between LEDs, turning
+    round past x=0 where `missing` LEDs weren't found: its ends only `apart`
+    from each other, though the strip between them is missing + 1 long."""
+    out = {i: (-5.0 + i, 0.0, 0.0) for i in range(6)}
+    back = {6 + missing + i: (-i, apart, 0.0) for i in range(6)}
+    return {**out, **back}
+
+
+def test_a_curved_fill_round_a_hairpin_spaces_its_leds_as_the_strip_does():
+    """A circular arc through the turn is half the strip's length: its five
+    LEDs came out bunched, a third of the strip's spacing apart."""
+    led_map = fill_gaps(LedMap.of(a_hairpin()), min_distance=0.1, shape=CURVED)
+
+    run = led_map.positions[5:12]
+    steps = np.linalg.norm(np.diff(run, axis=0), axis=1)
+    assert steps.min() > 0.9, steps
+    assert steps.max() < 1.1, steps
+    assert (run[1:-1, 0] > 0).all(), "the loop bows out past the ends"
+
+
+def test_a_straight_strip_with_its_ends_too_close_is_not_folded_back():
+    """A straight strip has nothing to say which way it would bow: its LEDs
+    stay on the line between its ends, bunched or not."""
+    seen = {i: (float(i), 0.0, 0.0) for i in range(5)}
+    seen.update({i: (i - 2.0, 0.0, 0.0) for i in range(8, 13)})  # 3 missing, 2 apart
+
+    led_map = fill_gaps(LedMap.of(seen), min_distance=0.1, shape=CURVED)
+
+    filled = np.array(list(filled_positions(led_map).values()))
+    assert len(filled) == 3
+    assert np.allclose(filled[:, 1:], 0)
+    assert ((filled[:, 0] > 4) & (filled[:, 0] < 6)).all()
+
+
 def test_a_curved_fill_of_a_straight_strip_is_straight():
     seen = {i: (float(i), 0.0, 0.0) for i in range(10) if i not in (4, 5, 6)}
 

@@ -35,6 +35,12 @@ CURVED = "curved"
 GAP_SHAPES = (STRAIGHT, CURVED)
 # points along a curve, for measuring it and spacing its LEDs along it
 CURVE_SAMPLES = 200
+# halvings in the search for the handles that stretch a curve to its length
+CURVE_SEARCH_STEPS = 24
+# a gap whose strip runs within this of its chord either side is a straight
+# strip's: its ends only look too close from where they were placed, and
+# stretching a curve between them would fold it back on itself
+STRAIGHT_ENOUGH_DEG = 10.0
 # cameras within this of straight along a strip don't say which side of it they
 # are on: an LED's position is out by enough to decide it
 END_ON_DEG = 5.0
@@ -350,7 +356,10 @@ def fill_gaps(
         if shape == CURVED:
             from_start = into_gap(led_map, row, -1, spacing)
             from_end = into_gap(led_map, row + 1, 1, spacing)
-            positions.extend(curve_between(start, end, from_start, from_end, fractions))
+            length = spacing * (missing + 1)  # what the strip across the gap is
+            positions.extend(
+                curve_between(start, end, from_start, from_end, fractions, length)
+            )
         else:
             positions.extend(start + fractions[:, None] * (end - start))
         errors.extend(
@@ -413,20 +422,38 @@ def into_gap(led_map: LedMap, row: int, outwards: int, spacing: float):
     return _unit(p[0] - p[1] if len(run) == 2 else 3 * p[0] - 4 * p[1] + p[2])
 
 
-def curve_between(start, end, from_start, from_end, fractions) -> np.ndarray:
+def curve_between(start, end, from_start, from_end, fractions, length) -> np.ndarray:
     """LEDs these fractions of the way along a cubic Bezier from start to end,
     which runs into the gap from either end the way the strip does, or along
     the chord where there is no strip to go by. Its handles are as long as
-    follow a circular arc through the turn."""
+    follow a circular arc through the turn, or longer where that arc is
+    shorter than the strip it fills: length. Its LEDs would bunch up
+    otherwise, closer than the strip's. Not where the strip runs straight
+    through the gap, as nothing says which way it would bow."""
     chord = end - start
     from_start = _unit(chord) if from_start is None else from_start
     from_end = _unit(-chord) if from_end is None else from_end
-    reach = arc_reach(np.linalg.norm(chord), from_start, -from_end)
-    controls = (start, start + from_start * reach, end + from_end * reach, end)
-
     s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
-    steps = np.linalg.norm(np.diff(_bezier(controls, s), axis=0), axis=1)
-    run = np.concatenate([[0.0], np.cumsum(steps)])  # how far along each sample is
+
+    def measured(reach):
+        """The curve with handles this long, and how far along it each sample is."""
+        controls = (start, start + from_start * reach, end + from_end * reach, end)
+        steps = np.linalg.norm(np.diff(_bezier(controls, s), axis=0), axis=1)
+        return controls, np.concatenate([[0.0], np.cumsum(steps)])
+
+    reach = arc_reach(np.linalg.norm(chord), from_start, -from_end)
+    controls, run = measured(reach)
+    across = _unit(chord)
+    straight = min(np.dot(from_start, across), -np.dot(from_end, across))
+    if run[-1] < length and straight < np.cos(np.radians(STRAIGHT_ENOUGH_DEG)):
+        # handles as long as the strip bend any curve far enough
+        low, high = reach, max(length, reach)
+        for _ in range(CURVE_SEARCH_STEPS):
+            middle = (low + high) / 2
+            low, high = (
+                (middle, high) if measured(middle)[1][-1] < length else (low, middle)
+            )
+        controls, run = measured(high)
     return _bezier(controls, np.interp(fractions * run[-1], run, s))
 
 
