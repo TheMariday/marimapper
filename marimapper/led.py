@@ -20,9 +20,13 @@ logger = get_logger()
 # id, so a bigger one is memory nobody has. The largest driver addresses 9,600.
 MAX_LED_ID = 1_000_000
 
-# neighbouring LEDs farther apart than this are a jump across the model, not a
-# run of strip: a map is rescaled so they sit 1.0 apart
+# neighbouring LEDs farther apart than this many times the spacing nearby are
+# a jump across the model, not a run of strip
 MAX_STRIP_DISTANCE = 1.50
+# with fewer neighbouring pairs nearby than this, a step would be judged mostly
+# against itself, a jump as much as any: it is judged against 1.0, the spacing
+# a map is rescaled to, instead
+MIN_STRIP_PAIRS = 5
 
 # how a filled gap runs between its ends: a straight line, or a curve that
 # leaves and arrives the way the strip does either side of it
@@ -273,11 +277,15 @@ def recenter(led_map: LedMap) -> LedMap:
 LOCAL_SPACING_REACH = 25
 
 
-def local_spacing(led_map: LedMap, ids: np.ndarray) -> np.ndarray:
+def local_spacing(
+    led_map: LedMap, ids: np.ndarray, min_pairs: int = 1, fallback: float = None
+) -> np.ndarray:
     """For each id, the median step between placed neighbours within
-    LOCAL_SPACING_REACH ids of it; the whole map's spacing where none are,
-    and 1 (what rescale makes it) where the map has no neighbours at all."""
-    fallback = led_map.spacing() or 1.0
+    LOCAL_SPACING_REACH ids of it. Where fewer than min_pairs are, fallback:
+    by default the whole map's spacing, or 1 (what rescale makes it) where the
+    map has no neighbours at all."""
+    if fallback is None:
+        fallback = led_map.spacing() or 1.0
     rows = led_map.neighbours()
     steps = np.linalg.norm(
         led_map.positions[rows + 1] - led_map.positions[rows], axis=1
@@ -293,7 +301,7 @@ def local_spacing(led_map: LedMap, ids: np.ndarray) -> np.ndarray:
     ends = np.searchsorted(at, ids + LOCAL_SPACING_REACH, side="right")
     return np.array(
         [
-            np.median(steps[start:end]) if end > start else fallback
+            np.median(steps[start:end]) if end - start >= min_pairs else fallback
             for start, end in zip(starts, ends, strict=True)
         ]
     )
@@ -370,10 +378,17 @@ def fill_gaps(
 
 def strip_pairs(led_map: LedMap) -> np.ndarray:
     """Rows joined to the next row by a run of strip: the next LED up, and
-    close enough not to be a jump across the model. The first of each pair."""
+    close enough for the spacing nearby not to be a jump across the model, as
+    a strip denser or sparser than the rest has its own. The first of each
+    pair."""
     rows = led_map.neighbours()
-    steps = led_map.positions[rows + 1] - led_map.positions[rows]
-    return rows[np.linalg.norm(steps, axis=1) < MAX_STRIP_DISTANCE]
+    steps = np.linalg.norm(
+        led_map.positions[rows + 1] - led_map.positions[rows], axis=1
+    )
+    nearby = local_spacing(
+        led_map, led_map.ids[rows], min_pairs=MIN_STRIP_PAIRS, fallback=1.0
+    )
+    return rows[steps < MAX_STRIP_DISTANCE * nearby]
 
 
 def into_gap(led_map: LedMap, row: int, outwards: int, spacing: float):

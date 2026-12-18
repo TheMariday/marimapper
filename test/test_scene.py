@@ -33,6 +33,50 @@ def test_neighbours_too_far_apart_are_not_joined():
     assert len(strip_segments(leds)) == 0
 
 
+def a_run(first_id, count, step, start=(0.0, 0.0, 0.0), way=(1.0, 0.0, 0.0)):
+    """count LEDs from first_id, step apart from start, this way."""
+    return [
+        (first_id + i, tuple(np.array(start) + i * step * np.array(way)))
+        for i in range(count)
+    ]
+
+
+def joined_ids(leds: LedMap) -> set:
+    """(id, next id) for each pair joined."""
+    return {
+        (int(leds.ids[a]), int(leds.ids[b])) for a, b in strip_segments(leds).tolist()
+    }
+
+
+def test_a_sparser_strip_is_joined_by_its_own_spacing():
+    """Twice the spacing of the rest: further apart than the map's own
+    strips ever are, but next to each other for that strip."""
+    leds = at(
+        *a_run(0, 60, 1.0),
+        *a_run(100, 30, 2.0, start=(0.0, 50.0, 0.0), way=(0.0, 1.0, 0.0)),
+    )
+
+    assert {(i, i + 1) for i in range(100, 129)} <= joined_ids(leds)
+
+
+def test_a_jump_in_a_denser_strip_is_not_joined():
+    """Five of its own spacings: closer than the rest of the map's LEDs are
+    to each other, but still a jump for this strip."""
+    leds = at(*a_run(0, 30, 0.25), *a_run(30, 30, 0.25, start=(8.5, 0.0, 0.0)))
+
+    joined = joined_ids(leds)
+    assert (29, 30) not in joined
+    assert (28, 29) in joined and (30, 31) in joined
+
+
+def test_with_too_few_neighbours_nearby_a_step_is_judged_against_1():
+    """Judged against what few steps there are, a run of jumps would look
+    like a strip of them."""
+    leds = at(*a_run(0, 4, MAX_STRIP_DISTANCE + 0.1))
+
+    assert len(strip_segments(leds)) == 0
+
+
 def test_segments_index_the_led_list_not_led_ids():
     # led_ids need not start at zero or match list positions
     leds = at((7, (0, 0, 0)), (8, (1, 0, 0)))
@@ -638,6 +682,31 @@ def test_the_spheres_are_lit_flat_and_offline():
     assert scene.default_lights is False
     assert scene.environment_map is None
     assert scene.ambient["intensity"] == AMBIENT_LIGHT
+
+
+def test_strips_are_worked_out_once_for_each_map(monkeypatch):
+    """A slider dragged redraws the map at every step: judging each step
+    against the spacing nearby again each time would slow it down."""
+    from marimapper import scene as scene_module
+    from marimapper.scene import SceneRenderer, Shown
+
+    worked_out = []
+
+    def counted(led_map):
+        worked_out.append(led_map)
+        return strip_segments(led_map)
+
+    monkeypatch.setattr(scene_module, "strip_segments", counted)
+    renderer = SceneRenderer(Scene())
+    leds = a_map()
+
+    renderer.render(leds)
+    renderer.render(leds, shown=Shown(led_scale=2.0))
+    renderer.render(leds, shown=Shown(normal_scale=3.0))
+    assert len(worked_out) == 1
+
+    renderer.render(a_map())
+    assert len(worked_out) == 2, "a new map is worked out again"
 
 
 def test_led_scale_sizes_each_led_and_redraws_the_map():

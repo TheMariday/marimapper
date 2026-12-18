@@ -251,6 +251,10 @@ class SceneRenderer:
         # path -> the frame a camera hangs in, moved rather than made again
         self._frames: dict = {}
         self._map_nodes: set = set()  # what draw_map last put up
+        # map path -> (the map, its strip segments): worked out once a map, as
+        # judging each step against the spacing nearby takes tens of ms, and a
+        # slider dragged redraws the map at every step
+        self._strips: dict = {}
         self._gizmos: dict = {}
         self._handle_shown: dict = {}  # map index -> whether its handle shows
         self._camera_scale = 1.0  # what each camera and its dots are scaled by
@@ -514,6 +518,14 @@ class SceneRenderer:
 
         return paths
 
+    def strips_of(self, leds: LedMap, root: str) -> np.ndarray:
+        """strip_segments of this map, the last ones again if it is the same."""
+        drawn_from, segments = self._strips.get(root, (None, None))
+        if drawn_from != Same(leds):
+            segments = strip_segments(leds)
+            self._strips[root] = (Same(leds), segments)
+        return segments
+
     def draw_map(self, leds: LedMap, root: str, shown: Shown = Shown()) -> None:
         """The LEDs, and their normals and strips if shown. A part left out
         is not in _map_nodes, so render takes it down."""
@@ -541,7 +553,7 @@ class SceneRenderer:
             )
             self._map_nodes.add(f"{root}/normals")
 
-        segments = strip_segments(leds) if shown.strips else ()
+        segments = self.strips_of(leds, root) if shown.strips else ()
         if len(segments):
             self._scene.add_line_segments(
                 f"{root}/strips",
