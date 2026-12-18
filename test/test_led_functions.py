@@ -303,6 +303,13 @@ def test_an_led_given_only_a_normal_lies_along_the_map_s_x():
     assert np.allclose(along, [1, 0, 0])
 
 
+def test_an_led_lies_along_what_it_is_given_as_a_plain_tuple():
+    along, _, normal = facing((0, 0, 1), (0, 1, 0)).T
+
+    assert np.allclose(along, [0, 1, 0])
+    assert np.allclose(normal, [0, 0, 1])
+
+
 def test_an_led_facing_along_x_lies_along_z():
     along, _, _ = facing((1, 0, 0)).T
 

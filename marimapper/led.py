@@ -471,6 +471,7 @@ def facing(normal, along=None) -> np.ndarray:
     off_end = np.sin(np.radians(END_ON_DEG))
 
     if along is not None and np.any(along):
+        along = np.asarray(along, dtype=float)
         square = normal - np.dot(normal, along) * along
         if np.linalg.norm(square) > off_end:
             square = _unit(square)
