@@ -2208,19 +2208,19 @@ def test_normal_size_reaches_the_scene_and_greys_out_with_normals_off(app):
     assert not slider.disabled
 
 
-def test_the_view_folder_keeps_each_size_beside_what_it_sizes(app):
+def test_the_view_folder_shows_what_is_drawn_then_how_big(app):
     panel = app.sidebar.reconstruction
     toggles = panel.view_checkboxes
     shown_order = [
-        panel.led_scale_slider,
         toggles["show_strips"],
         toggles["show_normals"],
-        panel.normal_scale_slider,
         toggles["show_cameras"],
-        panel.camera_scale_slider,
         toggles["show_camera_names"],
-        panel.label_scale_slider,
         toggles["show_floor_grid"],
+        panel.led_scale_slider,
+        panel.normal_scale_slider,
+        panel.camera_scale_slider,
+        panel.label_scale_slider,
     ]
 
     orders = [handle.order for handle in shown_order]

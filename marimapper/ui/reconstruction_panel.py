@@ -160,16 +160,14 @@ class ReconstructionPanel:
             )
 
         with gui.add_folder("View"):
-            # field on the project -> its checkbox
-            self.view_checkboxes = {}
-
-            def toggle(field_name: str) -> None:
-                label, hint = VIEW_TOGGLES[field_name]
-                self.view_checkboxes[field_name] = gui.add_checkbox(
+            # what is drawn, then how big: each the LEDs, then the cameras.
+            # Field on the project -> its checkbox
+            self.view_checkboxes = {
+                field_name: gui.add_checkbox(
                     label, getattr(state, field_name), hint=hint
                 )
-
-            # each size beside what it sizes: the LEDs, then the cameras
+                for field_name, (label, hint) in VIEW_TOGGLES.items()
+            }
             self.led_scale_slider = gui.add_slider(
                 "LED size",
                 min=LED_SCALES[0],
@@ -178,8 +176,6 @@ class ReconstructionPanel:
                 initial_value=state.led_scale,
                 hint="How big each LED in the map is drawn.",
             )
-            toggle("show_strips")
-            toggle("show_normals")
             self.normal_scale_slider = gui.add_slider(
                 "Normal size",
                 min=NORMAL_SCALES[0],
@@ -188,7 +184,6 @@ class ReconstructionPanel:
                 initial_value=state.normal_scale,
                 hint="How long the line showing which way each LED faces is drawn.",
             )
-            toggle("show_cameras")
             self.camera_scale_slider = gui.add_slider(
                 "Camera size",
                 min=CAMERA_SCALES[0],
@@ -197,7 +192,6 @@ class ReconstructionPanel:
                 initial_value=state.camera_scale,
                 hint="How big each camera is drawn, with the LEDs it saw.",
             )
-            toggle("show_camera_names")
             self.label_scale_slider = gui.add_slider(
                 "Scan name size",
                 min=LABEL_SCALES[0],
@@ -206,7 +200,6 @@ class ReconstructionPanel:
                 initial_value=state.label_scale,
                 hint="How big each camera's scan name is drawn.",
             )
-            toggle("show_floor_grid")
 
         bind(self.gap_fill_number, state, "led_fill")
         for field_name, checkbox in self.view_checkboxes.items():
