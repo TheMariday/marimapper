@@ -9,6 +9,9 @@ from marimapper.ui import movement
 from marimapper.ui import ranges
 from marimapper.ui.transform import Transform
 
+# what an LED size of 1 drew across, when it was a multiple, not a length
+OLD_LED_WIDTH = 0.3
+
 
 # a scan's stages: see Capture
 NOT_SCANNING, RUNNING, STOPPING, UNDECIDED = (
@@ -156,12 +159,12 @@ class Project:
     show_cameras: bool = True  # every camera, with its dots and name
     show_camera_names: bool = True
     show_strips: bool = True
-    show_normals: bool = False
     show_floor_grid: bool = True  # and the origin's axes
     camera_scale: float = 1.0  # of each camera, its dots with it
     label_scale: float = 1.0  # of each camera's name
-    led_scale: float = 1.0  # of each LED in the map
-    normal_scale: float = 1.0  # of each LED's normal line
+    # in scene units, where neighbouring LEDs sit 1 apart: scene.LED_SIZE's
+    led_size: float = 0.3  # across each LED's disk
+    strip_size: float = 0.1  # across each strip
     scans: list[Scan] = field(default_factory=list)
 
     def active_scans(self) -> list:
@@ -317,6 +320,10 @@ class MMState(Project, Session):
         depth, are left out: a project saved by a later version still opens,
         without what that version added, and fills gaps straight if it had
         another shape for them."""
+        if "led_scale" in data and "led_size" not in data:
+            # saved as a multiple of a sphere 0.3 across, before sizes were
+            # in scene units: the same size drawn
+            data = {**data, "led_size": OLD_LED_WIDTH * data["led_scale"]}
         changes = _known(Project, {**MMState().to_json(), **data})
         if changes["gap_shape"] not in GAP_SHAPES:
             changes["gap_shape"] = STRAIGHT

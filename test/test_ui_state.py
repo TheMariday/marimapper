@@ -1,3 +1,4 @@
+import numpy as np
 import json
 from dataclasses import fields, is_dataclass, replace
 
@@ -113,6 +114,27 @@ def test_absent_keys_fall_back_to_defaults():
     assert state.scans == []
 
 
+@pytest.mark.parametrize("scale, size", [(1.0, 0.3), (2.0, 0.6)])
+def test_an_led_size_saved_as_a_multiple_opens_as_the_same_size(scale, size):
+    """LED size was a multiple of a sphere 0.3 across before it was a width
+    in scene units: kept as it was, the glowstick example's LEDs drew a
+    third of the size."""
+    from marimapper.scene import LED_SIZE
+
+    state = MMState()
+    state.load_json({"name": "glowstick", "led_scale": scale})
+
+    assert np.isclose(state.led_size, size)
+    assert MMState().led_size == LED_SIZE
+
+
+def test_an_led_size_in_scene_units_wins_over_an_old_multiple():
+    state = MMState()
+    state.load_json({"name": "glowstick", "led_scale": 2.0, "led_size": 0.4})
+
+    assert state.led_size == 0.4
+
+
 def test_absent_keys_do_not_keep_the_last_project_s_values():
     """A project saved before a setting existed opened with whatever the
     project before it had chosen: the tractor came up filling gaps curved."""
@@ -122,7 +144,7 @@ def test_absent_keys_do_not_keep_the_last_project_s_values():
             "name": "glowstick",
             "gap_shape": "curved",
             "led_fill": 9,
-            "show_normals": True,
+            "show_strips": False,
         }
     )
 
@@ -132,7 +154,7 @@ def test_absent_keys_do_not_keep_the_last_project_s_values():
     assert state.name == "tractor"
     assert state.gap_shape == fresh.gap_shape == "straight"
     assert state.led_fill == fresh.led_fill
-    assert state.show_normals is fresh.show_normals is False
+    assert state.show_strips is fresh.show_strips is True
 
 
 @pytest.mark.parametrize("shape", ["spline", None])

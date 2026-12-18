@@ -70,12 +70,11 @@ class SceneFeed:
             cameras=state.show_cameras,
             camera_names=state.show_camera_names,
             strips=state.show_strips,
-            normals=state.show_normals,
             floor_grid=state.show_floor_grid,
             camera_scale=state.camera_scale,
             label_scale=state.label_scale,
-            led_scale=state.led_scale,
-            normal_scale=state.normal_scale,
+            led_size=state.led_size,
+            strip_size=state.strip_size,
         )
 
     def seen(self) -> Seen:

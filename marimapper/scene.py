@@ -13,26 +13,38 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import trimesh
 import viser
 import viser.transforms
 
-from marimapper import palette
+from marimapper import palette, tone
 from marimapper.led import LedMap
 from marimapper.utils import Same
 
 LED_COLOR_GREY = (204, 204, 204)
-NORMAL_LENGTH = 0.2
-# each LED is a low-poly sphere: an icosahedron split once, 80 faces, which
-# reads as round at any distance a map is looked at from. Small enough that
-# neighbours never touch, even at the LED scale slider's top
-LED_RADIUS = 0.15
-LED_SPHERE = trimesh.creation.icosphere(subdivisions=1, radius=1.0)
+# each LED is a round disk lying as the LED does: its face the LED's colour,
+# its back and rim dimmed to BACK_SHADE of it. Only the faces towards the view
+# are drawn, so an LED turned away from it shows dark. Small enough that
+# neighbours never touch by default. Sizes are in scene units: after
+# rescaling neighbouring LEDs sit 1.0 apart, so one is an LED spacing
+LED_SIZE = 0.3  # across each LED's disk
+LED_SIZES = (0.05, 1.2)
+# a fifth of its width: edge on, still a sliver
+LED_THICKNESS = 0.2
+DISK_SIDES = 24
+BACK_SHADE = 0.35
+# a strip is a ribbon from each LED to the next, a third as wide as an LED: its
+# face grey, its back dimmed the same. It runs the way the strip does and
+# faces the way its LEDs do on average over this many either side: each LED
+# faces the cameras that saw it, which differ from one to the next, and
+# followed LED by LED the ribbon twisted
+STRIP_SIZE = 0.1  # across each strip's ribbon
+STRIP_SIZES = (0.05, 1.0)
+STRIP_SMOOTHING = 3
 # viser's meshes are lit, unlike its points and lines. Ambient light alone
-# shades every face alike, so the spheres show their palette colour flat;
-# this bright is nearest the colour. No default lights and no environment
-# map: those fetch a lighting image from the web, and the scene waits for it
-AMBIENT_LIGHT = 1.8
+# shades every face alike, so they show one colour flat, which tone.shown_as
+# makes the colour asked for. No default lights and no environment map:
+# those fetch a lighting image from the web, and the scene waits for it
+AMBIENT_LIGHT = tone.AMBIENT_LIGHT
 # units: neighbouring LEDs sit 1.0 apart after rescaling
 FRUSTUM_SCALE = 1.8
 
@@ -111,8 +123,6 @@ class UnplacedView:
 # camera scaled to nothing spaces the parked row by nothing, and divides by it
 CAMERA_SCALES = (0.1, 3.0)
 LABEL_SCALES = (0.25, 3.0)
-LED_SCALES = (0.25, 4.0)
-NORMAL_SCALES = (0.25, 4.0)
 
 
 def within(value: float, limits: tuple) -> float:
@@ -129,12 +139,11 @@ class Shown:
     cameras: bool = True
     camera_names: bool = True
     strips: bool = True
-    normals: bool = True
     floor_grid: bool = True  # and the origin's axes
     camera_scale: float = 1.0  # of each camera and its dots, not its name
     label_scale: float = 1.0  # of each camera's name, on screen
-    led_scale: float = 1.0  # of each LED in the map
-    normal_scale: float = 1.0  # of each LED's normal line
+    led_size: float = LED_SIZE  # across each LED's disk, in scene units
+    strip_size: float = STRIP_SIZE  # across each strip, in scene units
 
     def __post_init__(self):
         """A box typed into passes through 0 on its way to 0.1: held in range."""
@@ -142,10 +151,8 @@ class Shown:
             self, "camera_scale", within(self.camera_scale, CAMERA_SCALES)
         )
         object.__setattr__(self, "label_scale", within(self.label_scale, LABEL_SCALES))
-        object.__setattr__(self, "led_scale", within(self.led_scale, LED_SCALES))
-        object.__setattr__(
-            self, "normal_scale", within(self.normal_scale, NORMAL_SCALES)
-        )
+        object.__setattr__(self, "led_size", within(self.led_size, LED_SIZES))
+        object.__setattr__(self, "strip_size", within(self.strip_size, STRIP_SIZES))
 
 
 def camera_color(view: UnplacedView, placed: bool = False) -> tuple:
@@ -232,6 +239,104 @@ def side_position(index: int, spacing: float) -> tuple:
         0.0,
         -GRID_SIZE / 2 + (column + 0.5) * spacing,
     )
+
+
+def disk() -> tuple:
+    """A disk of radius 1 facing +z, LED_THICKNESS thick to its radius: its
+    face (vertices, faces), and its back and rim, each wound to face out."""
+    half = LED_THICKNESS  # its radius is 1, so its width 2
+    angles = np.linspace(0.0, 2 * np.pi, DISK_SIDES, endpoint=False)
+    ring = np.column_stack([np.cos(angles), np.sin(angles), np.zeros(DISK_SIDES)])
+    rim = np.arange(DISK_SIDES)
+    after = (rim + 1) % DISK_SIDES
+
+    face = np.vstack([[0.0, 0.0, half], ring + [0.0, 0.0, half]])
+    face_faces = np.column_stack([np.zeros(DISK_SIDES), rim + 1, after + 1])
+
+    # the back's centre, its ring, then the face's ring for the rim
+    back = np.vstack([[0.0, 0.0, -half], ring - [0.0, 0.0, half], ring + [0, 0, half]])
+    low, high = rim + 1, rim + 1 + DISK_SIDES
+    low_after, high_after = after + 1, after + 1 + DISK_SIDES
+    back_faces = np.vstack(
+        [
+            np.column_stack([np.zeros(DISK_SIDES), low_after, low]),
+            np.column_stack([low, low_after, high_after]),
+            np.column_stack([low, high_after, high]),
+        ]
+    )
+    return (face, face_faces.astype(np.int32)), (back, back_faces.astype(np.int32))
+
+
+def led_rotations(leds: LedMap) -> np.ndarray:
+    """(n, 4) wxyz turning each LED's disk as the LED lies. One with no
+    orientation worked out faces +z."""
+    turned = leds.orientations.copy()
+    turned[~turned.any(axis=(1, 2))] = np.eye(3)
+    return viser.transforms.SO3.from_matrix(turned).wxyz
+
+
+def dimmed(colors) -> np.ndarray:
+    """These colours at BACK_SHADE: what an LED or strip turned away shows."""
+    return np.round(np.asarray(colors, dtype=float) * BACK_SHADE).astype(np.uint8)
+
+
+def _unit_rows(vectors: np.ndarray) -> np.ndarray:
+    lengths = np.linalg.norm(vectors, axis=1, keepdims=True)
+    return np.divide(vectors, lengths, out=np.zeros_like(vectors), where=lengths > 1e-9)
+
+
+def strip_facing(leds: LedMap, segments: np.ndarray) -> np.ndarray:
+    """(n, 3): which way the strip faces at each row, its LEDs' facing
+    averaged over STRIP_SMOOTHING either side along the strip. Zero for a row
+    whose LEDs have no facing worked out."""
+    count = len(leds)
+    joined = np.zeros(count, dtype=bool)  # row r is joined to row r + 1
+    joined[segments[:, 0]] = True
+    rows = np.arange(count)
+    # each row's run of strip: its first and last row
+    starts = np.maximum.accumulate(np.where(np.r_[True, ~joined[:-1]], rows, 0))
+    ends = np.minimum.accumulate(np.where(~joined, rows, count - 1)[::-1])[::-1]
+
+    summed = np.vstack([np.zeros(3), np.cumsum(leds.orientations[:, :, 2], axis=0)])
+    low = np.maximum(rows - STRIP_SMOOTHING, starts)
+    high = np.minimum(rows + STRIP_SMOOTHING, ends)
+    return _unit_rows(summed[high + 1] - summed[low])
+
+
+def ribbon(
+    leds: LedMap, segments: np.ndarray, width: float, inset: float = 0.0
+) -> tuple:
+    """(vertices, faces) of a ribbon this wide along each segment: a flat
+    strip of it square to the segment, facing as strip_facing says at its
+    ends, and wound to face that way. Square to each segment, not to the
+    strip at each LED: there, a sharp bend turned it edge on to the segment
+    and pinched it to a point. Each stops inset short of the LED at either
+    end, the radius of its disk: it faces as the strip does on average, not
+    as that LED does, and ran on through the disk's face. Where nothing says
+    which way it faces, it lies flat."""
+    first, second = segments[:, 0], segments[:, 1]
+    positions = leds.positions
+    gaps = positions[second] - positions[first]
+    runs = _unit_rows(gaps)
+    # LEDs closer than two disks: the disks cover it all, so none is left
+    short = np.minimum(inset, np.linalg.norm(gaps, axis=1) / 2)[:, None] * runs
+    starts, ends = positions[first] + short, positions[second] - short
+    facing = strip_facing(leds, segments)
+    # across it, which makes its face, from the start to the end, look that way
+    across = _unit_rows(np.cross(facing[first] + facing[second], runs))
+    flat = ~across.any(axis=1)
+    sideways = np.cross(runs[flat], [0.0, 1.0, 0.0])
+    sideways[np.linalg.norm(sideways, axis=1) < 1e-9] = [1.0, 0.0, 0.0]  # straight up
+    across[flat] = _unit_rows(sideways)
+
+    half = across * width / 2
+    corners = np.stack([starts - half, ends - half, ends + half, starts + half], axis=1)
+    base = 4 * np.arange(len(segments))[:, None]
+    faces = np.vstack([base + [0, 1, 2], base + [0, 2, 3]])
+    return corners.reshape(-1, 3), faces.astype(np.int32)
+
+
+DISK = disk()
 
 
 def strip_segments(led_map: LedMap) -> np.ndarray:
@@ -401,13 +506,7 @@ class SceneRenderer:
             # a reconstruction is a new list each time: which list says if it changed
             self._put(
                 f"{root}/map",
-                (
-                    Same(leds),
-                    shown.strips,
-                    shown.normals,
-                    shown.led_scale,
-                    shown.normal_scale,
-                ),
+                (Same(leds), shown.strips, shown.led_size, shown.strip_size),
                 lambda: self.draw_map(leds, root, shown),
             )
             wanted.update(self._map_nodes)
@@ -515,37 +614,50 @@ class SceneRenderer:
         return paths
 
     def draw_map(self, leds: LedMap, root: str, shown: Shown = Shown()) -> None:
-        """The LEDs, and their normals and strips if shown. A part left out
-        is not in _map_nodes, so render takes it down."""
+        """The LEDs, and their strips if shown. A part left out is not in
+        _map_nodes, so render takes it down."""
         positions = leds.positions
-
-        self._scene.add_batched_meshes_simple(
-            f"{root}/leds",
-            vertices=LED_SPHERE.vertices * (LED_RADIUS * shown.led_scale),
-            faces=LED_SPHERE.faces,
-            batched_wxyzs=np.tile((1.0, 0.0, 0.0, 0.0), (len(positions), 1)),
-            batched_positions=positions,
-            batched_colors=leds.colors(),
-            lod="off",  # each is a handful of faces: nothing to simplify
-            cast_shadow=False,
-            receive_shadow=False,
-        )
-        self._map_nodes = {f"{root}/leds"}
-
-        if shown.normals:
-            normals = leds.normals * NORMAL_LENGTH * shown.normal_scale
-            self._scene.add_line_segments(
-                f"{root}/normals",
-                points=np.stack([positions, positions + normals], axis=1),
-                colors=(255, 255, 255),
+        rotations = led_rotations(leds)
+        size = shown.led_size / 2  # the disk's radius
+        colors = leds.colors()
+        for side, (vertices, faces), shade in zip(
+            ("leds", "led-backs"),
+            DISK,
+            (tone.shown_as(colors), tone.shown_as(dimmed(colors))),
+            strict=True,
+        ):
+            self._scene.add_batched_meshes_simple(
+                f"{root}/{side}",
+                vertices=vertices * size,
+                faces=faces,
+                batched_wxyzs=rotations,
+                batched_positions=positions,
+                batched_colors=shade,
+                lod="off",  # each is a handful of faces: nothing to simplify
+                side="front",
+                cast_shadow=False,
+                receive_shadow=False,
             )
-            self._map_nodes.add(f"{root}/normals")
+        self._map_nodes = {f"{root}/leds", f"{root}/led-backs"}
 
         segments = strip_segments(leds) if shown.strips else ()
         if len(segments):
-            self._scene.add_line_segments(
-                f"{root}/strips",
-                points=positions[segments],
-                colors=LED_COLOR_GREY,
-            )
-            self._map_nodes.add(f"{root}/strips")
+            vertices, faces = ribbon(leds, segments, shown.strip_size, inset=size)
+            for side, wound, shade in (
+                ("strips", faces, LED_COLOR_GREY),
+                ("strip-backs", faces[:, ::-1], dimmed(LED_COLOR_GREY)),
+            ):
+                # one of it, batched so its colour is sent as the LEDs' are
+                self._scene.add_batched_meshes_simple(
+                    f"{root}/{side}",
+                    vertices=vertices,
+                    faces=wound,
+                    batched_wxyzs=np.array([[1.0, 0.0, 0.0, 0.0]]),
+                    batched_positions=np.zeros((1, 3)),
+                    batched_colors=tone.shown_as(shade),
+                    lod="off",
+                    side="front",
+                    cast_shadow=False,
+                    receive_shadow=False,
+                )
+                self._map_nodes.add(f"{root}/{side}")

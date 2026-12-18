@@ -1,7 +1,8 @@
 import numpy as np
+import viser.transforms
 import pytest
 
-from marimapper.led import MAX_STRIP_DISTANCE, LedMap, View
+from marimapper.led import MAX_STRIP_DISTANCE, LedMap, View, facing
 from marimapper.scene import (
     PARKED_ROOT,
     UnplacedView,
@@ -385,6 +386,10 @@ class Scene:
         self.paths.append(name)
         self.made[name] = k
 
+    def add_mesh_simple(self, name, **k):
+        self.paths.append(name)
+        self.made[name] = k
+
     def add_label(self, name, text, **k):
         self.paths.append(name)
         self.made[name] = {"text": text, **k}
@@ -599,12 +604,12 @@ def test_cameras_off_takes_every_camera_down_placed_or_parked():
     assert "/map/0/leds" not in scene.removed, "the LEDs are not a camera"
 
 
-def test_strips_and_normals_off_leave_the_leds():
+def test_strips_off_leave_the_leds():
     from marimapper.scene import Shown
 
-    scene = rendered(Shown(strips=False, normals=False))
+    scene = rendered(Shown(strips=False))
 
-    assert sorted(scene.removed) == ["/map/0/normals", "/map/0/strips"]
+    assert sorted(scene.removed) == ["/map/0/strip-backs", "/map/0/strips"]
 
 
 def test_floor_grid_off_hides_the_grid_the_origin_and_the_logo():
@@ -653,22 +658,118 @@ def test_a_camera_scale_of_nothing_still_draws_the_parked_row(typed):
 
 
 def radius_drawn(scene) -> float:
-    return float(np.linalg.norm(scene.made["/map/0/leds"]["vertices"], axis=1).max())
+    """Across each LED's disk, which faces +z before it is turned."""
+    vertices = np.asarray(scene.made["/map/0/leds"]["vertices"])
+    return float(np.linalg.norm(vertices[:, :2], axis=1).max())
 
 
-def test_each_led_is_a_low_poly_sphere_in_its_colour():
-    from marimapper.scene import LED_RADIUS, SceneRenderer
+def test_each_led_is_a_disk_its_colour_in_front_and_dark_behind():
+    from marimapper import tone
+    from marimapper.scene import BACK_SHADE, LED_SIZE, SceneRenderer
 
     scene = Scene()
     leds = LedMap.of({0: (0.0, 0.0, 0.0), 1: (1.0, 0.0, 0.0)})
     SceneRenderer(scene).render(leds)
-    drawn = scene.made["/map/0/leds"]
+    face, back = scene.made["/map/0/leds"], scene.made["/map/0/led-backs"]
 
-    assert len(drawn["faces"]) == 80
-    assert np.isclose(radius_drawn(scene), LED_RADIUS)
-    assert np.allclose(drawn["batched_positions"], leds.positions)
-    assert np.array_equal(drawn["batched_colors"], leds.colors())
-    assert len(drawn["batched_wxyzs"]) == 2
+    assert np.isclose(radius_drawn(scene), LED_SIZE / 2)
+    for drawn in (face, back):
+        assert drawn["side"] == "front", "only the side towards the view shows"
+        assert np.allclose(drawn["batched_positions"], leds.positions)
+        assert len(drawn["batched_wxyzs"]) == 2
+    # sent so they show as the palette's colours once viser has lit them
+    assert np.array_equal(face["batched_colors"], tone.shown_as(leds.colors()))
+    back_wanted = np.round(leds.colors() * BACK_SHADE).astype(np.uint8)
+    assert np.array_equal(back["batched_colors"], tone.shown_as(back_wanted))
+
+
+def outward(vertices, faces) -> np.ndarray:
+    """Each face's unit normal, by its winding."""
+    corners = np.asarray(vertices)[np.asarray(faces)]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    return normals / np.linalg.norm(normals, axis=1)[:, None]
+
+
+def test_a_disk_s_face_looks_out_its_front_and_the_rest_away_from_it():
+    """Drawn front faces only, the face must look along +z and the back and
+    rim anywhere but: wound wrong, a disk shows dark from the front."""
+    from marimapper.scene import DISK
+
+    (face, face_faces), (back, back_faces) = DISK
+
+    assert np.allclose(outward(face, face_faces), [0.0, 0.0, 1.0])
+    back_normals = outward(back, back_faces)
+    assert (back_normals[:, 2] < 1e-9).all()
+    centres = np.asarray(back)[np.asarray(back_faces)].mean(axis=1)
+    rim = abs(back_normals[:, 2]) < 1e-9
+    assert (np.einsum("ij,ij->i", back_normals[rim], centres[rim]) > 0).all()
+
+
+def test_each_led_s_disk_faces_the_way_the_led_does():
+    from marimapper.scene import SceneRenderer
+
+    scene = Scene()
+    leds = LedMap.of({0: (0.0, 0.0, 0.0)}, normals={0: (0.0, 1.0, 0.0)})
+    SceneRenderer(scene).render(leds)
+
+    wxyz = scene.made["/map/0/leds"]["batched_wxyzs"][0]
+    turned = viser.transforms.SO3(wxyz).as_matrix()
+    assert np.allclose(turned @ [0.0, 0.0, 1.0], [0.0, 1.0, 0.0])
+
+
+def a_strip(normal=(0.0, 0.0, 1.0)) -> LedMap:
+    return add_orientations_facing(
+        LedMap.of({i: (float(i), 0.0, 0.0) for i in range(6)}), normal
+    )
+
+
+def add_orientations_facing(led_map: LedMap, normal) -> LedMap:
+    """Every LED along x, facing this way."""
+    from marimapper.led import facing
+
+    turned = np.array([facing(normal, (1.0, 0.0, 0.0))] * len(led_map))
+    return led_map.changed(orientations=turned)
+
+
+@pytest.mark.parametrize("normal", [(0.0, 0.0, 1.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0)])
+def test_a_strip_is_a_ribbon_facing_as_its_leds_do(normal):
+    from marimapper.scene import STRIP_SIZE, SceneRenderer
+
+    scene = Scene()
+    SceneRenderer(scene).render(a_strip(normal))
+    face, back = scene.made["/map/0/strips"], scene.made["/map/0/strip-backs"]
+
+    assert np.allclose(outward(face["vertices"], face["faces"]), normal)
+    assert np.allclose(outward(back["vertices"], back["faces"]), -np.array(normal))
+    assert face["side"] == back["side"] == "front"
+    width = np.ptp(np.asarray(face["vertices"]) @ np.cross(normal, [1.0, 0, 0]))
+    assert np.isclose(width, STRIP_SIZE)
+
+
+def test_a_ribbon_does_not_twist_where_its_leds_lie_flipped():
+    """Two LEDs facing the same way but lying opposite ways along the strip
+    turned the ribbon through itself between them."""
+    from marimapper.scene import ribbon
+
+    led_map = a_strip()
+    turned = led_map.orientations.copy()
+    turned[3, :, :2] *= -1  # along and across both reversed: still facing +z
+    vertices, faces = ribbon(
+        led_map.changed(orientations=turned), np.array([[2, 3]]), 1
+    )
+
+    assert np.allclose(outward(vertices, faces), [0.0, 0.0, 1.0])
+
+
+def test_a_ribbon_between_leds_with_no_orientation_still_shows():
+    from marimapper.scene import ribbon
+
+    led_map = LedMap.of({0: (0.0, 0.0, 0.0), 1: (1.0, 0.0, 0.0)})
+    vertices, faces = ribbon(led_map, np.array([[0, 1]]), 1)
+
+    normals = outward(vertices, faces)
+    assert np.isfinite(normals).all()
+    assert np.allclose(abs(normals), [0.0, 1.0, 0.0]), "lying flat"
 
 
 def test_the_spheres_are_lit_flat_and_offline():
@@ -702,8 +803,8 @@ def test_strips_are_worked_out_once_for_each_map(monkeypatch):
     leds = a_map()
 
     renderer.render(leds)
-    renderer.render(leds, shown=Shown(led_scale=2.0))
-    renderer.render(leds, shown=Shown(normal_scale=3.0))
+    renderer.render(leds, shown=Shown(led_size=0.6))
+    renderer.render(leds, shown=Shown(cameras=False))
     assert len(worked_out) == 1
 
     renderer.render(a_map())
@@ -730,48 +831,127 @@ def test_a_map_s_strips_come_with_it_from_the_solver(monkeypatch):
     assert arrived.strip_pairs.tolist() == worked_out.tolist()
 
 
-def test_led_scale_sizes_each_led_and_redraws_the_map():
-    from marimapper.scene import LED_RADIUS, SceneRenderer, Shown
+def test_strip_size_is_the_strip_s_width_in_scene_units():
+    from marimapper.scene import STRIP_SIZE, SceneRenderer, Shown
+    from marimapper.ui.state import MMState
+
+    scene = Scene()
+    renderer = SceneRenderer(scene)
+
+    def width() -> float:
+        return float(np.ptp(np.asarray(scene.made["/map/0/strips"]["vertices"])[:, 1]))
+
+    renderer.render(a_strip(), shown=Shown(led_size=0.6))
+    assert np.isclose(width(), STRIP_SIZE), "LED size leaves it be"
+    assert STRIP_SIZE == MMState().strip_size == 0.1
+
+    renderer.render(a_strip(), shown=Shown(strip_size=0.4))
+    assert np.isclose(width(), 0.4)
+
+
+@pytest.mark.parametrize("asked, held", [(0.0, 0.05), (10.0, 1.0), (0.5, 0.5)])
+def test_strip_size_is_held_to_its_range(asked, held):
+    from marimapper.scene import Shown
+
+    assert Shown(strip_size=asked).strip_size == held
+
+
+def test_a_ribbon_faces_its_leds_on_average_and_does_not_twist_with_each():
+    """Each LED faces the cameras that saw it, which differ from one to the
+    next: followed LED by LED, a straight strip's ribbon twisted to and fro."""
+    from marimapper.scene import ribbon
+
+    led_map = a_strip()
+    tilts = np.radians([25, -25, 25, -25, 25, -25])
+    turned = np.array(
+        [facing((0.0, np.sin(t), np.cos(t)), (1.0, 0.0, 0.0)) for t in tilts]
+    )
+    vertices, faces = ribbon(
+        led_map.changed(orientations=turned), strip_segments(led_map), 1
+    )
+
+    normals = outward(vertices, faces)
+    twist = np.degrees(np.arccos(np.clip(normals @ [0.0, 0.0, 1.0], -1, 1)))
+    assert twist.max() < 10, twist
+
+
+def test_a_ribbon_keeps_its_width_round_a_sharp_bend():
+    """Square to the strip at each LED, a hairpin's tip had the ribbon edge on
+    to the segments either side, and it narrowed to a point there."""
+    from marimapper.scene import ribbon
+
+    points = {0: (-2.0, 1.0, 0.0), 1: (-1.0, 0.5, 0.0), 2: (0.0, 0.0, 0.0)}
+    points.update({3: (-1.0, -0.5, 0.0), 4: (-2.0, -1.0, 0.0)})
+    led_map = add_orientations_facing(LedMap.of(points), (0.0, 0.0, 1.0))
+    segments = strip_segments(led_map)
+    vertices, faces = ribbon(led_map, segments, 1)
+
+    quads = vertices.reshape(-1, 4, 3)
+    runs = led_map.positions[segments[:, 1]] - led_map.positions[segments[:, 0]]
+    runs /= np.linalg.norm(runs, axis=1)[:, None]
+    for quad, run in zip(quads, runs, strict=True):
+        for end in ((0, 3), (1, 2)):
+            edge = quad[end[1]] - quad[end[0]]
+            square = edge - np.dot(edge, run) * run
+            assert np.isclose(np.linalg.norm(square), 1.0), "full width at each end"
+    assert np.allclose(outward(vertices, faces), [0.0, 0.0, 1.0])
+
+
+def test_a_ribbon_stops_at_each_led_s_disk():
+    """It faces as the strip does on average: run on to the LED's centre, a
+    ribbon tilted from that LED came out through its disk's face."""
+    from marimapper.scene import SceneRenderer, Shown
+
+    scene = Scene()
+    SceneRenderer(scene).render(a_strip(), shown=Shown(led_size=0.6))
+
+    along = np.asarray(scene.made["/map/0/strips"]["vertices"])[:, 0]
+    nearest = np.abs(along[:, None] - np.arange(6)[None, :]).min(axis=1)
+    assert np.allclose(nearest, 0.3), "half the disk's width"
+
+
+def test_leds_closer_than_their_disks_leave_no_ribbon_between():
+    from marimapper.scene import ribbon
+
+    led_map = LedMap.of({0: (0.0, 0.0, 0.0), 1: (0.2, 0.0, 0.0)})
+    vertices, _ = ribbon(led_map, np.array([[0, 1]]), 1, inset=0.15)
+
+    assert np.allclose(vertices[:, 0], 0.1), "no length, not turned back on itself"
+
+
+def test_a_ribbon_runs_along_the_strip_where_an_led_was_seen_end_on():
+    """An LED seen from straight along its strip lies along the map's x: the
+    ribbon took that, across the strip rather than along it."""
+    from marimapper.scene import ribbon
+
+    led_map = LedMap.of({i: (0.0, 0.0, float(i)) for i in range(4)})  # along z
+    turned = np.array([facing((1.0, 0.0, 0.0), (0.0, 0.0, 1.0))] * 4)
+    # facing x like the rest, but lying along y and across z
+    turned[2] = np.column_stack([(0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)])
+    vertices, faces = ribbon(
+        led_map.changed(orientations=turned), strip_segments(led_map), 1
+    )
+
+    assert np.allclose(abs(outward(vertices, faces)), [1.0, 0.0, 0.0])
+    assert np.allclose(np.ptp(vertices[:, 1]), 1.0), "as wide as asked, across z"
+
+
+def test_led_size_is_each_disk_s_width_in_scene_units_and_redraws_the_map():
+    from marimapper.scene import LED_SIZE, SceneRenderer, Shown
 
     scene = Scene()
     renderer = SceneRenderer(scene)
     leds = a_map()
     renderer.render(leds)
-    assert np.isclose(radius_drawn(scene), LED_RADIUS)
+    assert np.isclose(radius_drawn(scene) * 2, LED_SIZE)
 
-    renderer.render(leds, shown=Shown(led_scale=2.0))
+    renderer.render(leds, shown=Shown(led_size=0.8))
 
-    assert np.isclose(radius_drawn(scene), LED_RADIUS * 2)
-
-
-def test_normal_scale_lengthens_each_normal_and_redraws_the_map():
-    from marimapper.scene import NORMAL_LENGTH, SceneRenderer, Shown
-
-    scene = Scene()
-    renderer = SceneRenderer(scene)
-    leds = LedMap.of({0: (0.0, 0.0, 0.0)}, normals={0: (0.0, 0.0, 1.0)})
-
-    def length_drawn() -> float:
-        start, end = scene.made["/map/0/normals"]["points"][0]
-        return float(np.linalg.norm(end - start))
-
-    renderer.render(leds)
-    assert np.isclose(length_drawn(), NORMAL_LENGTH)
-
-    renderer.render(leds, shown=Shown(normal_scale=2.0))
-
-    assert np.isclose(length_drawn(), NORMAL_LENGTH * 2)
+    assert np.isclose(radius_drawn(scene) * 2, 0.8)
 
 
-@pytest.mark.parametrize("asked, held", [(0.0, 0.25), (10.0, 4.0), (1.5, 1.5)])
-def test_normal_scale_is_held_to_its_range(asked, held):
+@pytest.mark.parametrize("asked, held", [(0.0, 0.05), (10.0, 1.2), (0.5, 0.5)])
+def test_led_size_is_held_to_its_range(asked, held):
     from marimapper.scene import Shown
 
-    assert Shown(normal_scale=asked).normal_scale == held
-
-
-@pytest.mark.parametrize("asked, held", [(0.0, 0.25), (10.0, 4.0), (1.5, 1.5)])
-def test_led_scale_is_held_to_its_range(asked, held):
-    from marimapper.scene import Shown
-
-    assert Shown(led_scale=asked).led_scale == held
+    assert Shown(led_size=asked).led_size == held
