@@ -36,11 +36,11 @@ def pool():
 def test_the_pool_answers_a_request(pool):
     leds_2d = get_all_2d_led_maps(get_test_dir(SCANS))
 
-    leds_3d = pool.submit(solve, ReconstructRequest(leds_2d), "SIMPLE_PINHOLE").result(
+    answered = pool.submit(solve, ReconstructRequest(leds_2d), "SIMPLE_PINHOLE").result(
         ANSWER_SECONDS
     )
 
-    assert len(leds_3d) > 20
+    assert len(answered.leds_3d) > 20
 
 
 def test_the_pool_carries_no_state_between_requests(pool):
@@ -54,7 +54,7 @@ def test_the_pool_carries_no_state_between_requests(pool):
     fewer = ReconstructRequest([led for led in leds_2d if led.view_id != dropped])
     second = pool.submit(solve, fewer, "SIMPLE_PINHOLE").result(ANSWER_SECONDS)
 
-    assert dropped not in second.cameras
+    assert dropped not in second.leds_3d.cameras
 
 
 def test_a_reconstruction_that_raises_is_answered_and_survived(pool):
@@ -271,3 +271,68 @@ def test_the_solver_is_spawned_not_forked_on_every_os():
         assert pool._mp_context.get_start_method() == "spawn"
     finally:
         stop_now(pool)
+
+
+# ------------------------------------------------- a solve handed back
+
+
+@pytest.fixture
+def counted_sfm(monkeypatch):
+    """colmap, faked: a strip with a two-LED gap, and how many times it ran."""
+    import numpy as np
+
+    from marimapper.led import LedMap, View
+    from marimapper.workers import sfm_process
+
+    calls = []
+
+    def fake_sfm(leds_2d, camera_model, camera_fov):
+        calls.append((len(leds_2d), camera_model, camera_fov))
+        ids = (0, 1, 2, 5, 6, 7)
+        return LedMap.of(
+            {i: (float(i), 0.0, 0.0) for i in ids},
+            [View(0, np.array([3.0, 0.0, 10.0]))],
+            seen_from={i: (0,) for i in ids},
+        )
+
+    monkeypatch.setattr(sfm_process, "sfm", fake_sfm)
+    return calls
+
+
+def some_leds_2d(view_id=0):
+    from marimapper.led import LED2D
+
+    return [LED2D(i, view_id, 0.1 * i, 0.5) for i in range(8)]
+
+
+def test_a_solve_handed_back_fills_gaps_without_colmap(counted_sfm):
+    first = solve(ReconstructRequest(some_leds_2d(), 0), "OPENCV")
+    filled = solve(
+        ReconstructRequest(some_leds_2d(), 5, gap_shape="curved"),
+        "OPENCV",
+        solved_before=first.solved,
+    )
+
+    assert len(counted_sfm) == 1
+    assert sorted(filled.leds_3d.ids.tolist()) == list(range(8)), "the gap filled"
+    assert filled.solved is first.solved
+
+
+def test_a_solve_handed_back_gives_what_a_fresh_one_would(counted_sfm):
+    """Nothing after the solve changes it in place: one fill can't leak into
+    the next."""
+    first = solve(ReconstructRequest(some_leds_2d(), 0), "OPENCV")
+    solve(
+        ReconstructRequest(some_leds_2d(), 5, gap_shape="curved"),
+        "OPENCV",
+        solved_before=first.solved,
+    )
+    again = solve(
+        ReconstructRequest(some_leds_2d(), 0), "OPENCV", solved_before=first.solved
+    )
+    fresh = solve(ReconstructRequest(some_leds_2d(), 0), "OPENCV")
+
+    for other in (again.leds_3d, fresh.leds_3d):
+        assert other.ids.tolist() == first.leds_3d.ids.tolist()
+        assert (other.positions == first.leds_3d.positions).all()
+        assert (other.orientations == first.leds_3d.orientations).all()

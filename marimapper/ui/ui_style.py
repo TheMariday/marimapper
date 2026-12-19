@@ -56,7 +56,7 @@ def hex_color(rgb) -> str:
 # the map's LED colours, for numbers in the panel: as easy to read as its text
 RECONSTRUCTED_TEXT = hex_color(as_bright_as(palette.GREEN))
 GAP_FILLED_TEXT = hex_color(as_bright_as(palette.BLUE))
-MERGED_TEXT = GAP_FILLED_TEXT  # blue, as gap filled
+MERGED_TEXT = hex_color(as_bright_as(palette.RED))
 
 
 def colored(text, color: str, tag: str = "strong") -> str:

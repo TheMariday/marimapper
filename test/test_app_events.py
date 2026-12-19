@@ -2075,6 +2075,54 @@ def test_the_spacing_error_reaches_the_reconstruction(app):
     assert sent == [(4, 0.35)]
 
 
+def test_the_gap_shape_reaches_the_reconstruction(app):
+    sent = []
+    a_project_with_two_scans(app)
+    app.pipeline.reconstruct = lambda request, camera_model=None: sent.append(
+        request.gap_shape
+    )
+    app.state.gap_shape = "curved"
+
+    app.mapping.reconstruct_now()
+
+    assert sent == ["curved"]
+
+
+def test_gaps_are_filled_straight_unless_asked(app):
+    assert app.state.gap_shape == "straight"
+    assert app.sidebar.reconstruction.gap_shape_dropdown.value == "Straight"
+
+
+def test_gap_filling_off_fills_no_gap_whatever_the_box_says(app):
+    sent = asked_to_fill(app)
+    app.state.led_fill = 4
+    app.state.gap_filling = False
+
+    app.mapping.reconstruct_now()
+
+    assert sent[-1][0] == 0
+
+
+def test_gaps_are_filled_unless_turned_off(app):
+    app.render()
+
+    assert app.state.gap_filling is True
+    assert app.sidebar.reconstruction.gap_filling_checkbox.value is True
+
+
+def test_gap_filling_off_hides_its_options(app):
+    panel = app.sidebar.reconstruction
+
+    app.state.gap_filling = False
+    app.render()
+    assert [option.visible for option in panel.gap_options()] == [False] * 3
+    assert panel.gap_filling_checkbox.value is False
+
+    app.state.gap_filling = True
+    app.render()
+    assert [option.visible for option in panel.gap_options()] == [True] * 3
+
+
 def test_minus_one_is_no_limit_for_both(app):
     """Handed through as -1, the gap filling would fill nothing at all."""
     from marimapper.ui.mapping import NO_LIMIT_ERROR, NO_LIMIT_FILL
@@ -2138,6 +2186,58 @@ def test_led_scale_is_in_the_view_folder_and_reaches_the_scene(app):
 
     assert app.state.led_scale == 2.5
     assert app.scene_feed.shown().led_scale == 2.5
+
+
+def test_normal_size_reaches_the_scene_and_greys_out_with_normals_off(app):
+    from types import SimpleNamespace
+
+    panel = app.sidebar.reconstruction
+    slider = panel.normal_scale_slider
+    slider.value = 2.5
+    for callback in slider._impl.update_cb:
+        callback(SimpleNamespace(client=object(), target=slider))
+
+    assert app.state.normal_scale == 2.5
+    assert app.scene_feed.shown().normal_scale == 2.5
+
+    app.state.show_normals = False
+    app.render()
+    assert slider.disabled, "no normals to size"
+    app.state.show_normals = True
+    app.render()
+    assert not slider.disabled
+
+
+def test_the_view_folder_shows_what_is_drawn_then_how_big(app):
+    panel = app.sidebar.reconstruction
+    toggles = panel.view_checkboxes
+    shown_order = [
+        toggles["show_strips"],
+        toggles["show_normals"],
+        toggles["show_cameras"],
+        toggles["show_camera_names"],
+        toggles["show_floor_grid"],
+        panel.led_scale_slider,
+        panel.normal_scale_slider,
+        panel.camera_scale_slider,
+        panel.label_scale_slider,
+    ]
+
+    orders = [handle.order for handle in shown_order]
+    assert orders == sorted(orders)
+
+
+def test_post_processing_offers_fill_gaps_then_its_shape(app):
+    panel = app.sidebar.reconstruction
+    shown_order = [
+        panel.gap_filling_checkbox,
+        panel.gap_shape_dropdown,
+        panel.gap_fill_number,
+        panel.spacing_error_number,
+    ]
+
+    orders = [handle.order for handle in shown_order]
+    assert orders == sorted(orders)
 
 
 def test_cameras_off_greys_out_what_only_cameras_have(app):
@@ -3443,7 +3543,7 @@ def test_the_statistics_count_gap_filled_and_merged_leds(app):
     assert f"{colored_number(3, RECONSTRUCTED_TEXT)} LEDs reconstructed" in said
     assert "from **2** scans" in said
     assert f"{colored_number(1, GAP_FILLED_TEXT)} gap filled" in said
-    assert f"{colored_number(1, MERGED_TEXT)} merged" in said
+    assert f"{colored_number(1, MERGED_TEXT)} conflicting" in said
 
 
 def test_no_map_counts_nothing_filled_or_merged(app):

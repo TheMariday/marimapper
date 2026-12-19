@@ -1,9 +1,8 @@
 import numpy as np
 import pytest
 
-from marimapper.led import LedMap, View
+from marimapper.led import MAX_STRIP_DISTANCE, LedMap, View
 from marimapper.scene import (
-    MAX_STRIP_DISTANCE,
     PARKED_ROOT,
     UnplacedView,
     strip_segments,
@@ -30,6 +29,50 @@ def test_a_gap_in_led_ids_is_not_joined():
 def test_neighbours_too_far_apart_are_not_joined():
     # LEDs are rescaled to sit 1.0 apart, so this is a jump across the model
     leds = at((0, (0, 0, 0)), (1, (MAX_STRIP_DISTANCE + 0.1, 0, 0)))
+
+    assert len(strip_segments(leds)) == 0
+
+
+def a_run(first_id, count, step, start=(0.0, 0.0, 0.0), way=(1.0, 0.0, 0.0)):
+    """count LEDs from first_id, step apart from start, this way."""
+    return [
+        (first_id + i, tuple(np.array(start) + i * step * np.array(way)))
+        for i in range(count)
+    ]
+
+
+def joined_ids(leds: LedMap) -> set:
+    """(id, next id) for each pair joined."""
+    return {
+        (int(leds.ids[a]), int(leds.ids[b])) for a, b in strip_segments(leds).tolist()
+    }
+
+
+def test_a_sparser_strip_is_joined_by_its_own_spacing():
+    """Twice the spacing of the rest: further apart than the map's own
+    strips ever are, but next to each other for that strip."""
+    leds = at(
+        *a_run(0, 60, 1.0),
+        *a_run(100, 30, 2.0, start=(0.0, 50.0, 0.0), way=(0.0, 1.0, 0.0)),
+    )
+
+    assert {(i, i + 1) for i in range(100, 129)} <= joined_ids(leds)
+
+
+def test_a_jump_in_a_denser_strip_is_not_joined():
+    """Five of its own spacings: closer than the rest of the map's LEDs are
+    to each other, but still a jump for this strip."""
+    leds = at(*a_run(0, 30, 0.25), *a_run(30, 30, 0.25, start=(8.5, 0.0, 0.0)))
+
+    joined = joined_ids(leds)
+    assert (29, 30) not in joined
+    assert (28, 29) in joined and (30, 31) in joined
+
+
+def test_with_too_few_neighbours_nearby_a_step_is_judged_against_1():
+    """Judged against what few steps there are, a run of jumps would look
+    like a strip of them."""
+    leds = at(*a_run(0, 4, MAX_STRIP_DISTANCE + 0.1))
 
     assert len(strip_segments(leds)) == 0
 
@@ -340,6 +383,7 @@ class Scene:
 
     def add_line_segments(self, name, **k):
         self.paths.append(name)
+        self.made[name] = k
 
     def add_label(self, name, text, **k):
         self.paths.append(name)
@@ -640,6 +684,52 @@ def test_the_spheres_are_lit_flat_and_offline():
     assert scene.ambient["intensity"] == AMBIENT_LIGHT
 
 
+def test_strips_are_worked_out_once_for_each_map(monkeypatch):
+    """A slider dragged redraws the map at every step: judging each step
+    against the spacing nearby again each time would slow it down."""
+    from marimapper import led
+    from marimapper.scene import SceneRenderer, Shown
+
+    worked_out = []
+    local_spacing = led.local_spacing
+
+    def counted(led_map, *args, **kwargs):
+        worked_out.append(led_map)
+        return local_spacing(led_map, *args, **kwargs)
+
+    monkeypatch.setattr(led, "local_spacing", counted)
+    renderer = SceneRenderer(Scene())
+    leds = a_map()
+
+    renderer.render(leds)
+    renderer.render(leds, shown=Shown(led_scale=2.0))
+    renderer.render(leds, shown=Shown(normal_scale=3.0))
+    assert len(worked_out) == 1
+
+    renderer.render(a_map())
+    assert len(worked_out) == 2, "a new map is worked out again"
+
+
+def test_a_map_s_strips_come_with_it_from_the_solver(monkeypatch):
+    """The solver works the strips out to orient the LEDs: pickled back to
+    the UI, the map brings them, and the 3D view doesn't work them out again."""
+    import pickle
+
+    from marimapper import led
+
+    leds = at((0, (0, 0, 0)), (1, (1, 0, 0)), (2, (2, 0, 0)), (3, (9, 0, 0)))
+    worked_out = leds.strip_pairs
+
+    def refused(*args, **kwargs):
+        raise AssertionError("worked out again")
+
+    monkeypatch.setattr(led, "local_spacing", refused)
+    arrived = pickle.loads(pickle.dumps(leds))
+
+    assert strip_segments(arrived).tolist() == [[0, 1], [1, 2]]
+    assert arrived.strip_pairs.tolist() == worked_out.tolist()
+
+
 def test_led_scale_sizes_each_led_and_redraws_the_map():
     from marimapper.scene import LED_RADIUS, SceneRenderer, Shown
 
@@ -652,6 +742,32 @@ def test_led_scale_sizes_each_led_and_redraws_the_map():
     renderer.render(leds, shown=Shown(led_scale=2.0))
 
     assert np.isclose(radius_drawn(scene), LED_RADIUS * 2)
+
+
+def test_normal_scale_lengthens_each_normal_and_redraws_the_map():
+    from marimapper.scene import NORMAL_LENGTH, SceneRenderer, Shown
+
+    scene = Scene()
+    renderer = SceneRenderer(scene)
+    leds = LedMap.of({0: (0.0, 0.0, 0.0)}, normals={0: (0.0, 0.0, 1.0)})
+
+    def length_drawn() -> float:
+        start, end = scene.made["/map/0/normals"]["points"][0]
+        return float(np.linalg.norm(end - start))
+
+    renderer.render(leds)
+    assert np.isclose(length_drawn(), NORMAL_LENGTH)
+
+    renderer.render(leds, shown=Shown(normal_scale=2.0))
+
+    assert np.isclose(length_drawn(), NORMAL_LENGTH * 2)
+
+
+@pytest.mark.parametrize("asked, held", [(0.0, 0.25), (10.0, 4.0), (1.5, 1.5)])
+def test_normal_scale_is_held_to_its_range(asked, held):
+    from marimapper.scene import Shown
+
+    assert Shown(normal_scale=asked).normal_scale == held
 
 
 @pytest.mark.parametrize("asked, held", [(0.0, 0.25), (10.0, 4.0), (1.5, 1.5)])

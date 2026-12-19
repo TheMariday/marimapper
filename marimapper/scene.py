@@ -60,9 +60,6 @@ DOT_SIZE = 0.03
 MAP_ROOT = "/map"
 GIZMO_SCALE = 2.0
 
-# farther apart than this is a jump across the model, not a run of strip
-MAX_STRIP_DISTANCE = 1.50
-
 # a cell is one LED spacing, a section ten
 GRID_SIZE = 40.0
 GRID_CELL = 1.0
@@ -115,6 +112,7 @@ class UnplacedView:
 CAMERA_SCALES = (0.1, 3.0)
 LABEL_SCALES = (0.25, 3.0)
 LED_SCALES = (0.25, 4.0)
+NORMAL_SCALES = (0.25, 4.0)
 
 
 def within(value: float, limits: tuple) -> float:
@@ -136,6 +134,7 @@ class Shown:
     camera_scale: float = 1.0  # of each camera and its dots, not its name
     label_scale: float = 1.0  # of each camera's name, on screen
     led_scale: float = 1.0  # of each LED in the map
+    normal_scale: float = 1.0  # of each LED's normal line
 
     def __post_init__(self):
         """A box typed into passes through 0 on its way to 0.1: held in range."""
@@ -144,6 +143,9 @@ class Shown:
         )
         object.__setattr__(self, "label_scale", within(self.label_scale, LABEL_SCALES))
         object.__setattr__(self, "led_scale", within(self.led_scale, LED_SCALES))
+        object.__setattr__(
+            self, "normal_scale", within(self.normal_scale, NORMAL_SCALES)
+        )
 
 
 def camera_color(view: UnplacedView, placed: bool = False) -> tuple:
@@ -235,9 +237,7 @@ def side_position(index: int, spacing: float) -> tuple:
 def strip_segments(led_map: LedMap) -> np.ndarray:
     """Row pairs joining each LED to the next on the strip, where they are
     close enough to be a run of strip rather than a jump across the model."""
-    rows = led_map.neighbours()
-    steps = led_map.positions[rows + 1] - led_map.positions[rows]
-    rows = rows[np.linalg.norm(steps, axis=1) < MAX_STRIP_DISTANCE]
+    rows = led_map.strip_pairs
     return np.column_stack((rows, rows + 1)).astype(int)
 
 
@@ -401,7 +401,13 @@ class SceneRenderer:
             # a reconstruction is a new list each time: which list says if it changed
             self._put(
                 f"{root}/map",
-                (Same(leds), shown.strips, shown.normals, shown.led_scale),
+                (
+                    Same(leds),
+                    shown.strips,
+                    shown.normals,
+                    shown.led_scale,
+                    shown.normal_scale,
+                ),
                 lambda: self.draw_map(leds, root, shown),
             )
             wanted.update(self._map_nodes)
@@ -527,7 +533,7 @@ class SceneRenderer:
         self._map_nodes = {f"{root}/leds"}
 
         if shown.normals:
-            normals = leds.normals * NORMAL_LENGTH
+            normals = leds.normals * NORMAL_LENGTH * shown.normal_scale
             self._scene.add_line_segments(
                 f"{root}/normals",
                 points=np.stack([positions, positions + normals], axis=1),

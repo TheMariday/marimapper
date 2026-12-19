@@ -4,9 +4,9 @@ scan, in the colour of what became of it. See palette.
     dark grey   no enabled scan swept it
     grey        swept, never seen
     yellow      seen by one camera, not reconstructed
-    red         seen by more than one camera, still not reconstructed
+    red         seen by more than one camera, still not reconstructed, or merged
     green       reconstructed
-    blue        gap filled or merged
+    blue        gap filled
 
 Disabled scans count for nothing, as in the reconstruction: only the span
 includes them, so the strip lines up with the Scans tab's.

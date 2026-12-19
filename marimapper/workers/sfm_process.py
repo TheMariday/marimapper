@@ -4,6 +4,12 @@ not worth taking the UI down with.
 `reconstruct` is a pure function of its inputs. `solver()` is the one-worker
 pool it runs in: a request is a submit, its answer a Future, and a worker
 that dies is a `BrokenProcessPool` on that Future rather than a silence.
+
+colmap's solve is most of the time a reconstruction takes, and changing how
+gaps are filled doesn't change it. So the worker answers with the solve as
+well as the map, and is handed it back to fill gaps in again: the worker
+keeps nothing between requests, and the Reconstructor decides what is the
+same solve.
 """
 
 import multiprocessing
@@ -18,7 +24,8 @@ from multiprocessing import get_logger
 from pathlib import Path
 
 from marimapper.database_populator import CAMERA_MODELS, DEFAULT_CAMERA_MODEL
-from marimapper.led import LED2D, LedMap, add_normals, fill_gaps, recenter, rescale
+from marimapper.led import LED2D, STRAIGHT, LedMap, fill_gaps, recenter, rescale
+from marimapper.orientation import add_orientations
 from marimapper.sfm import sfm
 
 logger = get_logger()
@@ -29,6 +36,15 @@ class ReconstructRequest:
     leds_2d: list
     interpolation_max_fill: int = 5
     interpolation_max_error: float = 0.2
+    gap_shape: str = STRAIGHT
+
+
+@dataclass(frozen=True)
+class Solution:
+    """The worker's answer: the map, and colmap's map it was made from."""
+
+    leds_3d: LedMap
+    solved: LedMap
 
 
 def reconstruct(
@@ -37,32 +53,62 @@ def reconstruct(
     camera_fov: int = 60,
     interpolation_max_fill: int = 5,
     interpolation_max_error: float = 0.2,
+    gap_shape: str = STRAIGHT,
 ) -> LedMap:
     """Turn a set of 2D detections into a 3D map: a pure function of its inputs."""
-    led_map = rescale(sfm(leds_2d, camera_model=camera_model, camera_fov=camera_fov))
+    return post_processed(
+        solved(leds_2d, camera_model, camera_fov),
+        interpolation_max_fill=interpolation_max_fill,
+        interpolation_max_error=interpolation_max_error,
+        gap_shape=gap_shape,
+    )
+
+
+def solved(leds_2d: list[LED2D], camera_model: str, camera_fov: int) -> LedMap:
+    """colmap's map, rescaled: all a reconstruction takes colmap for."""
+    return rescale(sfm(leds_2d, camera_model=camera_model, camera_fov=camera_fov))
+
+
+def post_processed(
+    led_map: LedMap,
+    interpolation_max_fill: int = 5,
+    interpolation_max_error: float = 0.2,
+    gap_shape: str = STRAIGHT,
+) -> LedMap:
+    """A solved map with its gaps filled, centred, and each LED turned the way
+    it lies. Nothing here changes led_map: it can be filled again."""
     led_map = fill_gaps(
         led_map,
         min_distance=1 - interpolation_max_error,
         max_distance=1 + interpolation_max_error,
         max_missing=interpolation_max_fill,
+        shape=gap_shape,
     )
-    return add_normals(recenter(led_map))
+    return add_orientations(recenter(led_map))
 
 
 def solve(
-    request: ReconstructRequest, camera_model: str, camera_fov: int = 60
-) -> LedMap:
+    request: ReconstructRequest,
+    camera_model: str,
+    camera_fov: int = 60,
+    solved_before: LedMap = None,
+) -> Solution:
     """What the worker runs for one request. Raising is answering: the
-    exception comes back on the Future."""
+    exception comes back on the Future. solved_before is colmap's map of these
+    same detections through this same camera, from an earlier answer: given,
+    colmap isn't run again."""
     if camera_model not in CAMERA_MODELS:
         raise ValueError(f"Cannot find camera model {camera_model}")
-    return reconstruct(
-        request.leds_2d,
-        camera_model=camera_model,
-        camera_fov=camera_fov,
+    from_colmap = solved_before
+    if from_colmap is None:
+        from_colmap = solved(request.leds_2d, camera_model, camera_fov)
+    leds_3d = post_processed(
+        from_colmap,
         interpolation_max_fill=request.interpolation_max_fill,
         interpolation_max_error=request.interpolation_max_error,
+        gap_shape=request.gap_shape,
     )
+    return Solution(leds_3d, from_colmap)
 
 
 def _ignore_ctrl_c() -> None:

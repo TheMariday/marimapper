@@ -75,6 +75,7 @@ class SceneFeed:
             camera_scale=state.camera_scale,
             label_scale=state.label_scale,
             led_scale=state.led_scale,
+            normal_scale=state.normal_scale,
         )
 
     def seen(self) -> Seen:

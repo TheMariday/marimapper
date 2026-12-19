@@ -3,7 +3,14 @@
 import viser
 
 from marimapper.database_populator import CAMERA_MODELS, DEFAULT_CAMERA_MODEL
-from marimapper.scene import CAMERA_SCALES, LABEL_SCALES, LED_SCALES, within
+from marimapper.led import GAP_SHAPES
+from marimapper.scene import (
+    CAMERA_SCALES,
+    LABEL_SCALES,
+    LED_SCALES,
+    NORMAL_SCALES,
+    within,
+)
 from marimapper.ui.custom_ui_elements import bind, set_value
 from marimapper.ui.state import MMState
 from marimapper.ui.status_strip import GapList, StatusStrip
@@ -29,18 +36,17 @@ DISTORTION_LEVELS = {
 MODEL_FOR_LEVEL = {level: model for model, level in DISTORTION_LEVELS.items()}
 
 
-# the View folder: (project field, checkbox label, hint)
-VIEW_TOGGLES = (
-    (
-        "show_cameras",
+# the View folder's checkboxes: project field -> (label, hint)
+VIEW_TOGGLES = {
+    "show_strips": ("Strips", "Lines joining each LED to the next along the strip."),
+    "show_normals": ("Normals", "Which way each LED faces."),
+    "show_cameras": (
         "Cameras",
         "Every scan's camera, with the LEDs it saw and its name.",
     ),
-    ("show_camera_names", "Camera names", "Each camera's scan name."),
-    ("show_strips", "Strips", "Lines joining each LED to the next along the strip."),
-    ("show_normals", "Normals", "Which way each LED faces."),
-    ("show_floor_grid", "Floor grid", "The floor grid and the origin's axes."),
-)
+    "show_camera_names": ("Scan names", "Each camera's scan name, from the Scans tab."),
+    "show_floor_grid": ("Floor grid", "The floor grid and the origin's axes."),
+}
 
 
 def model_label(model: str) -> str:
@@ -99,7 +105,7 @@ class ReconstructionPanel:
                 initial_value=model_label(state.camera_model),
                 hint="How much lens distortion to correct for. Start with None; "
                 "go up to Low if straight runs of LEDs come out curved or "
-                "LEDs keep being merged. Each step needs more LEDs, and too "
+                "LEDs keep conflicting. Each step needs more LEDs, and too "
                 "few makes the map worse or leaves cameras unplaced. (colmap's "
                 "SIMPLE_PINHOLE, "
                 "SIMPLE_RADIAL, OPENCV and FULL_OPENCV.)",
@@ -112,6 +118,22 @@ class ReconstructionPanel:
             self.gap_list = GapList(gui)
 
         with gui.add_folder("Post-processing"):
+            self.gap_filling_checkbox = gui.add_checkbox(
+                "Fill gaps",
+                state.gap_filling,
+                hint="Place the LEDs no scan found between the neighbours "
+                "either side of them. On, the settings for how shows below it; "
+                "off, only LEDs a scan found are placed.",
+            )
+            self.gap_shape_dropdown = gui.add_dropdown(
+                "Gap fill shape",
+                tuple(shape.capitalize() for shape in GAP_SHAPES),
+                initial_value=state.gap_shape.capitalize(),
+                hint="How the LEDs filled into a gap run between its ends. "
+                "Straight: along the line between them. Curved: along a curve "
+                "that follows the strip either side, much closer on bends, "
+                "but a little off on a straight strip that was measured noisily.",
+            )
             self.gap_fill_number = gui.add_number(
                 "Max gap fill",
                 state.led_fill,
@@ -138,12 +160,13 @@ class ReconstructionPanel:
             )
 
         with gui.add_folder("View"):
-            # field on the project -> its checkbox
+            # what is drawn, then how big: each the LEDs, then the cameras.
+            # Field on the project -> its checkbox
             self.view_checkboxes = {
                 field_name: gui.add_checkbox(
                     label, getattr(state, field_name), hint=hint
                 )
-                for field_name, label, hint in VIEW_TOGGLES
+                for field_name, (label, hint) in VIEW_TOGGLES.items()
             }
             self.led_scale_slider = gui.add_slider(
                 "LED size",
@@ -152,6 +175,14 @@ class ReconstructionPanel:
                 step=0.25,
                 initial_value=state.led_scale,
                 hint="How big each LED in the map is drawn.",
+            )
+            self.normal_scale_slider = gui.add_slider(
+                "Normal size",
+                min=NORMAL_SCALES[0],
+                max=NORMAL_SCALES[1],
+                step=0.25,
+                initial_value=state.normal_scale,
+                hint="How long the line showing which way each LED faces is drawn.",
             )
             self.camera_scale_slider = gui.add_slider(
                 "Camera size",
@@ -162,12 +193,12 @@ class ReconstructionPanel:
                 hint="How big each camera is drawn, with the LEDs it saw.",
             )
             self.label_scale_slider = gui.add_slider(
-                "Camera label size",
+                "Scan name size",
                 min=LABEL_SCALES[0],
                 max=LABEL_SCALES[1],
                 step=0.25,
                 initial_value=state.label_scale,
-                hint="How big each camera's name is drawn.",
+                hint="How big each camera's scan name is drawn.",
             )
 
         bind(self.gap_fill_number, state, "led_fill")
@@ -181,6 +212,12 @@ class ReconstructionPanel:
             lambda value: within(value, LED_SCALES),
         )
         bind(
+            self.normal_scale_slider,
+            state,
+            "normal_scale",
+            lambda value: within(value, NORMAL_SCALES),
+        )
+        bind(
             self.camera_scale_slider,
             state,
             "camera_scale",
@@ -192,8 +229,10 @@ class ReconstructionPanel:
             "label_scale",
             lambda value: within(value, LABEL_SCALES),
         )
+        bind(self.gap_filling_checkbox, state, "gap_filling")
         bind(self.spacing_error_number, state, "interpolation_max_error")
         bind(self.camera_model_dropdown, state, "camera_model", model_from)
+        bind(self.gap_shape_dropdown, state, "gap_shape", str.lower)
 
     def render(self, state: MMState, leds_3d, capture=None):
         self.reconstruction_status.content = (
@@ -212,7 +251,7 @@ class ReconstructionPanel:
             f"{colored_number(state.reconstructed_count, RECONSTRUCTED_TEXT)} "
             f"LEDs reconstructed from **{len(state.active_scans())}** scans\n\n"
             f"{colored_number(state.gap_filled_count, GAP_FILLED_TEXT)} gap filled, "
-            f"{colored_number(state.merged_count, MERGED_TEXT)} merged"
+            f"{colored_number(state.merged_count, MERGED_TEXT)} conflicting"
         )
         self.status_strip.render(state, leds_3d, capture)
         self.gap_list.render(state, leds_3d)
@@ -220,6 +259,10 @@ class ReconstructionPanel:
         set_value(self.gap_fill_number, state.led_fill)
         set_value(self.spacing_error_number, state.interpolation_max_error)
         set_value(self.camera_model_dropdown, model_label(state.camera_model))
+        set_value(self.gap_shape_dropdown, state.gap_shape.capitalize())
+        set_value(self.gap_filling_checkbox, state.gap_filling)
+        for option in self.gap_options():
+            option.visible = state.gap_filling
 
         self.reset_transform_button.disabled = state.map_transform.is_identity()
 
@@ -228,9 +271,19 @@ class ReconstructionPanel:
         # no cameras, no names to show on them
         self.view_checkboxes["show_camera_names"].disabled = not state.show_cameras
         set_value(self.led_scale_slider, state.led_scale)
+        set_value(self.normal_scale_slider, state.normal_scale)
         set_value(self.camera_scale_slider, state.camera_scale)
+        self.normal_scale_slider.disabled = not state.show_normals
         set_value(self.label_scale_slider, state.label_scale)
         self.camera_scale_slider.disabled = not state.show_cameras
         self.label_scale_slider.disabled = not (
             state.show_cameras and state.show_camera_names
+        )
+
+    def gap_options(self) -> tuple:
+        """What Fill gaps hides while it is off."""
+        return (
+            self.gap_shape_dropdown,
+            self.gap_fill_number,
+            self.spacing_error_number,
         )

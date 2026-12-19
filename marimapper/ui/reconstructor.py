@@ -3,6 +3,10 @@
 colmap cannot stop part way, so a newer request replaces the waiting one,
 and an answer nobody wants any more -- a project closed, the lens model
 changed -- is dropped when it lands.
+
+colmap's solve is kept from each answer, and sent back with the next request
+of the same detections through the same camera: the worker only fills gaps
+in it again, so changing how gaps are filled takes no new solve.
 """
 
 import logging
@@ -25,6 +29,9 @@ class Reconstructor:
         self._pool = None
         self._in_flight: Optional[Future] = None
         self._in_flight_model = DEFAULT_CAMERA_MODEL
+        self._in_flight_leds_2d = None
+        # (detections, camera model, colmap's map of them): the last solve
+        self._solve = None
         # (request, camera model): the newest asked for since
         self._pending = None
         # the one in flight is no longer wanted: its answer is dropped
@@ -56,13 +63,23 @@ class Reconstructor:
             self._pool = self._make_pool()
         self._discard = False
         self._in_flight_model = model
-        call = (solve, request, model, self._camera_fov)
+        self._in_flight_leds_2d = request.leds_2d
+        call = (solve, request, model, self._camera_fov, self.solved(request, model))
         try:
             self._in_flight = self._pool.submit(*call)
         except BrokenProcessPool:
             # its worker died with nothing to do, so no answer ever said so
             self._pool = self._make_pool()
             self._in_flight = self._pool.submit(*call)
+
+    def solved(self, request, model: str):
+        """colmap's map of this request's detections through this camera, kept
+        from an earlier answer, or None to solve them."""
+        if self._solve is None:
+            return None
+        leds_2d, solved_model, led_map = self._solve
+        same = solved_model == model and leds_2d == request.leds_2d
+        return led_map if same else None
 
     def poll(self) -> list:
         future = self._in_flight
@@ -81,7 +98,13 @@ class Reconstructor:
 
     def _answer(self, future: Future):
         try:
-            return Reconstructed(future.result())
+            solution = future.result()
+            self._solve = (
+                self._in_flight_leds_2d,
+                self._in_flight_model,
+                solution.solved,
+            )
+            return Reconstructed(solution.leds_3d)
         except BrokenProcessPool:
             # a worker that died takes its pool with it: the next gets a new one
             self._pool = None
