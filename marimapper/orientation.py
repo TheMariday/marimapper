@@ -4,7 +4,7 @@ that saw it. An orientation is a 3x3 matrix: see led.facing."""
 import numpy as np
 import viser.transforms
 
-from marimapper.led import INTERPOLATED, LedMap, facing, strip_pairs
+from marimapper.led import INTERPOLATED, LedMap, facing
 
 
 def strip_directions(led_map: LedMap) -> np.ndarray:
@@ -12,7 +12,7 @@ def strip_directions(led_map: LedMap) -> np.ndarray:
     LED up, from the one before to the one after. At a strip's end, from the
     one neighbour it has. Zero for an LED with no strip either side."""
     positions = led_map.positions
-    rows = strip_pairs(led_map)
+    rows = led_map.strip_pairs
     after, before = positions.copy(), positions.copy()
     after[rows] = positions[rows + 1]
     before[rows + 1] = positions[rows]

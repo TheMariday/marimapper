@@ -687,16 +687,17 @@ def test_the_spheres_are_lit_flat_and_offline():
 def test_strips_are_worked_out_once_for_each_map(monkeypatch):
     """A slider dragged redraws the map at every step: judging each step
     against the spacing nearby again each time would slow it down."""
-    from marimapper import scene as scene_module
+    from marimapper import led
     from marimapper.scene import SceneRenderer, Shown
 
     worked_out = []
+    local_spacing = led.local_spacing
 
-    def counted(led_map):
+    def counted(led_map, *args, **kwargs):
         worked_out.append(led_map)
-        return strip_segments(led_map)
+        return local_spacing(led_map, *args, **kwargs)
 
-    monkeypatch.setattr(scene_module, "strip_segments", counted)
+    monkeypatch.setattr(led, "local_spacing", counted)
     renderer = SceneRenderer(Scene())
     leds = a_map()
 
@@ -707,6 +708,26 @@ def test_strips_are_worked_out_once_for_each_map(monkeypatch):
 
     renderer.render(a_map())
     assert len(worked_out) == 2, "a new map is worked out again"
+
+
+def test_a_map_s_strips_come_with_it_from_the_solver(monkeypatch):
+    """The solver works the strips out to orient the LEDs: pickled back to
+    the UI, the map brings them, and the 3D view doesn't work them out again."""
+    import pickle
+
+    from marimapper import led
+
+    leds = at((0, (0, 0, 0)), (1, (1, 0, 0)), (2, (2, 0, 0)), (3, (9, 0, 0)))
+    worked_out = leds.strip_pairs
+
+    def refused(*args, **kwargs):
+        raise AssertionError("worked out again")
+
+    monkeypatch.setattr(led, "local_spacing", refused)
+    arrived = pickle.loads(pickle.dumps(leds))
+
+    assert strip_segments(arrived).tolist() == [[0, 1], [1, 2]]
+    assert arrived.strip_pairs.tolist() == worked_out.tolist()
 
 
 def test_led_scale_sizes_each_led_and_redraws_the_map():

@@ -7,6 +7,7 @@ the strip is the next row and the whole map moves, scales or draws at once.
 
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from functools import cached_property
 from multiprocessing import get_logger
 
 import numpy as np
@@ -111,7 +112,11 @@ def get_color(info: LEDInfo):
 
 @dataclass(frozen=True, eq=False)
 class LedMap:
-    """A solved map. Never changed in place: each step makes a new one."""
+    """A solved map. Never changed in place: each step makes a new one.
+
+    What is worked out from its rows, spacing_nearby and strip_pairs, is
+    worked out once a map and kept with it, pickled with it too: the solver
+    works it out to orient the LEDs, and the 3D view draws with the same."""
 
     ids: np.ndarray  # (n,) LED ids, ascending, unique
     positions: np.ndarray  # (n, 3)
@@ -195,6 +200,23 @@ class LedMap:
         steps = np.linalg.norm(self.positions[rows + 1] - self.positions[rows], axis=1)
         steps = steps[steps > 0]
         return float(np.median(steps)) if len(steps) else None
+
+    @cached_property
+    def spacing_nearby(self) -> np.ndarray:
+        """(n,): how far apart the LEDs around each row are, local_spacing's,
+        or 1, what rescale makes the map's, with fewer than MIN_STRIP_PAIRS
+        neighbouring pairs nearby to go by."""
+        return local_spacing(self, self.ids, min_pairs=MIN_STRIP_PAIRS, fallback=1.0)
+
+    @cached_property
+    def strip_pairs(self) -> np.ndarray:
+        """Rows joined to the next row by a run of strip: the next LED up, and
+        close enough for the spacing nearby not to be a jump across the model,
+        as a strip denser or sparser than the rest has its own. The first of
+        each pair."""
+        rows = self.neighbours()
+        steps = np.linalg.norm(self.positions[rows + 1] - self.positions[rows], axis=1)
+        return rows[steps < MAX_STRIP_DISTANCE * self.spacing_nearby[rows]]
 
 
 def merge_duplicates(ids, positions, errors, seen_from) -> tuple:
@@ -322,9 +344,9 @@ def fill_gaps(
     the whole map: one install can mix strips of different densities (a
     tractor had LEDs four times closer on one run than the rest), and against
     the whole map's spacing the gaps on the minority strip never fit. With
-    fewer than MIN_STRIP_PAIRS neighbours nearby, as strip_pairs, the whole
-    map's: judged by one or two, a jump across the model passed for the
-    strip, and a curve ran into its gap the way the jump went."""
+    fewer than MIN_STRIP_PAIRS neighbours nearby, as LedMap.strip_pairs, the
+    whole map's: judged by one or two, a jump across the model passed for
+    the strip, and a curve ran into its gap the way the jump went."""
     if shape not in GAP_SHAPES:
         raise ValueError(f"no gap shape {shape!r}: {', '.join(GAP_SHAPES)}")
     if len(led_map) < 2:
@@ -386,21 +408,6 @@ def fill_gaps(
         ],
         seen_from=tuple(seen_from[i] for i in order),
     )
-
-
-def strip_pairs(led_map: LedMap) -> np.ndarray:
-    """Rows joined to the next row by a run of strip: the next LED up, and
-    close enough for the spacing nearby not to be a jump across the model, as
-    a strip denser or sparser than the rest has its own. The first of each
-    pair."""
-    rows = led_map.neighbours()
-    steps = np.linalg.norm(
-        led_map.positions[rows + 1] - led_map.positions[rows], axis=1
-    )
-    nearby = local_spacing(
-        led_map, led_map.ids[rows], min_pairs=MIN_STRIP_PAIRS, fallback=1.0
-    )
-    return rows[steps < MAX_STRIP_DISTANCE * nearby]
 
 
 def into_gap(led_map: LedMap, row: int, outwards: int, spacing: float):
