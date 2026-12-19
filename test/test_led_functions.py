@@ -1,10 +1,11 @@
 import numpy as np
 
-from marimapper import palette
+from marimapper import led, palette
 import pytest
 
 from marimapper.led import (
     CURVED,
+    GAP_SHAPES,
     MAX_STRIP_DISTANCE,
     LEDInfo,
     LedMap,
@@ -565,6 +566,37 @@ def test_a_gap_with_nothing_either_side_is_filled_straight_either_way():
 
     for led_id in straight:
         assert np.allclose(curved[led_id], straight[led_id])
+
+
+@pytest.mark.parametrize("shape", GAP_SHAPES)
+def test_a_jump_nearby_does_not_pass_for_the_strip_s_spacing(shape):
+    """With only two pairs nearby, one of them a jump 10 across the model,
+    the spacing there would be 5.5: ends 3 of those apart would pass for a
+    gap of two. Too few to go by, it is judged by the map's spacing, 1."""
+    seen = {i: (float(i), 50.0, 0.0) for i in range(100, 121)}  # the map's 1
+    seen.update({0: (0.0, 0.0, 0.0), 1: (1.0, 0.0, 0.0), 2: (11.0, 0.0, 0.0)})
+    seen[5] = (11.0 + 3 * 5.5, 0.0, 0.0)
+
+    assert not filled_positions(fill_gaps(LedMap.of(seen), shape=shape))
+
+
+def a_long_gap_between_close_ends() -> dict:
+    """One strip runs along x into the origin and the next leaves 2 above it
+    along y: 25 LEDs missing between ends 2 apart."""
+    seen = {i: (i - 4.0, 0.0, 0.0) for i in range(5)}
+    seen.update({i: (0.0, i - 28.0, 0.0) for i in range(30, 35)})
+    return seen
+
+
+def test_a_curve_is_not_stretched_out_of_the_model(monkeypatch):
+    """Handles 26 long would make the length up, out of a model a few LEDs
+    across: further than CURVE_MAX_REACH spacings, the gap is refused."""
+    led_map = LedMap.of(a_long_gap_between_close_ends())
+
+    assert not filled_positions(fill_gaps(led_map, max_missing=30, shape=CURVED))
+
+    monkeypatch.setattr(led, "CURVE_MAX_REACH", 1000.0)
+    assert filled_positions(fill_gaps(led_map, max_missing=30, shape=CURVED))
 
 
 def test_a_gap_shape_nobody_offers_is_refused():

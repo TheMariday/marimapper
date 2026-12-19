@@ -37,6 +37,10 @@ GAP_SHAPES = (STRAIGHT, CURVED)
 CURVE_SAMPLES = 200
 # halvings in the search for the handles that fit a curve to its length
 CURVE_SEARCH_STEPS = 24
+# the longest a curve's handles are stretched to, in LED spacings: a curve
+# only guesses a gap with one bend in it, and a long gap between ends close
+# together otherwise stretched one out of the model to make up its length
+CURVE_MAX_REACH = 8.0
 # a gap whose strip runs within this of its chord either side is a straight
 # strip's: its ends only look too close from where they were placed, and
 # stretching a curve between them would fold it back on itself
@@ -329,7 +333,10 @@ def fill_gaps(
     How far apart LEDs should be is judged from the neighbours nearby, not
     the whole map: one install can mix strips of different densities (a
     tractor had LEDs four times closer on one run than the rest), and against
-    the whole map's spacing the gaps on the minority strip never fit."""
+    the whole map's spacing the gaps on the minority strip never fit. With
+    fewer than MIN_STRIP_PAIRS neighbours nearby, as strip_pairs, the whole
+    map's: judged by one or two, a jump across the model passed for the
+    strip, and a curve ran into its gap the way the jump went."""
     if shape not in GAP_SHAPES:
         raise ValueError(f"no gap shape {shape!r}: {', '.join(GAP_SHAPES)}")
     if len(led_map) < 2:
@@ -340,7 +347,9 @@ def fill_gaps(
     candidates = np.flatnonzero((gaps >= 1) & (gaps <= max_missing))
     if not len(candidates):
         return led_map
-    expected = local_spacing(led_map, led_map.ids[candidates])
+    expected = local_spacing(
+        led_map, led_map.ids[candidates], min_pairs=MIN_STRIP_PAIRS
+    )
     # no line between the ends is shorter than the one straight across, so
     # at least one step is too far apart where that one's share already is
     near = lengths[candidates] / (gaps[candidates] + 1) < max_distance * expected
@@ -456,7 +465,9 @@ def curve_between(start, end, from_start, from_end, fractions, length) -> np.nda
     even that is longer than the strip, the wire ran long between them,
     round a panel's corner, and the arc is kept. Longer not where the strip
     runs straight through the gap, as nothing says which way it would bow,
-    and never so far that the curve folds back on itself."""
+    never so far that the curve folds back on itself, and never past
+    CURVE_MAX_REACH spacings: a long gap between ends close together is
+    left short, and refused, rather than stretched out of the model."""
     from_start, from_end = _handled(start, end, from_start, from_end)
     s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
 
@@ -479,7 +490,8 @@ def curve_between(start, end, from_start, from_end, fractions, length) -> np.nda
     elif through < length and min(toward) < np.cos(np.radians(STRAIGHT_ENOUGH_DEG)):
         # handles as long as the strip bend any curve far enough, but handles
         # pointing at each other must stop short of folding it back
-        longest = max(length, reach)
+        spacing = length / (len(fractions) + 1)
+        longest = max(min(length, CURVE_MAX_REACH * spacing), reach)
         if min(toward) > 0:
             longest = min(longest, folds_beyond(chord, *toward))
         low, high = reach, max(longest, reach)
