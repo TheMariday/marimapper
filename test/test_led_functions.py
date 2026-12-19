@@ -1,6 +1,6 @@
 import numpy as np
 
-from marimapper import led, palette
+from marimapper import curves, palette
 import pytest
 
 from marimapper.led import (
@@ -10,14 +10,13 @@ from marimapper.led import (
     LEDInfo,
     LedMap,
     View,
-    add_orientations,
     facing,
     fill_gaps,
     get_color,
     merge_duplicates,
     rescale,
-    strip_directions,
 )
+from marimapper.orientation import add_orientations, strip_directions
 
 
 def test_an_led_placed_twice_keeps_the_copy_seen_from_more_views():
@@ -534,7 +533,7 @@ def test_a_nearly_straight_strip_s_fill_never_folds_back(bow):
     """Jitter turned its ends 12 degrees, past what counts as straight, and
     stretching the curve to the strip's length folded it into a loop with
     all three LEDs bunched in the middle of the gap."""
-    from marimapper.led import curve_between
+    from marimapper.curves import curve_between
 
     turn = np.radians(12)
     start, end = np.zeros(3), np.array([2.0, 0.0, 0.0])
@@ -595,7 +594,7 @@ def test_a_curve_is_not_stretched_out_of_the_model(monkeypatch):
 
     assert not filled_positions(fill_gaps(led_map, max_missing=30, shape=CURVED))
 
-    monkeypatch.setattr(led, "CURVE_MAX_REACH", 1000.0)
+    monkeypatch.setattr(curves, "CURVE_MAX_REACH", 1000.0)
     assert filled_positions(fill_gaps(led_map, max_missing=30, shape=CURVED))
 
 

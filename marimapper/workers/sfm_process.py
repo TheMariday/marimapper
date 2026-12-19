@@ -28,11 +28,11 @@ from marimapper.led import (
     LED2D,
     STRAIGHT,
     LedMap,
-    add_orientations,
     fill_gaps,
     recenter,
     rescale,
 )
+from marimapper.orientation import add_orientations
 from marimapper.sfm import sfm
 
 logger = get_logger()
