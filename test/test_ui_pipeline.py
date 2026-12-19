@@ -13,6 +13,7 @@ import pytest
 from marimapper.workers.camera_loop import FrameQueue
 from marimapper.ui.commands import CommandQueue, describe
 from marimapper.ui.pipeline import Pipeline
+from marimapper.workers.sfm_process import ReconstructRequest, Solution
 from marimapper.events import (
     Reconstructed,
     CameraSpec,
@@ -512,13 +513,15 @@ class Pool:
 
     def __init__(self):
         self.sent = []  # (request, camera model)
+        self.solved_before = []  # each one's kept solve, or None
         self.futures = []
         self.shut = False
         Pool.instances.append(self)
 
-    def submit(self, _fn, request, camera_model, _fov=None):
+    def submit(self, _fn, request, camera_model, _fov=None, solved_before=None):
         future = Future()
         self.sent.append((request, camera_model))
+        self.solved_before.append(solved_before)
         self.futures.append(future)
         return future
 
@@ -526,8 +529,13 @@ class Pool:
         self.shut = True
 
 
+def asked(name: str, **settings) -> ReconstructRequest:
+    """A request told apart by name: its one 'detection'."""
+    return ReconstructRequest([name], **settings)
+
+
 def requests(pool) -> list:
-    return [request for request, _model in pool.sent]
+    return [request.leds_2d[0] for request, _model in pool.sent]
 
 
 @pytest.fixture
@@ -542,23 +550,24 @@ def answer(pipeline, result) -> list:
     if isinstance(result, BaseException):
         future.set_exception(result)
     else:
-        future.set_result(result)
+        request, _model = Pool.instances[-1].sent[-1]
+        future.set_result(Solution(result, f"colmap's {request.leds_2d[0]}"))
     return pipeline.poll()
 
 
 def test_a_request_while_one_is_in_flight_waits(solving):
-    solving.reconstruct("first")
-    solving.reconstruct("second")
-    solving.reconstruct("third")
+    solving.reconstruct(asked("first"))
+    solving.reconstruct(asked("second"))
+    solving.reconstruct(asked("third"))
 
     assert requests(Pool.instances[0]) == ["first"]
     assert solving.reconstructing()
 
 
 def test_the_newest_waiting_one_goes_when_the_last_lands(solving):
-    solving.reconstruct("first")
-    solving.reconstruct("second")
-    solving.reconstruct("third")
+    solving.reconstruct(asked("first"))
+    solving.reconstruct(asked("second"))
+    solving.reconstruct(asked("third"))
 
     assert answer(solving, []) == [Reconstructed([])]
     assert requests(Pool.instances[0]) == ["first", "third"], "second was out of date"
@@ -567,33 +576,33 @@ def test_the_newest_waiting_one_goes_when_the_last_lands(solving):
 
 def test_one_pool_serves_every_request(solving):
     """Starting colmap's process for every scan would be seconds of nothing."""
-    solving.reconstruct("first", camera_model="OPENCV")
+    solving.reconstruct(asked("first"), camera_model="OPENCV")
     answer(solving, [])
-    solving.reconstruct("second", camera_model="SIMPLE_PINHOLE")
+    solving.reconstruct(asked("second"), camera_model="SIMPLE_PINHOLE")
 
     assert len(Pool.instances) == 1
 
 
 def test_each_request_goes_with_its_camera_model(solving):
-    solving.reconstruct("first", camera_model="SIMPLE_RADIAL")
+    solving.reconstruct(asked("first"), camera_model="SIMPLE_RADIAL")
 
-    assert Pool.instances[0].sent == [("first", "SIMPLE_RADIAL")]
+    assert Pool.instances[0].sent == [(asked("first"), "SIMPLE_RADIAL")]
 
 
 def test_changing_the_camera_model_drops_the_old_models_map(solving):
     """Landing late, the old lens's map would be shown as the new one's."""
-    solving.reconstruct("first", camera_model="SIMPLE_RADIAL")
-    solving.reconstruct("second", camera_model="OPENCV")
+    solving.reconstruct(asked("first"), camera_model="SIMPLE_RADIAL")
+    solving.reconstruct(asked("second"), camera_model="OPENCV")
 
     assert answer(solving, ["old lens"]) == []
-    assert Pool.instances[0].sent[-1] == ("second", "OPENCV")
+    assert Pool.instances[0].sent[-1] == (asked("second"), "OPENCV")
     assert answer(solving, ["new lens"]) == [Reconstructed(["new lens"])]
 
 
 def test_a_failure_is_reported_rather_than_waited_on_forever(solving):
     from marimapper.events import ReconstructFailed
 
-    solving.reconstruct("first")
+    solving.reconstruct(asked("first"))
 
     assert answer(solving, ValueError("no")) == [ReconstructFailed("ValueError: no")]
     assert not solving.reconstructing()
@@ -604,7 +613,7 @@ def test_a_process_that_dies_mid_reconstruction_is_reported(solving):
 
     from marimapper.events import ReconstructFailed
 
-    solving.reconstruct("first")
+    solving.reconstruct(asked("first"))
 
     (event,) = answer(solving, BrokenProcessPool("killed"))
 
@@ -615,18 +624,18 @@ def test_a_process_that_dies_mid_reconstruction_is_reported(solving):
 def test_the_next_request_after_a_death_gets_a_new_pool(solving):
     from concurrent.futures.process import BrokenProcessPool
 
-    solving.reconstruct("first")
+    solving.reconstruct(asked("first"))
     answer(solving, BrokenProcessPool("killed"))
 
-    solving.reconstruct("second")
+    solving.reconstruct(asked("second"))
 
     assert len(Pool.instances) == 2
     assert requests(Pool.instances[1]) == ["second"]
 
 
 def test_a_reconstruction_nobody_wants_any_more_is_dropped(solving):
-    solving.reconstruct("first")
-    solving.reconstruct("second")
+    solving.reconstruct(asked("first"))
+    solving.reconstruct(asked("second"))
 
     solving.forget_reconstruction()
 
@@ -636,9 +645,9 @@ def test_a_reconstruction_nobody_wants_any_more_is_dropped(solving):
 
 
 def test_asking_again_after_forgetting_sends_once_it_lands(solving):
-    solving.reconstruct("first")
+    solving.reconstruct(asked("first"))
     solving.forget_reconstruction()
-    solving.reconstruct("fresh")
+    solving.reconstruct(asked("fresh"))
 
     assert solving.reconstructing()
     assert answer(solving, []) == [], "first was still out of date"
@@ -646,11 +655,44 @@ def test_asking_again_after_forgetting_sends_once_it_lands(solving):
 
 
 def test_closing_puts_the_pool_down(solving):
-    solving.reconstruct("first")
+    solving.reconstruct(asked("first"))
 
     solving.close()
 
     assert Pool.instances[0].shut
+
+
+def test_filling_gaps_again_sends_the_solve_back(solving):
+    """colmap is most of the time a map takes: the same detections through
+    the same camera aren't solved again just to fill their gaps differently."""
+    solving.reconstruct(asked("scans", interpolation_max_fill=0), "OPENCV")
+    answer(solving, [])
+    solving.reconstruct(asked("scans", gap_shape="curved"), "OPENCV")
+
+    assert Pool.instances[0].solved_before == [None, "colmap's scans"]
+
+
+@pytest.mark.parametrize(
+    "then",
+    [(asked("more scans"), "OPENCV"), (asked("scans"), "SIMPLE_RADIAL")],
+    ids=["other detections", "another camera model"],
+)
+def test_what_colmap_is_given_changing_solves_again(solving, then):
+    solving.reconstruct(asked("scans"), "OPENCV")
+    answer(solving, [])
+    solving.reconstruct(*then)
+
+    assert Pool.instances[0].solved_before == [None, None]
+
+
+def test_a_failure_keeps_the_solve_before_it(solving):
+    solving.reconstruct(asked("scans"))
+    answer(solving, [])
+    solving.reconstruct(asked("bad scans"))
+    answer(solving, ValueError("no"))
+    solving.reconstruct(asked("scans"))
+
+    assert Pool.instances[0].solved_before[-1] == "colmap's scans"
 
 
 # --------------------------------------------- a map, sent to the controller

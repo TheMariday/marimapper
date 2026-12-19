@@ -36,11 +36,11 @@ def pool():
 def test_the_pool_answers_a_request(pool):
     leds_2d = get_all_2d_led_maps(get_test_dir(SCANS))
 
-    leds_3d = pool.submit(solve, ReconstructRequest(leds_2d), "SIMPLE_PINHOLE").result(
+    answered = pool.submit(solve, ReconstructRequest(leds_2d), "SIMPLE_PINHOLE").result(
         ANSWER_SECONDS
     )
 
-    assert len(leds_3d) > 20
+    assert len(answered.leds_3d) > 20
 
 
 def test_the_pool_carries_no_state_between_requests(pool):
@@ -54,7 +54,7 @@ def test_the_pool_carries_no_state_between_requests(pool):
     fewer = ReconstructRequest([led for led in leds_2d if led.view_id != dropped])
     second = pool.submit(solve, fewer, "SIMPLE_PINHOLE").result(ANSWER_SECONDS)
 
-    assert dropped not in second.cameras
+    assert dropped not in second.leds_3d.cameras
 
 
 def test_a_reconstruction_that_raises_is_answered_and_survived(pool):
@@ -273,7 +273,7 @@ def test_the_solver_is_spawned_not_forked_on_every_os():
         stop_now(pool)
 
 
-# ------------------------------------------ the solve kept between requests
+# ------------------------------------------------- a solve handed back
 
 
 @pytest.fixture
@@ -284,7 +284,6 @@ def counted_sfm(monkeypatch):
     from marimapper.led import LedMap, View
     from marimapper.workers import sfm_process
 
-    sfm_process.solved.cache_clear()
     calls = []
 
     def fake_sfm(leds_2d, camera_model, camera_fov):
@@ -297,8 +296,7 @@ def counted_sfm(monkeypatch):
         )
 
     monkeypatch.setattr(sfm_process, "sfm", fake_sfm)
-    yield calls
-    sfm_process.solved.cache_clear()
+    return calls
 
 
 def some_leds_2d(view_id=0):
@@ -307,62 +305,34 @@ def some_leds_2d(view_id=0):
     return [LED2D(i, view_id, 0.1 * i, 0.5) for i in range(8)]
 
 
-def test_changing_only_how_gaps_are_filled_does_not_solve_again(counted_sfm):
-    from marimapper.workers.sfm_process import reconstruct
-
-    reconstruct(some_leds_2d(), interpolation_max_fill=0)
-    filled = reconstruct(some_leds_2d(), interpolation_max_fill=5, gap_shape="curved")
-    reconstruct(some_leds_2d(), interpolation_max_error=0.5)
+def test_a_solve_handed_back_fills_gaps_without_colmap(counted_sfm):
+    first = solve(ReconstructRequest(some_leds_2d(), 0), "OPENCV")
+    filled = solve(
+        ReconstructRequest(some_leds_2d(), 5, gap_shape="curved"),
+        "OPENCV",
+        solved_before=first.solved,
+    )
 
     assert len(counted_sfm) == 1
-    assert sorted(filled.ids.tolist()) == list(range(8)), "the gap still filled"
+    assert sorted(filled.leds_3d.ids.tolist()) == list(range(8)), "the gap filled"
+    assert filled.solved is first.solved
 
 
-@pytest.mark.parametrize(
-    "changed",
-    [
-        dict(leds_2d=some_leds_2d(view_id=1)),
-        dict(camera_model="OPENCV"),
-        dict(camera_fov=90),
-    ],
-    ids=["scans", "camera model", "field of view"],
-)
-def test_changing_what_colmap_is_given_solves_again(counted_sfm, changed):
-    from marimapper.workers.sfm_process import reconstruct
-
-    reconstruct(some_leds_2d())
-    reconstruct(**{"leds_2d": some_leds_2d(), **changed})
-
-    assert len(counted_sfm) == 2
-
-
-def test_a_kept_solve_gives_what_a_fresh_one_would(counted_sfm):
+def test_a_solve_handed_back_gives_what_a_fresh_one_would(counted_sfm):
     """Nothing after the solve changes it in place: one fill can't leak into
     the next."""
-    from marimapper.workers.sfm_process import reconstruct, solved
+    first = solve(ReconstructRequest(some_leds_2d(), 0), "OPENCV")
+    solve(
+        ReconstructRequest(some_leds_2d(), 5, gap_shape="curved"),
+        "OPENCV",
+        solved_before=first.solved,
+    )
+    again = solve(
+        ReconstructRequest(some_leds_2d(), 0), "OPENCV", solved_before=first.solved
+    )
+    fresh = solve(ReconstructRequest(some_leds_2d(), 0), "OPENCV")
 
-    first = reconstruct(some_leds_2d(), interpolation_max_fill=0)
-    reconstruct(some_leds_2d(), interpolation_max_fill=5, gap_shape="curved")
-    again = reconstruct(some_leds_2d(), interpolation_max_fill=0)
-    solved.cache_clear()
-    fresh = reconstruct(some_leds_2d(), interpolation_max_fill=0)
-
-    for other in (again, fresh):
-        assert other.ids.tolist() == first.ids.tolist()
-        assert (other.positions == first.positions).all()
-        assert (other.orientations == first.orientations).all()
-
-
-def test_a_solve_that_fails_is_not_kept(counted_sfm, monkeypatch):
-    from marimapper.workers import sfm_process
-
-    def broken(*args, **kwargs):
-        counted_sfm.append("broken")
-        raise RuntimeError("colmap fell over")
-
-    monkeypatch.setattr(sfm_process, "sfm", broken)
-    for _ in range(2):
-        with pytest.raises(RuntimeError):
-            sfm_process.reconstruct(some_leds_2d())
-
-    assert counted_sfm == ["broken", "broken"]
+    for other in (again.leds_3d, fresh.leds_3d):
+        assert other.ids.tolist() == first.leds_3d.ids.tolist()
+        assert (other.positions == first.leds_3d.positions).all()
+        assert (other.orientations == first.leds_3d.orientations).all()
