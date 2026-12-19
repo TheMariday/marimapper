@@ -458,15 +458,14 @@ def _curve(start, end, from_start, from_end, reach) -> tuple:
 def curve_between(start, end, from_start, from_end, fractions, length) -> np.ndarray:
     """LEDs these fractions of the way along a cubic Bezier from start to end,
     which runs into the gap from either end the way the strip does, or along
-    the chord where there is no strip to go by. Its handles follow a circular
-    arc through the turn, made longer or shorter until the steps from start
-    to each LED to end add up to the strip it fills: length. Its LEDs would
-    bunch up or spread out otherwise. Shorter only as far as the chord: where
-    even that is longer than the strip, the wire ran long between them,
-    round a panel's corner, and the arc is kept. Longer not where the strip
-    runs straight through the gap, as nothing says which way it would bow,
-    never so far that the curve folds back on itself, and never past
-    CURVE_MAX_REACH spacings: a long gap between ends close together is
+    the chord where there is no strip to go by. Its handles are as long as
+    makes the steps from start to each LED to end add up to the strip it
+    fills, length: its LEDs would bunch up or spread out otherwise. They are
+    a third of the chord where the strip runs straight through the gap, as
+    nothing says which way it would bow, or where the ends are already as
+    far apart as the strip, as the wire ran long between them round a
+    panel's corner. Never so long that the curve folds back on itself, nor
+    past CURVE_MAX_REACH spacings: a long gap between ends close together is
     left short, and refused, rather than stretched out of the model."""
     from_start, from_end = _handled(start, end, from_start, from_end)
     s = np.linspace(0.0, 1.0, CURVE_SAMPLES)
@@ -480,23 +479,15 @@ def curve_between(start, end, from_start, from_end, fractions, length) -> np.nda
         return leds, steps.sum()
 
     chord = np.linalg.norm(end - start)
-    reach = arc_reach(chord, from_start, -from_end)
-    leds, through = placed(reach)
     across = _unit(end - start)
     # how far each handle points across the gap at the other end
     toward = np.dot(from_start, across), -np.dot(from_end, across)
-    if through > length > chord:
-        low, high = 0.0, reach  # no handles at all: the chord
-    elif through < length and min(toward) < np.cos(np.radians(STRAIGHT_ENOUGH_DEG)):
-        # handles as long as the strip bend any curve far enough, but handles
-        # pointing at each other must stop short of folding it back
-        spacing = length / (len(fractions) + 1)
-        longest = max(min(length, CURVE_MAX_REACH * spacing), reach)
-        if min(toward) > 0:
-            longest = min(longest, folds_beyond(chord, *toward))
-        low, high = reach, max(longest, reach)
-    else:
-        return leds
+    if chord >= length or min(toward) > np.cos(np.radians(STRAIGHT_ENOUGH_DEG)):
+        return placed(chord / 3)[0]
+    low, high = 0.0, CURVE_MAX_REACH * length / (len(fractions) + 1)
+    if min(toward) > 0:
+        # handles pointing at each other stop short of folding it back
+        high = min(high, folds_beyond(chord, *toward))
     for _ in range(CURVE_SEARCH_STEPS):
         middle = (low + high) / 2
         low, high = (middle, high) if placed(middle)[1] < length else (low, middle)
@@ -511,16 +502,6 @@ def folds_beyond(chord: float, start_toward: float, end_toward: float) -> float:
     chord - (a + c) * reach >= -sqrt(a * c) * reach."""
     a, c = start_toward, end_toward
     return chord / (a + c - np.sqrt(a * c))
-
-
-def arc_reach(chord: float, arriving, leaving) -> float:
-    """How long a cubic Bezier's handles are to follow a circular arc that
-    turns from arriving to leaving across this chord: a third of the chord
-    when they turn the same way."""
-    turn = np.arccos(np.clip(np.dot(arriving, leaving), -1.0, 1.0))
-    if turn < 1e-6:
-        return chord / 3
-    return chord * (4 / 3) * np.tan(turn / 4) / (2 * np.sin(turn / 2))
 
 
 def _bezier(controls, s: np.ndarray) -> np.ndarray:
