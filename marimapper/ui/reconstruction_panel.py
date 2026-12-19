@@ -7,7 +7,7 @@ from marimapper.led import GAP_SHAPES
 from marimapper.scene import (
     CAMERA_SCALES,
     LABEL_SCALES,
-    LED_SCALES,
+    LED_SIZES,
     NORMAL_SCALES,
     within,
 )
@@ -38,8 +38,11 @@ MODEL_FOR_LEVEL = {level: model for model, level in DISTORTION_LEVELS.items()}
 
 # the View folder's checkboxes: project field -> (label, hint)
 VIEW_TOGGLES = {
-    "show_strips": ("Strips", "Lines joining each LED to the next along the strip."),
-    "show_normals": ("Normals", "Which way each LED faces."),
+    "show_strips": (
+        "Strips",
+        "The tape joining each LED to the next, its back dark where it faces away.",
+    ),
+    "show_normals": ("Normals", "A line the way each LED faces."),
     "show_cameras": (
         "Cameras",
         "Every scan's camera, with the LEDs it saw and its name.",
@@ -168,13 +171,14 @@ class ReconstructionPanel:
                 )
                 for field_name, (label, hint) in VIEW_TOGGLES.items()
             }
-            self.led_scale_slider = gui.add_slider(
+            self.led_size_slider = gui.add_slider(
                 "LED size",
-                min=LED_SCALES[0],
-                max=LED_SCALES[1],
-                step=0.25,
-                initial_value=state.led_scale,
-                hint="How big each LED in the map is drawn.",
+                min=LED_SIZES[0],
+                max=LED_SIZES[1],
+                step=0.05,
+                initial_value=state.led_size,
+                hint="How wide each LED is drawn, as a share of how far "
+                "apart the LEDs around it are: 1 is from one to the next.",
             )
             self.normal_scale_slider = gui.add_slider(
                 "Normal size",
@@ -182,7 +186,8 @@ class ReconstructionPanel:
                 max=NORMAL_SCALES[1],
                 step=0.25,
                 initial_value=state.normal_scale,
-                hint="How long the line showing which way each LED faces is drawn.",
+                hint="How long the line showing which way each LED faces is "
+                "drawn, as a share of how far apart the LEDs around it are.",
             )
             self.camera_scale_slider = gui.add_slider(
                 "Camera size",
@@ -206,10 +211,10 @@ class ReconstructionPanel:
             bind(checkbox, state, field_name)
         # its number box takes anything typed, 0 on the way to 0.1 included
         bind(
-            self.led_scale_slider,
+            self.led_size_slider,
             state,
-            "led_scale",
-            lambda value: within(value, LED_SCALES),
+            "led_size",
+            lambda value: within(value, LED_SIZES),
         )
         bind(
             self.normal_scale_slider,
@@ -270,10 +275,10 @@ class ReconstructionPanel:
             set_value(checkbox, getattr(state, field_name))
         # no cameras, no names to show on them
         self.view_checkboxes["show_camera_names"].disabled = not state.show_cameras
-        set_value(self.led_scale_slider, state.led_scale)
+        set_value(self.led_size_slider, state.led_size)
         set_value(self.normal_scale_slider, state.normal_scale)
-        set_value(self.camera_scale_slider, state.camera_scale)
         self.normal_scale_slider.disabled = not state.show_normals
+        set_value(self.camera_scale_slider, state.camera_scale)
         set_value(self.label_scale_slider, state.label_scale)
         self.camera_scale_slider.disabled = not state.show_cameras
         self.label_scale_slider.disabled = not (

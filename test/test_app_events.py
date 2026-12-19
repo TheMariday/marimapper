@@ -2160,7 +2160,6 @@ def test_the_view_folder_shows_the_project_s_choices(app):
 
     panel = app.sidebar.reconstruction
     assert panel.view_checkboxes["show_strips"].value is False
-    assert panel.view_checkboxes["show_normals"].value is False, "off by default"
     assert panel.camera_scale_slider.value == 2.0
 
 
@@ -2175,37 +2174,37 @@ def test_a_scale_typed_out_of_range_is_kept_in_it(app):
     assert app.state.camera_scale == 0.1
 
 
-def test_led_scale_is_in_the_view_folder_and_reaches_the_scene(app):
+def test_led_size_is_in_the_view_folder_and_reaches_the_scene(app):
     from types import SimpleNamespace
 
-    slider = app.sidebar.reconstruction.led_scale_slider
-    assert slider.value == 1.0
-    slider.value = 2.5
+    slider = app.sidebar.reconstruction.led_size_slider
+    assert slider.value == 0.3
+    slider.value = 0.6
     for callback in slider._impl.update_cb:
         callback(SimpleNamespace(client=object(), target=slider))
 
-    assert app.state.led_scale == 2.5
-    assert app.scene_feed.shown().led_scale == 2.5
+    assert app.state.led_size == 0.6
+    assert app.scene_feed.shown().led_size == 0.6
 
 
-def test_normal_size_reaches_the_scene_and_greys_out_with_normals_off(app):
-    from types import SimpleNamespace
+def test_strip_size_is_not_offered(app):
+    assert not hasattr(app.sidebar.reconstruction, "strip_size_slider")
 
+
+def test_normals_reach_the_scene_and_their_size_greys_out_with_them_off(app):
+    app.render()
     panel = app.sidebar.reconstruction
-    slider = panel.normal_scale_slider
-    slider.value = 2.5
-    for callback in slider._impl.update_cb:
-        callback(SimpleNamespace(client=object(), target=slider))
+    assert panel.view_checkboxes["show_normals"].value is False
+    assert panel.normal_scale_slider.disabled
 
-    assert app.state.normal_scale == 2.5
-    assert app.scene_feed.shown().normal_scale == 2.5
-
-    app.state.show_normals = False
-    app.render()
-    assert slider.disabled, "no normals to size"
     app.state.show_normals = True
+    app.state.normal_scale = 2.0
     app.render()
-    assert not slider.disabled
+
+    assert not panel.normal_scale_slider.disabled
+    assert panel.normal_scale_slider.value == 2.0
+    shown = app.scene_feed.shown()
+    assert shown.normals and shown.normal_scale == 2.0
 
 
 def test_the_view_folder_shows_what_is_drawn_then_how_big(app):
@@ -2217,7 +2216,7 @@ def test_the_view_folder_shows_what_is_drawn_then_how_big(app):
         toggles["show_cameras"],
         toggles["show_camera_names"],
         toggles["show_floor_grid"],
-        panel.led_scale_slider,
+        panel.led_size_slider,
         panel.normal_scale_slider,
         panel.camera_scale_slider,
         panel.label_scale_slider,
@@ -2257,12 +2256,12 @@ def test_cameras_off_greys_out_what_only_cameras_have(app):
 
 
 def test_the_scene_is_drawn_as_the_view_folder_says(app):
-    app.state.show_normals = False
+    app.state.show_strips = False
     app.state.label_scale = 1.5
 
     shown = app.scene_feed.shown()
 
-    assert shown.normals is False
+    assert shown.strips is False
     assert shown.cameras is True
     assert shown.label_scale == 1.5
 
@@ -3554,11 +3553,10 @@ def test_no_map_counts_nothing_filled_or_merged(app):
     assert (app.state.gap_filled_count, app.state.merged_count) == (0, 0)
 
 
-def test_a_new_project_hides_normals_and_shows_the_rest():
+def test_a_new_project_shows_everything():
     from marimapper.ui.state import MMState
 
     state = MMState()
-    assert state.show_normals is False
     assert state.show_cameras and state.show_camera_names
     assert state.show_strips and state.show_floor_grid
 

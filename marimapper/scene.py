@@ -13,26 +13,46 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import trimesh
 import viser
 import viser.transforms
 
-from marimapper import palette
+from marimapper import palette, tone
 from marimapper.led import LedMap
 from marimapper.utils import Same
 
 LED_COLOR_GREY = (204, 204, 204)
+# each LED is a low-poly sphere turned as the LED lies: the half it faces out
+# of its colour, the half behind it dimmed to BACK_SHADE, so an LED turned
+# away from the view shows dark. Small enough that neighbours never touch by
+# default. Sizes are shares of the LED spacing nearby, the map's
+# spacing_nearby: one install can mix strips of different densities,
+# and an LED sized to the map's spacing covered its neighbours on the denser.
+# Rescaling makes the map's spacing 1, so on an even map they are scene units
+LED_SIZE = 0.3  # across each LED's sphere
+LED_SIZES = (0.1, 1.2)
+# rings from pole to pole, even so one lies on the equator the halves meet at
+SPHERE_RINGS = 8
+SPHERE_SIDES = 16
+# each LED's normal: a line this long, in spacings nearby, the way it faces
 NORMAL_LENGTH = 0.2
-# each LED is a low-poly sphere: an icosahedron split once, 80 faces, which
-# reads as round at any distance a map is looked at from. Small enough that
-# neighbours never touch, even at the LED scale slider's top
-LED_RADIUS = 0.15
-LED_SPHERE = trimesh.creation.icosphere(subdivisions=1, radius=1.0)
+NORMAL_SCALES = (0.25, 4.0)
+NORMAL_COLOR = (255, 255, 255)
+# what an LED or strip turned away from the view shows, of its colour
+BACK_SHADE = 0.35
+# a strip is a tube from each LED's centre to the next's, a sixth as wide as
+# a default LED, whatever the LED size: the half facing the way its LEDs do
+# grey, the other half dimmed the same, as an LED's sphere is. Which way is
+# its LEDs' facing on average over this many either side: each LED faces the
+# cameras that saw it, which differ from one to the next, and followed LED by
+# LED the strip twisted
+STRIP_SIZE = 0.05  # across each strip's tube, in spacings nearby
+TUBE_SIDES = 8  # even, so the halves meet along two of its edges
+STRIP_SMOOTHING = 3
 # viser's meshes are lit, unlike its points and lines. Ambient light alone
-# shades every face alike, so the spheres show their palette colour flat;
-# this bright is nearest the colour. No default lights and no environment
-# map: those fetch a lighting image from the web, and the scene waits for it
-AMBIENT_LIGHT = 1.8
+# shades every face alike, so they show one colour flat, which tone.shown_as
+# makes the colour asked for. No default lights and no environment map:
+# those fetch a lighting image from the web, and the scene waits for it
+AMBIENT_LIGHT = tone.AMBIENT_LIGHT
 # units: neighbouring LEDs sit 1.0 apart after rescaling
 FRUSTUM_SCALE = 1.8
 
@@ -111,8 +131,6 @@ class UnplacedView:
 # camera scaled to nothing spaces the parked row by nothing, and divides by it
 CAMERA_SCALES = (0.1, 3.0)
 LABEL_SCALES = (0.25, 3.0)
-LED_SCALES = (0.25, 4.0)
-NORMAL_SCALES = (0.25, 4.0)
 
 
 def within(value: float, limits: tuple) -> float:
@@ -133,7 +151,7 @@ class Shown:
     floor_grid: bool = True  # and the origin's axes
     camera_scale: float = 1.0  # of each camera and its dots, not its name
     label_scale: float = 1.0  # of each camera's name, on screen
-    led_scale: float = 1.0  # of each LED in the map
+    led_size: float = LED_SIZE  # across each LED, in spacings nearby
     normal_scale: float = 1.0  # of each LED's normal line
 
     def __post_init__(self):
@@ -142,7 +160,7 @@ class Shown:
             self, "camera_scale", within(self.camera_scale, CAMERA_SCALES)
         )
         object.__setattr__(self, "label_scale", within(self.label_scale, LABEL_SCALES))
-        object.__setattr__(self, "led_scale", within(self.led_scale, LED_SCALES))
+        object.__setattr__(self, "led_size", within(self.led_size, LED_SIZES))
         object.__setattr__(
             self, "normal_scale", within(self.normal_scale, NORMAL_SCALES)
         )
@@ -231,6 +249,137 @@ def side_position(index: int, spacing: float) -> tuple:
         -ROW_DISTANCE - row * spacing,
         0.0,
         -GRID_SIZE / 2 + (column + 0.5) * spacing,
+    )
+
+
+def sphere_halves() -> tuple:
+    """((vertices, faces), (vertices, faces)): a sphere 1 across, its front
+    half towards +z and its back half, each wound to face outward."""
+    polar = np.linspace(0.0, np.pi, SPHERE_RINGS + 1)[1:-1]
+    around = np.linspace(0.0, 2 * np.pi, SPHERE_SIDES, endpoint=False)
+    ring = np.stack(
+        [
+            np.outer(np.sin(polar), np.cos(around)),
+            np.outer(np.sin(polar), np.sin(around)),
+            np.outer(np.cos(polar), np.ones(SPHERE_SIDES)),
+        ],
+        axis=-1,
+    ).reshape(-1, 3)
+    vertices = np.vstack([[0.0, 0.0, 1.0], ring, [0.0, 0.0, -1.0]]) / 2
+    bottom = len(vertices) - 1
+    side = np.arange(SPHERE_SIDES)
+    after = (side + 1) % SPHERE_SIDES
+    faces = [np.column_stack([np.zeros(SPHERE_SIDES), 1 + side, 1 + after])]
+    for band in range(SPHERE_RINGS - 2):
+        upper, lower = 1 + band * SPHERE_SIDES, 1 + (band + 1) * SPHERE_SIDES
+        faces.append(np.column_stack([upper + side, lower + side, lower + after]))
+        faces.append(np.column_stack([upper + side, lower + after, upper + after]))
+    last = 1 + (SPHERE_RINGS - 2) * SPHERE_SIDES
+    faces.append(
+        np.column_stack([np.full(SPHERE_SIDES, bottom), last + after, last + side])
+    )
+    faces = np.vstack(faces).astype(np.int32)
+    # wound outward, whichever way round they were listed
+    corners = vertices[faces]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    inward = np.einsum("ij,ij->i", normals, corners.mean(axis=1)) < 0
+    faces[inward] = faces[inward][:, ::-1]
+    front = corners.mean(axis=1)[:, 2] > 0
+    return (vertices, faces[front]), (vertices, faces[~front])
+
+
+SPHERE = sphere_halves()
+
+
+def led_rotations(leds: LedMap) -> np.ndarray:
+    """(n, 4) wxyz turning each LED's sphere as the LED lies. One with no
+    orientation worked out faces +z."""
+    turned = leds.orientations.copy()
+    turned[~turned.any(axis=(1, 2))] = np.eye(3)
+    return viser.transforms.SO3.from_matrix(turned).wxyz
+
+
+def dimmed(colors) -> np.ndarray:
+    """These colours at BACK_SHADE: what an LED or strip turned away shows."""
+    return np.round(np.asarray(colors, dtype=float) * BACK_SHADE).astype(np.uint8)
+
+
+def _unit_rows(vectors: np.ndarray) -> np.ndarray:
+    lengths = np.linalg.norm(vectors, axis=1, keepdims=True)
+    return np.divide(vectors, lengths, out=np.zeros_like(vectors), where=lengths > 1e-9)
+
+
+def strip_facing(leds: LedMap, segments: np.ndarray) -> np.ndarray:
+    """(n, 3): which way the strip faces at each row, its LEDs' facing
+    averaged over STRIP_SMOOTHING either side along the strip. Zero for a row
+    whose LEDs have no facing worked out."""
+    count = len(leds)
+    joined = np.zeros(count, dtype=bool)  # row r is joined to row r + 1
+    joined[segments[:, 0]] = True
+    rows = np.arange(count)
+    # each row's run of strip: its first and last row
+    starts = np.maximum.accumulate(np.where(np.r_[True, ~joined[:-1]], rows, 0))
+    ends = np.minimum.accumulate(np.where(~joined, rows, count - 1)[::-1])[::-1]
+
+    summed = np.vstack([np.zeros(3), np.cumsum(leds.orientations[:, :, 2], axis=0)])
+    low = np.maximum(rows - STRIP_SMOOTHING, starts)
+    high = np.minimum(rows + STRIP_SMOOTHING, ends)
+    return _unit_rows(summed[high + 1] - summed[low])
+
+
+def tube(leds: LedMap, segments: np.ndarray, width) -> tuple:
+    """((vertices, faces), (vertices, faces)) of a tube along each segment,
+    from one LED's centre to the next's: its front half, towards the way
+    strip_facing says the strip faces there, and its back half, each wound to
+    face outward. Where nothing says which way it faces, its front is up.
+    width is one for the map or one for each LED's row: a segment is as wide
+    as its two LEDs' on average. Its ends are open, inside the LEDs."""
+    first, second = segments[:, 0], segments[:, 1]
+    width = np.broadcast_to(np.asarray(width, dtype=float), (len(leds),))
+    positions = leds.positions
+    runs = _unit_rows(positions[second] - positions[first])
+    facing = strip_facing(leds, segments)
+
+    def square_to_runs(vectors):
+        vectors = np.broadcast_to(vectors, runs.shape)
+        return _unit_rows(
+            vectors - np.einsum("ij,ij->i", vectors, runs)[:, None] * runs
+        )
+
+    up = square_to_runs(facing[first] + facing[second])
+    flat = ~up.any(axis=1)
+    up[flat] = square_to_runs([0.0, 1.0, 0.0])[flat]
+    upright = flat & ~up.any(axis=1)  # a run straight up: its front is +x
+    up[upright] = [1.0, 0.0, 0.0]
+    side = np.cross(runs, up)
+
+    angles = 2 * np.pi * np.arange(TUBE_SIDES) / TUBE_SIDES
+    radius = (width[first] + width[second]) / 4
+    # (segments, sides, 3): round the run, from up towards side
+    ring = (
+        np.cos(angles)[None, :, None] * up[:, None, :]
+        + np.sin(angles)[None, :, None] * side[:, None, :]
+    ) * radius[:, None, None]
+    starts = positions[first][:, None, :] + ring
+    ends = positions[second][:, None, :] + ring
+    vertices = np.concatenate([starts, ends], axis=1).reshape(-1, 3)
+
+    k = np.arange(TUBE_SIDES)
+    after = (k + 1) % TUBE_SIDES
+    # each side's two triangles, start ring then end ring, wound outward
+    one = np.concatenate(
+        [
+            np.column_stack([k, after, TUBE_SIDES + after]),
+            np.column_stack([k, TUBE_SIDES + after, TUBE_SIDES + k]),
+        ]
+    )
+    middle = np.concatenate([angles + np.pi / TUBE_SIDES] * 2)
+    front = np.cos(middle) > 0
+    base = 2 * TUBE_SIDES * np.arange(len(segments))[:, None, None]
+    faces = (base + one[None]).astype(np.int32)
+    return (
+        (vertices, faces[:, front].reshape(-1, 3)),
+        (vertices, faces[:, ~front].reshape(-1, 3)),
     )
 
 
@@ -405,7 +554,7 @@ class SceneRenderer:
                     Same(leds),
                     shown.strips,
                     shown.normals,
-                    shown.led_scale,
+                    shown.led_size,
                     shown.normal_scale,
                 ),
                 lambda: self.draw_map(leds, root, shown),
@@ -518,34 +667,57 @@ class SceneRenderer:
         """The LEDs, and their normals and strips if shown. A part left out
         is not in _map_nodes, so render takes it down."""
         positions = leds.positions
-
-        self._scene.add_batched_meshes_simple(
-            f"{root}/leds",
-            vertices=LED_SPHERE.vertices * (LED_RADIUS * shown.led_scale),
-            faces=LED_SPHERE.faces,
-            batched_wxyzs=np.tile((1.0, 0.0, 0.0, 0.0), (len(positions), 1)),
-            batched_positions=positions,
-            batched_colors=leds.colors(),
-            lod="off",  # each is a handful of faces: nothing to simplify
-            cast_shadow=False,
-            receive_shadow=False,
-        )
-        self._map_nodes = {f"{root}/leds"}
+        segments, spacing = strip_segments(leds), leds.spacing_nearby
+        sizes = shown.led_size * spacing
+        rotations = led_rotations(leds)
+        colors = leds.colors()
+        for half, (vertices, faces), shade in zip(
+            ("leds", "led-backs"),
+            SPHERE,
+            (tone.shown_as(colors), tone.shown_as(dimmed(colors))),
+            strict=True,
+        ):
+            self._scene.add_batched_meshes_simple(
+                f"{root}/{half}",
+                vertices=vertices,
+                faces=faces,
+                batched_wxyzs=rotations,
+                batched_positions=positions,
+                batched_scales=sizes,
+                batched_colors=shade,
+                lod="off",  # each is a handful of faces: nothing to simplify
+                cast_shadow=False,
+                receive_shadow=False,
+            )
+        self._map_nodes = {f"{root}/leds", f"{root}/led-backs"}
 
         if shown.normals:
-            normals = leds.normals * NORMAL_LENGTH * shown.normal_scale
+            reach = (NORMAL_LENGTH * shown.normal_scale * spacing)[:, None]
             self._scene.add_line_segments(
                 f"{root}/normals",
-                points=np.stack([positions, positions + normals], axis=1),
-                colors=(255, 255, 255),
+                points=np.stack([positions, positions + leds.normals * reach], axis=1),
+                colors=NORMAL_COLOR,
             )
             self._map_nodes.add(f"{root}/normals")
 
-        segments = strip_segments(leds) if shown.strips else ()
-        if len(segments):
-            self._scene.add_line_segments(
-                f"{root}/strips",
-                points=positions[segments],
-                colors=LED_COLOR_GREY,
-            )
-            self._map_nodes.add(f"{root}/strips")
+        if shown.strips and len(segments):
+            halves = tube(leds, segments, STRIP_SIZE * spacing)
+            for half, (vertices, faces), shade in zip(
+                ("strips", "strip-backs"),
+                halves,
+                (LED_COLOR_GREY, dimmed(LED_COLOR_GREY)),
+                strict=True,
+            ):
+                # one of it, batched so its colour is sent as the LEDs' are
+                self._scene.add_batched_meshes_simple(
+                    f"{root}/{half}",
+                    vertices=vertices,
+                    faces=faces,
+                    batched_wxyzs=np.array([[1.0, 0.0, 0.0, 0.0]]),
+                    batched_positions=np.zeros((1, 3)),
+                    batched_colors=tone.shown_as(shade),
+                    lod="off",
+                    cast_shadow=False,
+                    receive_shadow=False,
+                )
+                self._map_nodes.add(f"{root}/{half}")
